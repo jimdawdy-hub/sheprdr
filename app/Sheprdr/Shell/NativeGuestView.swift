@@ -39,7 +39,8 @@ final class NativeGuestView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         (image == nil && streamSize == nil ? NSColor.controlBackgroundColor : NSColor.black).setFill()
-        NSBezierPath(rect: dirtyRect).fill()
+        // AppKit may invalidate pixels outside this tile.
+        NSBezierPath(rect: bounds).fill()
         guard let image, let fitted else { return }
         NSImage(cgImage: image, size: fitted.rect.size)
             .draw(in: fitted.rect, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
