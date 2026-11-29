@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 @testable import SheprdrCompanion
 
@@ -57,3 +58,31 @@ private func serverInfo(active: Int = 0, id: String = hostID, paired: Int = 1) -
 func sunshineRejectsInvalidXMLResponses(_ xml: Data) {
     #expect(throws: (any Error).self) { _ = try SunshineServerInfo(xml) }
 }
+
+#if canImport(CSheprdrMoonlight)
+@Test func sunshineTLSIdentityKeepsTheCertificateAndSigningKeyAcrossReload() throws {
+    let original = try SunshineClientIdentity.create()
+    let saved = try JSONEncoder().encode(original)
+    let restored = try JSONDecoder().decode(SunshineClientIdentity.self, from: saved)
+    let expectedCertificate = try SunshineCrypto.certificateDER(original.certificatePEM)
+    let challenge = Data("Sunshine TLS client identity check".utf8)
+
+    for record in [original, restored] {
+        let imported = try record.tlsIdentity()
+        defer { withExtendedLifetime(imported) {} }
+        let identity = imported.value
+        var certificate: SecCertificate?
+        try #require(SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess)
+        let importedCertificate = try #require(certificate)
+        #expect(SecCertificateCopyData(importedCertificate) as Data == expectedCertificate)
+
+        var key: SecKey?
+        try #require(SecIdentityCopyPrivateKey(identity, &key) == errSecSuccess)
+        let privateKey = try #require(key)
+        let signature = try #require(SecKeyCreateSignature(
+            privateKey, .rsaSignatureMessagePKCS1v15SHA256, challenge as CFData, nil
+        ))
+        #expect(SunshineCrypto.verify(signature as Data, message: challenge, certificate: expectedCertificate))
+    }
+}
+#endif

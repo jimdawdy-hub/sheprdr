@@ -12,6 +12,9 @@ typedef struct {
 
 void sheprdr_sunshine_bytes_free(SheprdrBytes *bytes);
 bool sheprdr_sunshine_identity(const char *password, SheprdrBytes *pkcs12, SheprdrBytes *pem);
+/* Temporary PKCS#12 representation for macOS 14 import. Clear it after use. */
+bool sheprdr_sunshine_macos14_pkcs12(const uint8_t *pkcs12, size_t length, const char *password,
+                                    SheprdrBytes *compatible);
 bool sheprdr_sunshine_der(const uint8_t *pem, size_t length, SheprdrBytes *der);
 bool sheprdr_sunshine_certificate_signature(const uint8_t *der, size_t length, SheprdrBytes *signature);
 bool sheprdr_sunshine_sign(const uint8_t *pkcs12, size_t length, const char *password,

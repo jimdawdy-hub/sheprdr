@@ -70,6 +70,49 @@ bool sheprdr_sunshine_identity(const char *password, SheprdrBytes *pkcs12, Shepr
     return ok;
 }
 
+static PKCS12 *read_pkcs12(const uint8_t *pkcs12, size_t length) {
+    if (pkcs12 == NULL || length == 0 || length > max_blob) return NULL;
+    const uint8_t *cursor = pkcs12;
+    PKCS12 *container = d2i_PKCS12(NULL, &cursor, (long)length);
+    if (cursor != pkcs12 + length) {
+        PKCS12_free(container);
+        return NULL;
+    }
+    return container;
+}
+
+bool sheprdr_sunshine_macos14_pkcs12(const uint8_t *pkcs12, size_t length, const char *password,
+                                    SheprdrBytes *compatible) {
+    PKCS12 *container = read_pkcs12(pkcs12, length);
+    if (container == NULL) return false;
+
+    EVP_PKEY *key = NULL;
+    X509 *certificate = NULL;
+    PKCS12 *temporary = NULL;
+    unsigned char *output = NULL;
+    int size = 0;
+    if (PKCS12_parse(container, password, &key, &certificate, NULL) == 1 &&
+        key != NULL && certificate != NULL) {
+        const int pbe = NID_pbe_WithSHA1And3_Key_TripleDES_CBC;
+        temporary = PKCS12_create(password, "Sheprdr Sunshine Client", key, certificate, NULL,
+                                  pbe, pbe, PKCS12_DEFAULT_ITER, -1, 0);
+        if (temporary != NULL &&
+            PKCS12_set_mac(temporary, password, -1, NULL, 0, PKCS12_DEFAULT_ITER, EVP_sha1()) == 1) {
+            size = i2d_PKCS12(temporary, &output);
+        }
+    }
+    PKCS12_free(temporary);
+    X509_free(certificate);
+    EVP_PKEY_free(key);
+    PKCS12_free(container);
+    if (size <= 0) {
+        OPENSSL_clear_free(output, 0);
+        return false;
+    }
+    *compatible = (SheprdrBytes){.data = output, .length = (size_t)size};
+    return true;
+}
+
 static X509 *read_der(const uint8_t *der, size_t length) {
     if (der == NULL || length == 0 || length > max_blob) return NULL;
     const uint8_t *cursor = der;
@@ -112,13 +155,12 @@ bool sheprdr_sunshine_certificate_signature(const uint8_t *der, size_t length, S
 
 bool sheprdr_sunshine_sign(const uint8_t *pkcs12, size_t length, const char *password,
                            const uint8_t *message, size_t message_length, SheprdrBytes *proof) {
-    if (pkcs12 == NULL || length == 0 || length > max_blob || message_length > max_blob) return false;
-    const uint8_t *cursor = pkcs12;
-    PKCS12 *container = d2i_PKCS12(NULL, &cursor, (long)length);
+    if (message_length > max_blob) return false;
+    PKCS12 *container = read_pkcs12(pkcs12, length);
     EVP_PKEY *key = NULL;
     EVP_MD_CTX *context = EVP_MD_CTX_new();
     bool ok = false;
-    if (container != NULL && cursor == pkcs12 + length && context != NULL &&
+    if (container != NULL && context != NULL &&
         PKCS12_parse(container, password, &key, NULL, NULL) == 1 &&
         EVP_DigestSignInit(context, NULL, EVP_sha256(), NULL, key) == 1) {
         size_t size = 0;

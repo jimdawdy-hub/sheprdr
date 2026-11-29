@@ -4,6 +4,48 @@ import CryptoKit
 import Foundation
 import Security
 
+struct SunshineTLSIdentity {
+    let value: SecIdentity
+    // Keep the backing Keychain available through the URLSession handshake.
+    fileprivate let temporaryKeychain: SunshineTemporaryKeychain?
+}
+
+private final class SunshineTemporaryKeychain {
+    let value: SecKeychain
+    private let directory: URL
+
+    init() throws {
+        var password = try SunshineCrypto.random(32)
+        defer { password.resetBytes(in: 0..<password.count) }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sheprdr-sunshine-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw SunshineControlError.identityUnavailable
+        }
+        var keychain: SecKeychain?
+        let path = directory.appendingPathComponent("identity.keychain").path
+        let status = path.withCString { path in
+            password.withUnsafeBytes { bytes in
+                SecKeychainCreate(path, UInt32(bytes.count), bytes.baseAddress, false, nil, &keychain)
+            }
+        }
+        guard status == errSecSuccess, let keychain else {
+            try? FileManager.default.removeItem(at: directory)
+            throw SunshineControlError.identityUnavailable
+        }
+        self.value = keychain
+        self.directory = directory
+    }
+
+    deinit {
+        SecKeychainDelete(value)
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
 struct SunshineClientIdentity: Codable {
     let id: String
     let password: String
@@ -29,17 +71,41 @@ struct SunshineClientIdentity: Codable {
         )
     }
 
-    func tlsIdentity() throws -> SecIdentity {
-        var options: [String: Any] = [kSecImportExportPassphrase as String: password]
-        if #available(macOS 15.0, *) { options[kSecImportToMemoryOnly as String] = true }
+    func tlsIdentity() throws -> SunshineTLSIdentity {
+        if #available(macOS 15.0, *) {
+            let identity = try importPKCS12(pkcs12 as CFData, destination: (kSecImportToMemoryOnly, true))
+            return SunshineTLSIdentity(value: identity, temporaryKeychain: nil)
+        }
+        return try macOS14TLSIdentity()
+    }
+
+    private func importPKCS12(_ payload: CFData, destination: (CFString, Any)) throws -> SecIdentity {
+        let options = [kSecImportExportPassphrase as String: password, destination.0 as String: destination.1]
         var items: CFArray?
-        guard SecPKCS12Import(pkcs12 as CFData, options as CFDictionary, &items) == errSecSuccess,
+        guard SecPKCS12Import(payload, options as CFDictionary, &items) == errSecSuccess,
               let dictionaries = items as? [[String: Any]],
               let value = dictionaries.first?[kSecImportItemIdentity as String],
               CFGetTypeID(value as CFTypeRef) == SecIdentityGetTypeID() else {
             throw SunshineControlError.identityUnavailable
         }
         return value as! SecIdentity
+    }
+
+    private func macOS14TLSIdentity() throws -> SunshineTLSIdentity {
+        // macOS 14 requires the compatibility export and an explicit temporary
+        // Keychain destination. The stored PKCS#12 keeps its modern encoding.
+        var compatible = SheprdrBytes()
+        defer { sheprdr_sunshine_bytes_free(&compatible) }
+        let exported = pkcs12.withBytes { bytes, length in
+            password.withCString { sheprdr_sunshine_macos14_pkcs12(bytes, length, $0, &compatible) }
+        }
+        guard exported, let bytes = compatible.data,
+              let payload = CFDataCreateWithBytesNoCopy(nil, bytes, compatible.length, kCFAllocatorNull) else {
+            throw SunshineControlError.identityUnavailable
+        }
+        let keychain = try SunshineTemporaryKeychain()
+        let identity = try importPKCS12(payload, destination: (kSecImportExportKeychain, keychain.value))
+        return SunshineTLSIdentity(value: identity, temporaryKeychain: keychain)
     }
 
     func sign(_ challenge: Data) throws -> Data {

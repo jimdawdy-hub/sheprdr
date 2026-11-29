@@ -57,6 +57,7 @@ enum SunshineClient {
             throw SunshineControlError.invalidPin
         }
         let identity = try SunshineClientIdentity.create()
+        let tlsIdentity = try identity.tlsIdentity()
         let initial = SunshineHTTP(host: host, port: 47989, clientID: identity.id, credential: nil)
         let discovery = try SunshineServerInfo(await initial.request("serverinfo"))
         let salt = try SunshineCrypto.random(16)
@@ -99,7 +100,7 @@ enum SunshineClient {
         ])
         let tls = SunshineHTTP(
             host: host, port: discovery.httpsPort, clientID: identity.id,
-            credential: .init(certificate: serverDER, identity: try identity.tlsIdentity())
+            credential: .init(certificate: serverDER, identity: tlsIdentity)
         )
         _ = try await pairedReply(tls, arguments: [URLQueryItem(name: "phrase", value: "pairchallenge")])
         let verified = try SunshineServerInfo(await tls.request("serverinfo"))
@@ -177,6 +178,7 @@ private final class SunshineHTTP {
     private let clientID: String
     private let authenticated: Bool
     private let session: URLSession
+    private let trust: SunshineConnectionTrust
 
     init(host: String, port: UInt16, clientID: String, credential: SunshineConnectionTrust.Credential?) {
         self.host = host
@@ -186,9 +188,9 @@ private final class SunshineHTTP {
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.httpShouldSetCookies = false
+        trust = SunshineConnectionTrust(host: host, port: port, credential: credential)
         session = URLSession(
-            configuration: config, delegate: SunshineConnectionTrust(host: host, port: port, credential: credential),
-            delegateQueue: nil
+            configuration: config, delegate: trust, delegateQueue: nil
         )
     }
 
@@ -208,7 +210,8 @@ private final class SunshineHTTP {
         guard let url = parts.url else { throw SunshineControlError.invalidResponse }
         let request = URLRequest(url: url, timeoutInterval: timeout)
         do {
-            let (stream, response) = try await session.bytes(for: request)
+            // AsyncBytes needs the explicit delegate for TLS challenges on macOS 14.
+            let (stream, response) = try await session.bytes(for: request, delegate: trust)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200,
                   http.expectedContentLength <= 256 * 1024 else { throw SunshineControlError.invalidResponse }
             var bytes = Data()
@@ -229,7 +232,7 @@ private final class SunshineHTTP {
 private final class SunshineConnectionTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     struct Credential {
         let certificate: Data
-        let identity: SecIdentity
+        let identity: SunshineTLSIdentity
     }
 
     private let host: String
@@ -257,7 +260,7 @@ private final class SunshineConnectionTrust: NSObject, URLSessionTaskDelegate, @
             }
             return (.useCredential, URLCredential(trust: trust))
         case NSURLAuthenticationMethodClientCertificate:
-            return (.useCredential, URLCredential(identity: credential.identity, certificates: nil, persistence: .forSession))
+            return (.useCredential, URLCredential(identity: credential.identity.value, certificates: nil, persistence: .forSession))
         default:
             return (.cancelAuthenticationChallenge, nil)
         }
