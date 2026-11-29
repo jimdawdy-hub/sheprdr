@@ -93,7 +93,9 @@ func TestHostEngineRoutesRealFramesAcrossTwoFocusedGuestLinks(t *testing.T) {
 	awaitText(t, ctx, vm100.writes, "Mac copy before selection")
 	board.userCopy("Mac to VM100")
 	awaitText(t, ctx, vm100.writes, "Mac to VM100")
+	vm104.changes <- linuxclip.Change{}
 	vm104.changes <- linuxclip.Change{Text: "private VM104", PlainText: true}
+	vm100.changes <- linuxclip.Change{}
 	vm100.changes <- linuxclip.Change{Text: "VM100 to Mac", PlainText: true}
 	awaitText(t, ctx, board.writes, "VM100 to Mac")
 	assertUnchanged(t, vm100.writes, vm104.writes)

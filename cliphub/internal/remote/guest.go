@@ -73,8 +73,17 @@ func Serve(ctx context.Context, conn net.Conn, backend Clipboard, origin string,
 		<-readerDone
 	}()
 
+	var activeLease, selectionLease uint64
 	publish := func(change linuxclip.Change) error {
-		return sendPacket(conn, guest.Observe(change.Text, change.PlainText), maxBytes)
+		if !change.PlainText {
+			selectionLease = activeLease
+			return sendPacket(conn, guest.Observe("", false), maxBytes)
+		}
+		// A slow selection conversion can complete after focus or reconnect.
+		// Its text belongs to the lease at which ownership was observed.
+		authorized := activeLease != 0 && selectionLease == activeLease
+		selectionLease = 0
+		return sendPacket(conn, guest.Observe(change.Text, authorized), maxBytes)
 	}
 	for {
 		select {
@@ -97,6 +106,7 @@ func Serve(ctx context.Context, conn net.Conn, backend Clipboard, origin string,
 				if err := guest.SetLease(packet); err != nil {
 					return err
 				}
+				activeLease, selectionLease = packet.Lease, 0
 				// Changes already waiting at this transition belong to the
 				// old focus. Report only their revision.
 				if err := drainChanges(ctx, changes, func(linuxclip.Change) error {

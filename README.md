@@ -32,7 +32,7 @@ make package-linux
 install -Dm755 cliphub/bin/cliphub-linux "$HOME/.local/bin/cliphub-linux"
 ```
 
-In a terminal inside each intended graphical login, run the corresponding owner. Use `x11` on each KDE xrdp desktop and `wayland` on the Omarchy desktop. Keep the owner running for the duration of the trial.
+In a terminal inside each intended graphical login, run the corresponding owner. Use `x11` on each KDE xrdp desktop and `wayland` on the Omarchy desktop. The Wayland owner uses a compositor with `ext-data-control-v1` and one seat. Keep the owner running for the duration of the trial.
 
 ```sh
 printf '%s\n' "$XDG_SESSION_ID"
@@ -43,6 +43,8 @@ printf '%s\n' "$XDG_SESSION_ID"
 Set the remote tile's `clipboard_session` to that login ID, particularly when a console and an xrdp login coexist. If the field is absent, there must be exactly one live registered owner of the correct display kind. The Mac uses each tile's `ssh_target` and verifies the SSH host key through OpenSSH. The SSH process relays clipboard data to the registered owner.
 
 In `focused` mode, new text is shared between the Mac and the focused guest. Click **Send current Mac text** to send text copied before selecting a desktop. Set `mode = "shared"` only when all clipboard-enabled tiles should receive copies. A tile can continue streaming while its clipboard owner or SSH connection is unavailable.
+
+To exercise the Wayland backend in the Go suite, set `SHEPRDR_WAYLAND_TEST_DISPLAY` to the absolute socket path of a disposable compositor under `/tmp`. The test uses `wl-copy` and `wl-paste` to verify selection ownership and data transfer.
 
 ## Companion focus trial
 

@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/jimdawdy-hub/sheprdr/cliphub/internal/linuxclip/session"
+	"github.com/jimdawdy-hub/sheprdr/cliphub/internal/linuxclip/wayland"
 	"github.com/jimdawdy-hub/sheprdr/cliphub/internal/linuxclip/x11"
 	"github.com/jimdawdy-hub/sheprdr/cliphub/internal/remote"
 	clipboard "github.com/jimdawdy-hub/sheprdr/cliphub/internal/sync"
@@ -22,7 +23,7 @@ const maxTextBytes = 1 << 20
 var errUsage = errors.New("usage: cliphub-linux owner <x11|wayland> or relay <x11|wayland> <session|-> <hex-origin> <max-bytes>")
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "cliphub-linux:", err)
@@ -64,14 +65,25 @@ func own(ctx context.Context, runtimeDir string, kind session.Kind) error {
 	if !session.ValidID(id) {
 		return errors.New("start the clipboard owner inside a graphical login with XDG_SESSION_ID")
 	}
-	if kind != session.X11 {
-		return errors.New("Wayland clipboard backend unavailable")
+	var board interface {
+		remote.Clipboard
+		Close() error
 	}
-	display := os.Getenv("DISPLAY")
-	if display == "" || os.Getenv("XDG_SESSION_TYPE") == "wayland" {
-		return errors.New("start the X11 clipboard owner inside the intended X11 login")
+	var err error
+	switch kind {
+	case session.X11:
+		display := os.Getenv("DISPLAY")
+		if display == "" || os.Getenv("XDG_SESSION_TYPE") == "wayland" {
+			return errors.New("start the X11 clipboard owner inside the intended X11 login")
+		}
+		board, err = x11.Open(ctx, display, maxTextBytes)
+	case session.Wayland:
+		display := os.Getenv("WAYLAND_DISPLAY")
+		if display == "" || os.Getenv("XDG_SESSION_TYPE") == "x11" {
+			return errors.New("start the Wayland clipboard owner inside the intended Wayland login")
+		}
+		board, err = wayland.Open(ctx, display, maxTextBytes)
 	}
-	board, err := x11.Open(ctx, display, maxTextBytes)
 	if err != nil {
 		return err
 	}

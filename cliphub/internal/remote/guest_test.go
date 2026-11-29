@@ -51,7 +51,11 @@ func TestGuestLinkBaselinesAndCopiesInBothDirections(t *testing.T) {
 	if err != nil || ack.Kind != clipboard.LeaseReady || ack.Session != hello.Session || ack.Lease != 2 {
 		t.Fatalf("first message replayed clipboard state or omitted the lease acknowledgement: %v", err)
 	}
+	backend.changes <- linuxclip.Change{}
 	backend.changes <- linuxclip.Change{Text: "new guest copy", PlainText: true}
+	if revision, err := clipboard.ReadPacket(host, 64); err != nil || revision.Kind != clipboard.Revision {
+		t.Fatalf("missing external selection revision: %v", err)
+	}
 	event, err := clipboard.ReadPacket(host, 64)
 	if err != nil || event.Kind != clipboard.Copied || event.Update.Text != "new guest copy" || event.Update.Lease != 2 {
 		t.Fatalf("new guest copy was not published with the active lease: %v", err)
@@ -106,5 +110,47 @@ func TestGuestLinkBaselinesAndCopiesInBothDirections(t *testing.T) {
 	case <-finished:
 	case <-time.After(time.Second):
 		t.Fatal("guest receiver leaked after cancellation")
+	}
+}
+
+func TestGuestDoesNotReplayASelectionThatResolvesAfterFocus(t *testing.T) {
+	backend := &memoryClipboard{changes: make(chan linuxclip.Change, 4), writes: make(chan string, 1)}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	guest, host := net.Pipe()
+	defer host.Close()
+	if err := host.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	go Serve(ctx, guest, backend, "vm100", 64)
+	hello, err := clipboard.ReadPacket(host, 64)
+	if err != nil || hello.Kind != clipboard.Hello {
+		t.Fatalf("missing guest hello: %v", err)
+	}
+
+	backend.changes <- linuxclip.Change{}
+	if event, err := clipboard.ReadPacket(host, 64); err != nil || event.Kind != clipboard.Revision {
+		t.Fatalf("missing external selection revision: %v", err)
+	}
+	set := clipboard.Packet{Kind: clipboard.SetLease, Session: hello.Session, Lease: 2}
+	if err := clipboard.WritePacket(host, set, 64); err != nil {
+		t.Fatal(err)
+	}
+	if ack, err := clipboard.ReadPacket(host, 64); err != nil || ack.Kind != clipboard.LeaseReady {
+		t.Fatalf("missing lease acknowledgement: %v", err)
+	}
+
+	backend.changes <- linuxclip.Change{Text: "selected before focus", PlainText: true}
+	if result, err := clipboard.ReadPacket(host, 64); err != nil || result.Kind != clipboard.Revision {
+		t.Fatalf("a pre-focus selection resolved as a new clipboard copy: kind=%v, %v", result.Kind, err)
+	}
+	backend.changes <- linuxclip.Change{}
+	if event, err := clipboard.ReadPacket(host, 64); err != nil || event.Kind != clipboard.Revision {
+		t.Fatalf("missing focused selection revision: %v", err)
+	}
+	backend.changes <- linuxclip.Change{Text: "selected after focus", PlainText: true}
+	if result, err := clipboard.ReadPacket(host, 64); err != nil || result.Kind != clipboard.Copied ||
+		result.Update.Text != "selected after focus" {
+		t.Fatalf("a focused selection did not publish its exact text: kind=%v, %v", result.Kind, err)
 	}
 }
