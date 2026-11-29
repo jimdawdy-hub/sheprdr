@@ -37,10 +37,16 @@ Run `app/.build/companion/SheprdrCompanion /path/to/roster.json`. Keep both RDP 
 
 | Guest | Existing connection | After reconnect |
 | --- | --- | --- |
-| VM100 (Thincast) | Complete marker | Zero of three markers arrived. The trial reported `Raised VM100` and the xrdp session survived. Recovery after a click inside the terminal is unverified. |
+| VM100 (Thincast) | Complete marker | Zero of three markers arrived in the initial run. The trial reported `Raised VM100` and the xrdp session survived. |
 | VM104 (Thincast) | Two complete markers with roster selection alone | Pending. The original connection was preserved. |
 | VM103 (Moonlight) | Complete marker | Complete marker on a disposable client reconnect. |
 
 The Mac trial reported the missing window while each disposable client was disconnected. Across the VM100 and VM103 trials, zero markers reached a different guest. VM100's `xrdp-sesman` journal recorded a reconnect to display `:10.0` at 08:59:13 UTC on November 29, 2026.
 
-To isolate the VM100 failure, use the same xrdp session and disposable receiver for three trials, each starting with a fresh reconnect. Select the roster row in the first. Click the Thincast title bar in the second. In the third, activate Thincast and click inside the guest terminal. Type a unique marker immediately after each action. Record which guest window had focus and whether it received the complete marker. Keep VM104's existing connection open for all three trials.
+### VM100 reconnect controls
+
+Jim logged in to xrdp manually on each of three fresh Thincast connections. VM100's `xrdp-sesman` journal confirms that all three rejoined the same session on display `:10.0` at 09:32:37, 09:32:57, and 09:33:22 UTC on November 29, 2026. After login and once the terminal was visible, roster selection, a Thincast title-bar click, and a click inside the guest terminal each delivered a complete marker. Roster selection and the title-bar click each worked on their own. Unattended reconnect and keyboard readiness before login remain unverified. VM104 stayed connected throughout.
+
+After login in the title-bar and terminal-click trials, the guest reported the correct terminal focused while its test text was missing from the Thincast view. Resizing restored the visible text before typing. The terminal-click trial returned the window to its previous size. The cause of the initial three missed markers remains open.
+
+For the next check, show a changing counter in the disposable terminal. After each fresh reconnect and manual login, confirm the receiver has focus from inside the guest. At the same elapsed time after login, compare trials with and without resizing. Record whether Thincast shows the current counter and whether the receiver gets the complete first marker. Keep VM104's connection open.
