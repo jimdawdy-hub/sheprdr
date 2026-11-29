@@ -87,7 +87,10 @@ final class MoonlightDesktopSession: NativeDesktopSession {
                 sheprdr_moonlight_request_keyframe(pointer)
                 break
             }
-            view.presentStream(sample, width: Int(status.width), height: Int(status.height))
+            view.presentStream(
+                sample, width: Int(status.width), height: Int(status.height),
+                sequence: sheprdr_moonlight_frame_sequence(frame)
+            )
         }
     }
 

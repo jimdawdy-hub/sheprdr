@@ -54,6 +54,7 @@ void sheprdr_moonlight_frame_free(SheprdrMoonlightFrame *frame);
 const uint8_t *sheprdr_moonlight_frame_data(const SheprdrMoonlightFrame *frame);
 size_t sheprdr_moonlight_frame_size(const SheprdrMoonlightFrame *frame);
 uint64_t sheprdr_moonlight_frame_generation(const SheprdrMoonlightFrame *frame);
+uint32_t sheprdr_moonlight_frame_sequence(const SheprdrMoonlightFrame *frame);
 void sheprdr_moonlight_request_keyframe(SheprdrMoonlightSession *session);
 
 bool sheprdr_moonlight_key(SheprdrMoonlightSession *session, uint16_t key, bool down, uint8_t modifiers);

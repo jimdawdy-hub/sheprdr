@@ -62,7 +62,7 @@ final class RDPDesktopSession: NativeDesktopSession {
     }
 
     func present(in view: NativeGuestView) {
-        if let image = takeFrame() { view.image = image }
+        if let image = takeFrame() { view.presentRDP(image, revision: lastRevision) }
     }
 
     private func takeFrame() -> CGImage? {

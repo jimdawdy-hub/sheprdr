@@ -17,6 +17,7 @@ enum {
 struct SheprdrMoonlightFrame {
     uint64_t generation;
     size_t length;
+    uint32_t sequence;
     uint8_t bytes[];
 };
 
@@ -70,6 +71,7 @@ static SheprdrMoonlightFrame *copy_decode_unit(PDECODE_UNIT unit, uint64_t gener
     if (frame == NULL) return NULL;
     frame->generation = generation;
     frame->length = length;
+    frame->sequence = (uint32_t)unit->frameNumber;
     size_t offset = 0;
     for (PLENTRY entry = unit->bufferList; entry != NULL; entry = entry->next) {
         if (entry->data == NULL || entry->length <= 0 || (size_t)entry->length > length - offset) {
@@ -291,6 +293,7 @@ void sheprdr_moonlight_frame_free(SheprdrMoonlightFrame *frame) { free(frame); }
 const uint8_t *sheprdr_moonlight_frame_data(const SheprdrMoonlightFrame *frame) { return frame->bytes; }
 size_t sheprdr_moonlight_frame_size(const SheprdrMoonlightFrame *frame) { return frame->length; }
 uint64_t sheprdr_moonlight_frame_generation(const SheprdrMoonlightFrame *frame) { return frame->generation; }
+uint32_t sheprdr_moonlight_frame_sequence(const SheprdrMoonlightFrame *frame) { return frame->sequence; }
 
 static bool can_send(SheprdrMoonlightSession *stream) {
     return stream->status.phase == SHEPRDR_MOONLIGHT_READY && !stream->stopping && !stream->terminated;

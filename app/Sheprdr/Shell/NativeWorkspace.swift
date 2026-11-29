@@ -17,6 +17,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var grid: NSGridView?
     private var frames: Timer?
+    private var nextFrameSample: TimeInterval? =
+        ProcessInfo.processInfo.environment["SHEPRDR_FRAME_STATS"] == "1" ? 0 : nil
+    private var frameSampling: Task<Void, Never>?
     private var keyboardMonitor: Any?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var rosterStream: CotalRosterStream
@@ -91,6 +94,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         clearInput()
         clipboard?.stop()
         frames?.invalidate()
+        frameSampling?.cancel()
         watch?.stop()
         for connection in connecting.values { connection.cancel() }
         if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
@@ -314,6 +318,29 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 } else {
                     card.status.stringValue = "Disconnected."
                 }
+            }
+        }
+        scheduleFrameSample()
+    }
+
+    private func scheduleFrameSample() {
+        guard let nextFrameSample, frameSampling == nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now >= nextFrameSample else { return }
+        self.nextFrameSample = now + 1
+        frameSampling = Task { [weak self] in
+            guard let self else { return }
+            defer { frameSampling = nil }
+            let encoder = JSONEncoder()
+            for card in cards {
+                guard !Task.isCancelled else { return }
+                guard let video = card.video, let session = sessions[card.tile.id], session.status == .ready else { continue }
+                let target = session.target
+                guard let sample = await video.frameSample(for: target),
+                      !Task.isCancelled, sessions[target.id]?.target == target,
+                      sessions[target.id]?.status == .ready, var data = try? encoder.encode(sample) else { continue }
+                data.append(0x0a)
+                try? FileHandle.standardError.write(contentsOf: data)
             }
         }
     }

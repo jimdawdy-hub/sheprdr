@@ -23,6 +23,19 @@ For each RDP tile, verify the xrdp server certificate fingerprint through a trus
 
 The build produces two Intel XCFrameworks in `vendor/xcframeworks`, links the app from their Intel slices, embeds its runtime libraries, and ad-hoc signs the bundle. The bundle includes dependency notices, including the Moonlight common library's GPLv3 license. Public distribution requires a separate licensing and signing decision.
 
+### Measure the native workspace
+
+After validating a Finder launch, use the same signed bundle and configuration for the measurements in the implementation handoff.
+
+```sh
+SHEPRDR_FRAME_STATS=1 app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --native /path/to/test.toml 2>frame-statistics.log
+```
+
+The app emits a `native_frame_stats` JSON record about once a second for each visible, ready guest. Use the difference between the first and last counters over each idle or active interval. Use `uptime` for the elapsed seconds and verify that `generation` and, for Moonlight, `rendererEpoch` match across the interval.
+
+- RDP reports distinct framebuffer revisions drawn and earlier revisions coalesced before drawing. Damage from a coalesced revision remains in the framebuffer.
+- Moonlight reports submitted samples and frame-number gaps between submissions. Those gaps can occur anywhere before the renderer, including during keyframe recovery. On macOS 14.4 and later, the renderer also reports its total frames and drops. Subtract `renderer.dropped` from `renderer.frames` for the AVFoundation presentation count.
+
 ### Clipboard setup
 
 Build the Linux helper on a compatible Linux amd64 system with Go, a C compiler, pkg-config, and X11, XFixes, and Wayland client development files.

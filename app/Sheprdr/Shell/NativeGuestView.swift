@@ -4,13 +4,11 @@ import AVFoundation
 
 @MainActor
 final class NativeGuestView: NSView {
-    var image: CGImage? {
-        didSet {
-            if image == nil { lastPixel = nil }
-            needsDisplay = true
-        }
-    }
     var onPointer: ((GuestPointerEvent) -> Void)?
+    private var rdpFrame: (image: CGImage, revision: UInt64)?
+    private var rdpStatistics = RDPDrawStatistics()
+    private var moonlightStatistics = MoonlightInputStatistics()
+    private var rendererEpoch: UInt64 = 0
     private var tracking: NSTrackingArea?
     private var lastPixel: GuestPixel?
     private var streamSize: (width: Int, height: Int)?
@@ -21,7 +19,7 @@ final class NativeGuestView: NSView {
     }()
 
     var hasFrame: Bool {
-        if image != nil { return true }
+        if rdpFrame != nil { return true }
         guard streamSize != nil else { return false }
         if #available(macOS 14.4, *) { return streamLayer.sampleBufferRenderer.displayedPixelBuffer() != nil }
         return streamLayer.sampleBufferRenderer.status == .rendering
@@ -32,18 +30,21 @@ final class NativeGuestView: NSView {
     override var isFlipped: Bool { true }
 
     private var fitted: DesktopFittedImage? {
-        if let image { return DesktopFittedImage(view: bounds, pixelWidth: image.width, pixelHeight: image.height) }
+        if let image = rdpFrame?.image {
+            return DesktopFittedImage(view: bounds, pixelWidth: image.width, pixelHeight: image.height)
+        }
         guard let streamSize else { return nil }
         return DesktopFittedImage(view: bounds, pixelWidth: streamSize.width, pixelHeight: streamSize.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        (image == nil && streamSize == nil ? NSColor.controlBackgroundColor : NSColor.black).setFill()
+        (rdpFrame == nil && streamSize == nil ? NSColor.controlBackgroundColor : NSColor.black).setFill()
         // AppKit may invalidate pixels outside this tile.
         NSBezierPath(rect: bounds).fill()
-        guard let image, let fitted else { return }
-        NSImage(cgImage: image, size: fitted.rect.size)
+        guard let rdpFrame, let fitted else { return }
+        NSImage(cgImage: rdpFrame.image, size: fitted.rect.size)
             .draw(in: fitted.rect, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+        rdpStatistics.recordDraw(revision: rdpFrame.revision)
     }
 
     override func updateTrackingAreas() {
@@ -63,7 +64,12 @@ final class NativeGuestView: NSView {
         if streamSize != nil { streamLayer.frame = bounds }
     }
 
-    func presentStream(_ buffer: CMSampleBuffer, width: Int, height: Int) {
+    func presentRDP(_ image: CGImage, revision: UInt64) {
+        rdpFrame = (image, revision)
+        needsDisplay = true
+    }
+
+    func presentStream(_ buffer: CMSampleBuffer, width: Int, height: Int, sequence: UInt32) {
         if streamSize == nil {
             wantsLayer = true
             layer?.addSublayer(streamLayer)
@@ -71,21 +77,52 @@ final class NativeGuestView: NSView {
         }
         streamSize = (width, height)
         streamLayer.sampleBufferRenderer.enqueue(buffer)
+        moonlightStatistics.recordSubmission(sequence: sequence)
         needsDisplay = true
     }
 
     func resetStream() {
+        rendererEpoch += 1
         streamLayer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
     }
 
     func clearFrame() {
-        if image != nil { image = nil }
+        if rdpFrame != nil {
+            rdpFrame = nil
+            rdpStatistics = RDPDrawStatistics()
+            lastPixel = nil
+            needsDisplay = true
+        }
         if streamSize != nil {
             resetStream()
             streamLayer.removeFromSuperlayer()
             streamSize = nil
+            moonlightStatistics = MoonlightInputStatistics()
             lastPixel = nil
             needsDisplay = true
+        }
+    }
+
+    func frameSample(for target: DesktopInputTarget) async -> NativeFrameSample? {
+        guard let window, window.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor else { return nil }
+        switch target.transport {
+        case .rdp:
+            guard let image = rdpFrame?.image, rdpStatistics.drawn > 0 else { return nil }
+            return NativeFrameSample(tile: target.id, generation: target.generation, width: image.width,
+                                     height: image.height, rdp: rdpStatistics)
+        case .moonlight:
+            guard let streamSize, hasFrame else { return nil }
+            let epoch = rendererEpoch
+            var renderStatistics: MoonlightRenderStatistics?
+            if #available(macOS 14.4, *), let metrics = await streamLayer.sampleBufferRenderer.videoPerformanceMetrics {
+                renderStatistics = MoonlightRenderStatistics(frames: metrics.totalNumberOfFrames,
+                                                            dropped: metrics.numberOfDroppedFrames)
+            }
+            guard rendererEpoch == epoch, self.window === window,
+                  window.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor else { return nil }
+            return NativeFrameSample(tile: target.id, generation: target.generation, width: streamSize.width,
+                                     height: streamSize.height, moonlight: moonlightStatistics, rendererEpoch: epoch,
+                                     renderer: renderStatistics)
         }
     }
 
