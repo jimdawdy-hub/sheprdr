@@ -31,4 +31,16 @@ Run `app/.build/companion/SheprdrCompanion /path/to/roster.json`. Keep both RDP 
 2. Repeat for all three guests. After each disposable client reconnects to the same guest session, repeat with a fresh marker. Record whether any attempt needed an extra click inside the terminal.
 3. While a test window is disconnected, select its roster row and check that the trial reports the missing window. Record any duplicate title or failed focus confirmation.
 
-The trial reports macOS window focus. The guest marker supplies the evidence for first-keystroke delivery.
+`Raised` confirms that the client process is frontmost and macOS Accessibility reports the selected window focused. The guest marker supplies the evidence for first-keystroke delivery.
+
+### Graphical results for `e106538`
+
+| Guest | Existing connection | After reconnect |
+| --- | --- | --- |
+| VM100 (Thincast) | Complete marker | Zero of three markers arrived. The trial reported `Raised VM100` and the xrdp session survived. Recovery after a click inside the terminal is unverified. |
+| VM104 (Thincast) | Two complete markers with roster selection alone | Pending. The original connection was preserved. |
+| VM103 (Moonlight) | Complete marker | Complete marker on a disposable client reconnect. |
+
+The Mac trial reported the missing window while each disposable client was disconnected. Across the VM100 and VM103 trials, zero markers reached a different guest. VM100's `xrdp-sesman` journal recorded a reconnect to display `:10.0` at 08:59:13 UTC on November 29, 2026.
+
+To isolate the VM100 failure, use the same xrdp session and disposable receiver for three trials, each starting with a fresh reconnect. Select the roster row in the first. Click the Thincast title bar in the second. In the third, activate Thincast and click inside the guest terminal. Type a unique marker immediately after each action. Record which guest window had focus and whether it received the complete marker. Keep VM104's existing connection open for all three trials.
