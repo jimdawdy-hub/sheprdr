@@ -1,8 +1,11 @@
 # Xcode / Swift
 .build/
-*.xcodeproj/xcuserdata/
-*.xcworkspace/xcuserdata/
+xcuserdata/
+*.xcuserstate
 DerivedData/
+*.app/
+*.xcarchive/
+*.xcresult/
 *.ipa
 *.dSYM.zip
 *.dSYM
@@ -11,18 +14,39 @@ DerivedData/
 vendor/src/
 vendor/build/
 vendor/xcframeworks/
+bridges/*/build/
+CMakeUserPresets.json
 *.o
 *.a
 *.dylib
 
 # Go / Rust binaries
 cliphub/bin/
+cliphub/cliphub-mac
+cliphub/cliphub-linux
+cliphub/cmd/cliphub-mac/cliphub-mac
+cliphub/cmd/cliphub-linux/cliphub-linux
 target/
 
 # Local config & secrets
 config.toml
 *.local.toml
 .env
+.env.*
+!.env.example
+/.cotal/
+*.key
+*.pem
+*.p8
+*.p12
+*.pfx
+
+# Local connection profiles, logs and captures
+*.rdp
+*.log
+*.pcap
+*.pcapng
+/captures/
 
 # macOS
 .DS_Store
