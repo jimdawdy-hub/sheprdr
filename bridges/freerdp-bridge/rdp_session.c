@@ -18,7 +18,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <winpr/input.h>
 #include <winpr/synch.h>
 
 enum { input_capacity = 512, pin_size = 32, max_certificate_chain = 1 << 20 };
@@ -393,12 +392,6 @@ static bool enqueue(SheprdrRDPSession *session, InputEvent event) {
 
 bool sheprdr_rdp_key(SheprdrRDPSession *session, uint32_t scan_code, bool down, bool repeat) {
     return enqueue(session, (InputEvent){.kind = send_key, .code = scan_code, .down = down, .repeat = repeat});
-}
-
-bool sheprdr_rdp_virtual_key(SheprdrRDPSession *session, uint32_t key, bool extended,
-                             bool down, bool repeat) {
-    const DWORD scan = GetVirtualScanCodeFromVirtualKeyCode(key, WINPR_KBD_TYPE_IBM_ENHANCED);
-    return scan != 0 && sheprdr_rdp_key(session, scan | (extended ? KBDEXT : 0), down, repeat);
 }
 
 bool sheprdr_rdp_pointer(SheprdrRDPSession *session, uint16_t flags, uint16_t x, uint16_t y) {
