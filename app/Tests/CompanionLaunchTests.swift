@@ -23,8 +23,21 @@ struct CompanionLaunchTests {
         #expect(CompanionLaunchPlan.resolve(arguments: ["bin"]) == .launchConfig(path: nil))
     }
 
+    @Test func bundledIntelsUseTheNativeWorkspaceByDefault() {
+        #expect(CompanionLaunchPlan.resolve(arguments: ["Sheprdr"], nativeByDefault: true) == .launchNative(path: nil))
+        #expect(CompanionLaunchPlan.resolve(arguments: ["Sheprdr", "--config"], nativeByDefault: true) == .launchConfig(path: nil))
+        #expect(CompanionLaunchPlan.resolve(arguments: ["Sheprdr", "--list-windows"], nativeByDefault: true) == .listWindows)
+    }
+
     @Test func configFlagWithoutPathKeepsTheDefault() {
         #expect(CompanionLaunchPlan.resolve(arguments: ["bin", "--config"]) == .launchConfig(path: nil))
+    }
+
+    @Test func nativeLaunchIsExplicitAndAcceptsAConfigPath() {
+        #expect(CompanionLaunchPlan.resolve(arguments: ["bin", "--native", "~/native.toml"])
+            == .launchNative(path: "~/native.toml"))
+        #expect(CompanionLaunchPlan.resolve(arguments: ["bin", "--native"]) == .launchNative(path: nil))
+        #expect(CompanionLaunchPlan.resolve(arguments: ["bin", "--native", "--list-windows"]) == .usageError)
     }
 
     @Test(arguments: [

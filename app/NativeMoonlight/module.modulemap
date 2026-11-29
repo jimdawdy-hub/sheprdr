@@ -1,0 +1,4 @@
+module CSheprdrMoonlight [system] {
+    header "shim.h"
+    export *
+}

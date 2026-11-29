@@ -84,11 +84,20 @@ struct WorkspaceConfig: Decodable {
         let codec: String?
         let fps: Int?
         let sshTarget: String?
+        let clipboardSession: String?
+        let username: String?
+        let certificateSHA256: String?
+
+        var normalizedCertificateSHA256: String? {
+            certificateSHA256?.replacingOccurrences(of: ":", with: "").lowercased()
+        }
 
         enum CodingKeys: String, CodingKey {
-            case id, label, kind, host, port, width, height, app, codec, fps
+            case id, label, kind, host, port, width, height, app, codec, fps, username
             case windowTitle = "window_title"
             case sshTarget = "ssh_target"
+            case clipboardSession = "clipboard_session"
+            case certificateSHA256 = "certificate_sha256"
         }
 
         fileprivate func validate() throws {
@@ -104,6 +113,8 @@ struct WorkspaceConfig: Decodable {
                     ("host", host != nil), ("port", port != nil), ("width", width != nil), ("height", height != nil),
                     ("app", app != nil), ("codec", codec != nil), ("fps", fps != nil),
                     ("ssh_target", sshTarget != nil), ("window_title", windowTitle != nil),
+                    ("clipboard_session", clipboardSession != nil),
+                    ("username", username != nil), ("certificate_sha256", certificateSHA256 != nil),
                 ], prefix: prefix)
                 return
             }
@@ -120,14 +131,27 @@ struct WorkspaceConfig: Decodable {
             if let sshTarget, !WorkspaceConfig.isSSHTarget(sshTarget) {
                 throw InvalidSetting("\(prefix).ssh_target", "must be an SSH host or user@host destination.")
             }
+            if let clipboardSession,
+               sshTarget == nil || clipboardSession == "-" || !WorkspaceConfig.matches(clipboardSession, "[A-Za-z0-9_-]{1,32}") {
+                throw InvalidSetting("\(prefix).clipboard_session", "requires ssh_target and a graphical login ID.")
+            }
 
             if kind == .rdp {
                 guard let port, (1...65535).contains(port) else {
                     throw InvalidSetting("\(prefix).port", "must be in 1...65535.")
                 }
+                if let username, !WorkspaceConfig.hasText(username) || username.utf8.count > 255 ||
+                    username.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+                    throw InvalidSetting("\(prefix).username", "must contain a valid user name.")
+                }
+                if let certificateSHA256,
+                   !WorkspaceConfig.matches(certificateSHA256, "[A-Fa-f0-9]{64}|(?:[A-Fa-f0-9]{2}:){31}[A-Fa-f0-9]{2}") {
+                    throw InvalidSetting("\(prefix).certificate_sha256", "must contain a SHA-256 certificate fingerprint.")
+                }
                 try rejectFields([("app", app != nil), ("codec", codec != nil), ("fps", fps != nil)], prefix: prefix)
             } else {
-                try rejectFields([("port", port != nil)], prefix: prefix)
+                try rejectFields([("port", port != nil), ("username", username != nil),
+                                  ("certificate_sha256", certificateSHA256 != nil)], prefix: prefix)
                 guard let app, WorkspaceConfig.hasText(app) else {
                     throw InvalidSetting("\(prefix).app", "must name a Sunshine app.")
                 }
@@ -200,6 +224,12 @@ struct WorkspaceConfig: Decodable {
         guard window.zoomHotkey != window.macHotkey else {
             throw InvalidSetting("window.mac_hotkey", "must differ from window.zoom_hotkey.")
         }
+        if tiles.contains(where: { $0.kind == .moonlight }) {
+            let hotkeys = [("window.zoom_hotkey", window.zoomHotkey), ("window.mac_hotkey", window.macHotkey)]
+            for (field, key) in hotkeys where key.modifiers == ["shift", "ctrl", "opt"] && key.key == "q" {
+                throw InvalidSetting(field, "is reserved for disconnecting a focused Moonlight stream.")
+            }
+        }
         guard ["focused", "shared"].contains(clipboard.mode) else {
             throw InvalidSetting("clipboard.mode", "must be focused or shared.")
         }
@@ -234,7 +264,7 @@ struct WorkspaceConfig: Decodable {
     }
 
     private static func matches(_ string: String, _ pattern: String) -> Bool {
-        string.range(of: "\\A\(pattern)\\z", options: .regularExpression) != nil
+        string.range(of: "\\A(?:\(pattern))\\z", options: .regularExpression) != nil
     }
 
     private static func isHost(_ host: String) -> Bool {

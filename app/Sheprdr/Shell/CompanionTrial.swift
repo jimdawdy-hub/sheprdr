@@ -343,20 +343,30 @@ private func companionTiles(from config: WorkspaceConfig) -> [CompanionWorkspace
 
 @main
 private enum CompanionTrial {
+    private static var bundledNative: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "SheprdrDefaultNative") as? Bool == true
+    }
+
     @MainActor
     static func main() {
         do {
             try run()
         } catch {
             FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+            if bundledNative && CommandLine.arguments.count == 1 {
+                let app = NSApplication.shared
+                app.setActivationPolicy(.regular)
+                app.activate()
+                NSAlert(error: error).runModal()
+            }
             exit(EXIT_FAILURE)
         }
     }
 
     @MainActor
     private static func run() throws {
-        let shell: TrialShell
-        switch CompanionLaunchPlan.resolve(arguments: CommandLine.arguments) {
+        let shell: NSApplicationDelegate
+        switch CompanionLaunchPlan.resolve(arguments: CommandLine.arguments, nativeByDefault: bundledNative) {
         case .usageError:
             throw CompanionLaunchError.usage
 
@@ -398,6 +408,14 @@ private enum CompanionTrial {
                 actions: CompanionWorkspaceActions.forTiles(tiles),
                 workspace: config
             )
+
+        case let .launchNative(path):
+            #if canImport(CSheprdrRDP)
+            let data = try CompanionConfigLoader.loadConfigData(path: path, homePath: NSHomeDirectory())
+            shell = try NativeWorkspace(config: WorkspaceConfig.load(data))
+            #else
+            throw CompanionLaunchError.nativeUnavailable
+            #endif
         }
 
         let app = NSApplication.shared

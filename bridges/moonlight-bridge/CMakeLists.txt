@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.20)
+project(sheprdr_moonlight_bridge LANGUAGES C)
+
+find_package(OpenSSL 3...<4 REQUIRED COMPONENTS Crypto)
+find_package(Threads REQUIRED)
+include(CTest)
+include(GNUInstallDirs)
+
+set(MOONLIGHT_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../vendor/src/moonlight-common-c" CACHE PATH "Pinned Moonlight source")
+set(MOONLIGHT_BUILD "${CMAKE_CURRENT_SOURCE_DIR}/../../vendor/build/moonlight-common-c" CACHE PATH "Pinned Moonlight build")
+find_library(MOONLIGHT_LIBRARY moonlight-common-c PATHS "${MOONLIGHT_BUILD}" REQUIRED NO_DEFAULT_PATH)
+find_library(MOONLIGHT_ENET enet PATHS "${MOONLIGHT_BUILD}/enet" REQUIRED NO_DEFAULT_PATH)
+
+add_library(sheprdr_moonlight STATIC moonlight_session.c sunshine_identity.c)
+target_include_directories(sheprdr_moonlight PUBLIC include PRIVATE "${MOONLIGHT_SOURCE}/src")
+if(SHEPRDR_OPENSSL_HEADERS AND IS_DIRECTORY "${SHEPRDR_OPENSSL_HEADERS}/openssl")
+    target_include_directories(sheprdr_moonlight BEFORE PRIVATE "${SHEPRDR_OPENSSL_HEADERS}")
+endif()
+target_compile_features(sheprdr_moonlight PUBLIC c_std_11)
+target_link_libraries(sheprdr_moonlight PRIVATE
+    "${MOONLIGHT_LIBRARY}" "${MOONLIGHT_ENET}" OpenSSL::Crypto Threads::Threads)
+
+configure_file(sheprdr-moonlight.pc.in sheprdr-moonlight.pc @ONLY)
+install(TARGETS sheprdr_moonlight ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+install(FILES "${MOONLIGHT_LIBRARY}" "${MOONLIGHT_ENET}" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+install(FILES include/sheprdr_moonlight.h include/sheprdr_sunshine.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sheprdr-moonlight.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+
+if(BUILD_TESTING)
+    add_executable(sheprdr_moonlight_test tests/stream_test.c)
+    target_link_libraries(sheprdr_moonlight_test PRIVATE sheprdr_moonlight)
+    add_test(NAME sheprdr_moonlight_test COMMAND sheprdr_moonlight_test)
+    set_tests_properties(sheprdr_moonlight_test PROPERTIES TIMEOUT 10)
+    add_executable(sheprdr_sunshine_identity_test tests/identity_test.c)
+    target_link_libraries(sheprdr_sunshine_identity_test PRIVATE sheprdr_moonlight)
+    add_test(NAME sheprdr_sunshine_identity_test COMMAND sheprdr_sunshine_identity_test)
+endif()

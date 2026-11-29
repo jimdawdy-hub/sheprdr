@@ -1,0 +1,149 @@
+package host
+
+import (
+	"context"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jimdawdy-hub/sheprdr/cliphub/internal/linuxclip"
+	"github.com/jimdawdy-hub/sheprdr/cliphub/internal/remote"
+	clipboard "github.com/jimdawdy-hub/sheprdr/cliphub/internal/sync"
+)
+
+type testBoard struct {
+	mu     sync.Mutex
+	sample Sample
+	writes chan string
+}
+
+func (b *testBoard) Read(int) (Sample, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sample, nil
+}
+
+func (b *testBoard) Write(expected int64, text string) (int64, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.sample.Revision != expected {
+		return b.sample.Revision, false, nil
+	}
+	b.sample = Sample{Revision: expected + 1, Text: text, PlainText: true}
+	b.writes <- text
+	return b.sample.Revision, true, nil
+}
+
+func (b *testBoard) userCopy(text string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sample = Sample{Revision: b.sample.Revision + 1, Text: text, PlainText: true}
+}
+
+type testGuest struct {
+	changes chan linuxclip.Change
+	writes  chan string
+}
+
+func (g *testGuest) Changes() <-chan linuxclip.Change { return g.changes }
+
+func (g *testGuest) Write(ctx context.Context, text string) error {
+	select {
+	case g.writes <- text:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestHostEngineRoutesRealFramesAcrossTwoFocusedGuestLinks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	board := &testBoard{sample: Sample{Revision: 1, Text: "existing", PlainText: true}, writes: make(chan string, 4)}
+	vm100 := &testGuest{changes: make(chan linuxclip.Change, 4), writes: make(chan string, 4)}
+	vm104 := &testGuest{changes: make(chan linuxclip.Change, 4), writes: make(chan string, 4)}
+	guests := map[string]*testGuest{"vm100": vm100, "vm104": vm104}
+	connector := func(ctx context.Context, id string) (Link, error) {
+		host, guest := net.Pipe()
+		go remote.Serve(ctx, guest, guests[id], id, 1024)
+		return host, nil
+	}
+	commands := make(chan Command, 4)
+	statuses := make(chan Status, 20)
+	finished := make(chan error, 1)
+	go func() {
+		finished <- Run(ctx, clipboard.Focused, 1024, "mac", []string{"vm100", "vm104"},
+			board, connector, commands, func(status Status) { statuses <- status })
+	}()
+	for range 2 {
+		awaitStatus(t, ctx, statuses, "connected", "")
+	}
+	assertUnchanged(t, vm100.writes, vm104.writes)
+	board.userCopy("Mac copy before selection")
+	commands <- Command{Kind: "focus", Target: "vm100"}
+	awaitStatus(t, ctx, statuses, "focused", "vm100")
+	select {
+	case <-vm100.writes:
+		t.Fatal("selecting VM100 replayed the Mac clipboard")
+	case <-time.After(2 * pasteboardInterval):
+	}
+	assertUnchanged(t, vm100.writes, vm104.writes)
+	commands <- Command{Kind: "send", Target: "vm100"}
+	awaitText(t, ctx, vm100.writes, "Mac copy before selection")
+	board.userCopy("Mac to VM100")
+	awaitText(t, ctx, vm100.writes, "Mac to VM100")
+	vm104.changes <- linuxclip.Change{Text: "private VM104", PlainText: true}
+	vm100.changes <- linuxclip.Change{Text: "VM100 to Mac", PlainText: true}
+	awaitText(t, ctx, board.writes, "VM100 to Mac")
+	assertUnchanged(t, vm100.writes, vm104.writes)
+	commands <- Command{Kind: "focus", Target: "vm104"}
+	awaitStatus(t, ctx, statuses, "focused", "vm104")
+	assertUnchanged(t, vm100.writes, vm104.writes)
+	board.userCopy("Mac to VM104")
+	awaitText(t, ctx, vm104.writes, "Mac to VM104")
+	assertUnchanged(t, vm100.writes)
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("host clipboard engine leaked after cancellation")
+	}
+}
+
+func awaitStatus(t *testing.T, ctx context.Context, statuses <-chan Status, state, target string) {
+	t.Helper()
+	for {
+		select {
+		case status := <-statuses:
+			if status.State == state && (target == "" || status.Target == target) {
+				return
+			}
+		case <-ctx.Done():
+			t.Fatalf("clipboard state %s for %s was not observed", state, target)
+		}
+	}
+}
+
+func awaitText(t *testing.T, ctx context.Context, writes <-chan string, expected string) {
+	t.Helper()
+	select {
+	case text := <-writes:
+		if text != expected {
+			t.Fatal("clipboard bytes differ from the expected sample")
+		}
+	case <-ctx.Done():
+		t.Fatal("clipboard text was not delivered")
+	}
+}
+
+func assertUnchanged(t *testing.T, channels ...<-chan string) {
+	t.Helper()
+	for _, writes := range channels {
+		select {
+		case <-writes:
+			t.Fatal("an untargeted clipboard received a write")
+		default:
+		}
+	}
+}

@@ -1,15 +1,83 @@
-.PHONY: test test-companion companion-trial
+.PHONY: test test-companion test-native test-native-frame test-native-rdp test-native-moonlight native-deps native-sdk native-xcframeworks companion-trial package-mac package-linux
 
 SWIFT ?= swift
 SWIFT_FLAGS ?=
+GO ?= go
+PYTHON ?= python3
 COMPANION_BUILD_DIR ?= app/.build/companion
+FRAME_BUILD_DIR ?= bridges/frame-buffer/build
+RDP_BUILD_DIR ?= bridges/freerdp-bridge/build
+MOONLIGHT_BUILD_DIR ?= bridges/moonlight-bridge/build
+RDP_PREFIX ?= $(CURDIR)/vendor/build/freerdp-prefix
+RDP_OPENSSL_HEADERS ?= $(CURDIR)/vendor/build/openssl-include
+XCFRAMEWORK_DIR ?= $(CURDIR)/vendor/xcframeworks
+MAC_APP ?= $(CURDIR)/app/.build/Sheprdr.app
+LINUX_HELPER ?= $(CURDIR)/cliphub/bin/cliphub-linux
 
 ifeq ($(shell uname -s),Darwin)
 test: test-companion
 endif
 
-test:
-	cd cliphub && go test ./...
+test: test-native-frame
+	cd cliphub && $(GO) test ./...
+
+test-native-frame:
+	cmake -S bridges/frame-buffer -B "$(FRAME_BUILD_DIR)"
+	cmake --build "$(FRAME_BUILD_DIR)"
+	ctest --test-dir "$(FRAME_BUILD_DIR)" --output-on-failure --no-tests=error
+
+native-deps:
+	bash scripts/build-deps.sh
+
+define with-openssl
+if [ -z "$$OPENSSL_ROOT_DIR" ] && [ -L "$(RDP_OPENSSL_HEADERS)/openssl" ]; then \
+	sheprdr_openssl_include=$$(readlink "$(RDP_OPENSSL_HEADERS)/openssl"); \
+	export OPENSSL_ROOT_DIR="$${sheprdr_openssl_include%/include/openssl}"; \
+fi; if [ -n "$$OPENSSL_ROOT_DIR" ]; then \
+	export PKG_CONFIG_PATH="$$OPENSSL_ROOT_DIR/lib/pkgconfig$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}"; \
+fi; $(1)
+endef
+
+test-native-rdp:
+	@$(call with-openssl,cmake -U '*OPENSSL*' -S bridges/freerdp-bridge -B "$(RDP_BUILD_DIR)" \
+		-DSHEPRDR_OPENSSL_HEADERS="$(RDP_OPENSSL_HEADERS)" -DCMAKE_PREFIX_PATH="$(RDP_PREFIX)")
+	cmake --build "$(RDP_BUILD_DIR)"
+	ctest --test-dir "$(RDP_BUILD_DIR)" --output-on-failure --no-tests=error
+
+test-native-moonlight:
+	@$(call with-openssl,cmake -U '*OPENSSL*' -S bridges/moonlight-bridge -B "$(MOONLIGHT_BUILD_DIR)" \
+		-DSHEPRDR_OPENSSL_HEADERS="$(RDP_OPENSSL_HEADERS)")
+	cmake --build "$(MOONLIGHT_BUILD_DIR)"
+	ctest --test-dir "$(MOONLIGHT_BUILD_DIR)" --output-on-failure --no-tests=error
+
+native-sdk: test-native-rdp test-native-moonlight
+	cmake --install "$(RDP_BUILD_DIR)" --prefix "$(RDP_PREFIX)"
+	cmake --install "$(MOONLIGHT_BUILD_DIR)" --prefix "$(RDP_PREFIX)"
+
+native-xcframeworks: native-sdk
+	$(PYTHON) scripts/package-mac.py --prefix "$(RDP_PREFIX)" xcframeworks "$(XCFRAMEWORK_DIR)"
+
+test-native: native-xcframeworks test-native-frame
+	@$(call with-openssl,export SHEPRDR_NATIVE_SDK=1; \
+		export PKG_CONFIG_PATH="$(XCFRAMEWORK_DIR)/pkgconfig:$(RDP_PREFIX)/lib/pkgconfig$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}"; \
+		$(SWIFT) test --package-path app --disable-xctest -Xlinker -rpath -Xlinker "$(RDP_PREFIX)/lib" $(SWIFT_FLAGS))
+
+package-mac: native-xcframeworks
+	mkdir -p "$(CURDIR)/cliphub/bin"
+	cd cliphub && MACOSX_DEPLOYMENT_TARGET=14.0 GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 \
+		$(GO) build -trimpath -o bin/cliphub-mac ./cmd/cliphub-mac
+	@$(call with-openssl,export SHEPRDR_NATIVE_SDK=1; \
+		export PKG_CONFIG_PATH="$(XCFRAMEWORK_DIR)/pkgconfig:$(RDP_PREFIX)/lib/pkgconfig$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}"; \
+		$(SWIFT) build --package-path app -c release --product SheprdrCompanion \
+			-Xlinker -headerpad_max_install_names $(SWIFT_FLAGS) && \
+		bin_dir=$$($(SWIFT) build --package-path app -c release --show-bin-path $(SWIFT_FLAGS)) && \
+		$(PYTHON) scripts/package-mac.py --prefix "$(RDP_PREFIX)" bundle "$(MAC_APP)" \
+			"$$bin_dir/SheprdrCompanion" "$(CURDIR)/cliphub/bin/cliphub-mac" "$(CURDIR)/app/.build/checkouts/TOMLDecoder")
+
+package-linux:
+	mkdir -p "$$(dirname "$(LINUX_HELPER)")"
+	cd cliphub && GOOS=linux GOARCH=amd64 CGO_ENABLED=1 \
+		$(GO) build -trimpath -o "$(LINUX_HELPER)" ./cmd/cliphub-linux
 
 test-companion:
 	$(SWIFT) test --package-path app --disable-xctest $(SWIFT_FLAGS)

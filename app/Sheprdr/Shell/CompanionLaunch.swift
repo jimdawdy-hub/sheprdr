@@ -3,6 +3,7 @@ import Foundation
 enum CompanionLaunchError: LocalizedError {
     case usage
     case invalidConfig
+    case nativeUnavailable
     case missingDefaultConfig(path: String)
     case unsupportedClientBundle(tileID: String, kind: String)
 
@@ -11,9 +12,11 @@ enum CompanionLaunchError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .usage:
-            return "Usage: SheprdrCompanion [--config PATH | roster.json] | --list-windows | --check-config PATH (default config: \(CompanionLaunchError.defaultConfigPath))"
+            return "Usage: SheprdrCompanion [--config PATH | --native PATH | roster.json] | --list-windows | --check-config PATH (default config: \(CompanionLaunchError.defaultConfigPath))"
         case .invalidConfig:
             return "The workspace configuration is invalid. Fix the reported setting and run --check-config again."
+        case .nativeUnavailable:
+            return "The native workspace requires a build with the Sheprdr bridge SDK."
         case let .missingDefaultConfig(path):
             return "No configuration file at \(path). Copy config.example.toml to ~/.config/sheprdr/config.toml or pass --config PATH."
         case let .unsupportedClientBundle(tileID, kind):
@@ -29,23 +32,25 @@ enum CompanionLaunchPlan: Equatable {
     case launchRoster(path: String)
     /// path nil means the default location under the user's home.
     case launchConfig(path: String?)
+    case launchNative(path: String?)
 
-    static func resolve(arguments: [String]) -> CompanionLaunchPlan {
+    static func resolve(arguments: [String], nativeByDefault: Bool = false) -> CompanionLaunchPlan {
         let arguments = Array(arguments.dropFirst())
         switch arguments.first {
         case nil:
-            return .launchConfig(path: nil)
+            return nativeByDefault ? .launchNative(path: nil) : .launchConfig(path: nil)
         case "--list-windows":
             guard arguments.count == 1 else { return .usageError }
             return .listWindows
         case "--check-config":
             guard arguments.count == 2, !arguments[1].hasPrefix("-") else { return .usageError }
             return .checkConfig(path: arguments[1])
-        case "--config":
+        case "--config", "--native":
             guard arguments.count <= 2, arguments.count == 1 || !arguments[1].hasPrefix("-") else {
                 return .usageError
             }
-            return .launchConfig(path: arguments.count == 2 ? arguments[1] : nil)
+            let path = arguments.count == 2 ? arguments[1] : nil
+            return arguments[0] == "--native" ? .launchNative(path: path) : .launchConfig(path: path)
         default:
             guard arguments.count == 1, !arguments[0].hasPrefix("-") else { return .usageError }
             return .launchRoster(path: arguments[0])

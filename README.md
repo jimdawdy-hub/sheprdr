@@ -1,10 +1,48 @@
 # Sheprdr
 
-Sheprdr is a planned macOS workspace for Jim's two KDE desktops, his Omarchy desktop, and the Cotal agents he follows. The native design keeps three live sessions in one window. Click a desktop to type, use Command-Shift-Return to zoom it, and use the Mac tile to return to local work. The Mac tile also shows local and unmapped agents. Copying text shares it with the focused guest by default.
+Sheprdr is an Intel macOS workspace for two KDE desktops, an Omarchy desktop, and the Cotal agents you follow. The native app presents three sessions in one window. Select **Focus** or a mapped Cotal card to type into a desktop. The example config uses Control-Option-Shift-Z to zoom and Control-Option-Shift-M to return to the Mac tile.
 
-**Start with the implementation handoff.** It contains the accepted architecture, controlling build rules, task assignments by model class, and the tests that close each phase. This checkout contains the plan and example configuration. Implementation starts by comparing the intended workflow with the installed Thincast and Moonlight clients. [Implementation handoff](ARCHITECTURE.md) · [Phase and model assignments](ARCHITECTURE.md#phase-and-model-assignments)
+The implementation handoff describes the transport design and the graphical checks for the alpha. The companion remains available for trials with the installed Thincast and Moonlight clients. [Implementation handoff](ARCHITECTURE.md) · [Companion graphical results](https://github.com/jimdawdy-hub/sheprdr/pull/2#issuecomment-7259689679)
 
 The sample names VM100 and VM104 for RDP and VM103 for Sunshine. It uses the Mac's SSH configuration for clipboard transport and the `main` Cotal space for read-only presence. Choose the agent destinations for your own workspace. [Example configuration](config.example.toml)
+
+## Build and run the native app
+
+On an Intel Mac with macOS 14 or later, use Swift 6, Go 1.25 or later, Python 3.9 or later, CMake, pkg-config, and OpenSSL 3. Use the Apple command line tools or Xcode. The build uses the OpenSSL prefix from Homebrew or `OPENSSL_ROOT_DIR`. RDP and Moonlight build from pinned sources.
+
+```sh
+make native-deps
+make test-native
+make package-mac
+app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --check-config config.example.toml
+```
+
+Save a configured copy as `~/.config/sheprdr/config.toml` and open `app/.build/Sheprdr.app` in Finder. To try a different configuration, run `app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --native /path/to/test.toml`.
+
+For each RDP tile, verify the xrdp server certificate fingerprint through a trusted host session and set `certificate_sha256` if needed for your server's certificate. The optional `username` prefills the prompt. Select **Save in Keychain** to reuse credentials for that user and endpoint. To connect Omarchy for the first time, approve the displayed PIN in Sunshine. Pairing is stored in Keychain and subsequent connections reuse it. Shift-Control-Option-Q disconnects the focused Moonlight stream while preserving the guest desktop.
+
+The build produces two Intel XCFrameworks in `vendor/xcframeworks`, links the app from their Intel slices, embeds its runtime libraries, and ad-hoc signs the bundle. The bundle includes dependency notices, including the Moonlight common library's GPLv3 license. Public distribution requires a separate licensing and signing decision.
+
+### Clipboard setup
+
+Build the Linux helper on a compatible Linux amd64 system with Go, a C compiler, pkg-config, and X11, XFixes, and Wayland client development files.
+
+```sh
+make package-linux
+install -Dm755 cliphub/bin/cliphub-linux "$HOME/.local/bin/cliphub-linux"
+```
+
+In a terminal inside each intended graphical login, run the corresponding owner. Use `x11` on each KDE xrdp desktop and `wayland` on the Omarchy desktop. Keep the owner running for the duration of the trial.
+
+```sh
+printf '%s\n' "$XDG_SESSION_ID"
+~/.local/bin/cliphub-linux owner x11
+# In the Omarchy graphical login, use: ~/.local/bin/cliphub-linux owner wayland
+```
+
+Set the remote tile's `clipboard_session` to that login ID, particularly when a console and an xrdp login coexist. If the field is absent, there must be exactly one live registered owner of the correct display kind. The Mac uses each tile's `ssh_target` and verifies the SSH host key through OpenSSH. The SSH process relays clipboard data to the registered owner.
+
+In `focused` mode, new text is shared between the Mac and the focused guest. Click **Send current Mac text** to send text copied before selecting a desktop. Set `mode = "shared"` only when all clipboard-enabled tiles should receive copies. A tile can continue streaming while its clipboard owner or SSH connection is unavailable.
 
 ## Companion focus trial
 
