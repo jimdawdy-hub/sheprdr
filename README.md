@@ -69,3 +69,9 @@ app/.build/companion/SheprdrCompanion /path/to/roster.json  # Phase 0 roster sti
 `--check-config PATH` validates the file and prints the configured tile IDs, labels, kinds, and titles as JSON.
 
 Set each remote tile's `window_title` to the exact title reported by `--list-windows`. Sheprdr looks up the client window on each click and reports missing or ambiguous matches. The Mac tile returns focus to the local workspace. Use the same marker check for configured rows and the roster fixture.
+
+### Live Cotal roster
+
+A workspace opened from TOML starts a read-only `cotal watch --space main --view roster --json` observer using the executable and space from `[cotal]`. Agent cards show the reported status and activity. Selecting a mapped card uses the same window selection as its tile. Agents without a mapping appear under Mac.
+
+If the observer disconnects, Sheprdr keeps the last known cards, marks them stale, and keeps the workspace buttons available. The observer retries on exit and stops when Sheprdr quits.

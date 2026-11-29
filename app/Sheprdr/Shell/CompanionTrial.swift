@@ -112,23 +112,34 @@ private struct ClientWindow {
     }
 }
 
+private final class WorkspaceDocumentView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 @MainActor
 private final class TrialShell: NSObject, NSApplicationDelegate {
     private let titleText: String
     private let prompt: String
     private let actions: [(title: String, action: CompanionWorkspaceAction)]
+    private let workspace: WorkspaceConfig?
     private let status = NSTextField(wrappingLabelWithString: "")
+    private let rosterStatus = NSTextField(wrappingLabelWithString: "Connecting to Cotal…")
+    private var rosterGroups: [NSStackView] = []
+    private var rosterStream: CotalRosterStream?
+    private var watch: CotalWatch?
     private var window: NSWindow?
     private var selection = UUID()
 
     init(
         windowTitle: String,
         prompt: String,
-        actions: [(title: String, action: CompanionWorkspaceAction)]
+        actions: [(title: String, action: CompanionWorkspaceAction)],
+        workspace: WorkspaceConfig? = nil
     ) {
         self.titleText = windowTitle
         self.prompt = prompt
         self.actions = actions
+        self.workspace = workspace
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -145,30 +156,137 @@ private final class TrialShell: NSObject, NSApplicationDelegate {
         stack.alignment = .leading
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        status.stringValue = prompt
+        status.widthAnchor.constraint(equalToConstant: 350).isActive = true
+        if workspace != nil {
+            stack.addArrangedSubview(status)
+            stack.addArrangedSubview(rosterStatus)
+        }
         for (index, row) in actions.enumerated() {
             let button = NSButton(title: row.title, target: self, action: #selector(selectRow(_:)))
             button.tag = index
             stack.addArrangedSubview(button)
+            if workspace != nil {
+                let group = NSStackView()
+                group.orientation = .vertical
+                group.alignment = .leading
+                group.spacing = 4
+                group.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 0)
+                group.isHidden = true
+                rosterGroups.append(group)
+                stack.addArrangedSubview(group)
+            }
         }
-        status.stringValue = prompt
-        stack.addArrangedSubview(status)
-        status.widthAnchor.constraint(equalToConstant: 350).isActive = true
+        if workspace == nil { stack.addArrangedSubview(status) }
 
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: stack.fittingSize),
+            contentRect: NSRect(origin: .zero, size: workspace == nil ? stack.fittingSize : NSSize(width: 460, height: 360)),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         window.title = titleText
-        window.contentView = stack
+        window.contentView = workspace == nil ? stack : scrollingContent(stack)
         window.center()
         self.window = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        if let workspace { startRoster(workspace.cotal) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) { watch?.stop() }
+
+    private func scrollingContent(_ stack: NSStackView) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        let document = WorkspaceDocumentView()
+        scroll.documentView = document
+        document.translatesAutoresizingMaskIntoConstraints = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        NSLayoutConstraint.activate([
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+        ])
+        return scroll
+    }
+
+    private func startRoster(_ config: WorkspaceConfig.Cotal) {
+        rosterStream = CotalRosterStream(space: config.space)
+        let watch = CotalWatch(executable: config.executable, space: config.space, onOutput: { [weak self] bytes in
+            self?.receiveRoster(bytes)
+        }, onUnavailable: { [weak self] in
+            self?.rosterUnavailable()
+        })
+        self.watch = watch
+        watch.start()
+    }
+
+    private func receiveRoster(_ bytes: Data) {
+        let previous = rosterStream?.roster
+        rosterStream?.append(bytes)
+        guard let roster = rosterStream?.roster else { return }
+        if roster.availability == .current { watch?.receivedConnectedSnapshot() }
+        if roster != previous { renderRoster(roster) }
+    }
+
+    private func rosterUnavailable() {
+        let previous = rosterStream?.roster
+        rosterStream?.disconnected()
+        if let roster = rosterStream?.roster, roster != previous { renderRoster(roster) }
+    }
+
+    private func renderRoster(_ roster: CotalRoster) {
+        guard let workspace else { return }
+        switch roster.availability {
+        case .loading: rosterStatus.stringValue = "Connecting to Cotal…"
+        case .current: rosterStatus.stringValue = roster.agents.isEmpty ? "Cotal roster is empty." : ""
+        case .stale: rosterStatus.stringValue = roster.agents.isEmpty ? "Cotal roster unavailable." : "Cotal roster is stale."
+        }
+        rosterStatus.isHidden = rosterStatus.stringValue.isEmpty
+
+        let groups = CotalRosterCards.groups(config: workspace, roster: roster)
+        for (index, (stack, cards)) in zip(rosterGroups, groups).enumerated() {
+            for view in stack.arrangedSubviews {
+                stack.removeArrangedSubview(view)
+                view.removeFromSuperview()
+            }
+            stack.isHidden = cards.isEmpty
+            for card in cards where !card.unmapped {
+                addCard(card, to: stack, tileIndex: index, enabled: roster.availability == .current)
+            }
+            let unmapped = cards.filter(\.unmapped)
+            if !unmapped.isEmpty {
+                stack.addArrangedSubview(NSTextField(labelWithString: "Unmapped agents"))
+                for card in unmapped {
+                    addCard(card, to: stack, tileIndex: index, enabled: roster.availability == .current)
+                }
+            }
+        }
+    }
+
+    private func addCard(_ card: CotalRosterCard, to stack: NSStackView, tileIndex: Int, enabled: Bool) {
+        let button = NSButton(title: "\(card.name) · \(card.status)", target: self, action: #selector(selectRow(_:)))
+        button.tag = tileIndex
+        button.isEnabled = enabled
+        button.cell?.lineBreakMode = .byTruncatingTail
+        stack.addArrangedSubview(button)
+        button.widthAnchor.constraint(lessThanOrEqualToConstant: 385).isActive = true
+        if let activity = card.activity {
+            let label = NSTextField(wrappingLabelWithString: activity)
+            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            label.maximumNumberOfLines = 2
+            stack.addArrangedSubview(label)
+            label.widthAnchor.constraint(lessThanOrEqualToConstant: 385).isActive = true
+        }
+    }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         selection = UUID()
@@ -271,12 +389,14 @@ private enum CompanionTrial {
 
         case let .launchConfig(path):
             let data = try CompanionConfigLoader.loadConfigData(path: path, homePath: NSHomeDirectory())
-            let tiles = companionTiles(from: try WorkspaceConfig.load(data))
+            let config = try WorkspaceConfig.load(data)
+            let tiles = companionTiles(from: config)
             guard !tiles.isEmpty else { throw CompanionLaunchError.invalidConfig }
             shell = TrialShell(
                 windowTitle: "Sheprdr Workspaces",
                 prompt: "Select a workspace.",
-                actions: CompanionWorkspaceActions.forTiles(tiles)
+                actions: CompanionWorkspaceActions.forTiles(tiles),
+                workspace: config
             )
         }
 
