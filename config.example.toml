@@ -1,6 +1,9 @@
 # Example for Jim's four tiles. Copy to ~/.config/sheprdr/config.toml when running the app.
 # The video host is a DNS name. ssh_target uses the Mac user's SSH configuration.
 # Passwords, pairing keys, and certificate trust belong in the user's credential store.
+# The focus companion selects remote tiles by window_title. Set each one to the
+# exact title app/.build/companion/SheprdrCompanion --list-windows reports while
+# that session is open, then verify with --check-config.
 
 [window]
 # Host shortcuts apply while the native window is active.

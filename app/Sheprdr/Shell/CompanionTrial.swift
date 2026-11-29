@@ -2,7 +2,6 @@ import AppKit
 import ApplicationServices
 
 private enum TrialError: LocalizedError {
-    case usage
     case invalidRoster
     case accessibility
     case cannotInspect
@@ -12,8 +11,6 @@ private enum TrialError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .usage:
-            return "Usage: SheprdrCompanion roster.json | --list-windows"
         case .invalidRoster:
             return "Use at least one named roster entry with an exact title and a supported client bundle ID."
         case .accessibility:
@@ -31,14 +28,12 @@ private enum TrialError: LocalizedError {
 }
 
 private struct ClientWindow {
-    static let bundleIDs = ["com.thincast.rdc.app", "com.moonlight-stream.Moonlight"]
-
     let id: CompanionWindowID
     let application: NSRunningApplication
     let applicationElement: AXUIElement
     let element: AXUIElement
 
-    static func list(bundleIDs: [String] = bundleIDs) throws -> [ClientWindow] {
+    static func list(bundleIDs: [String] = CompanionClientBundles.all) throws -> [ClientWindow] {
         guard AXIsProcessTrusted() else { throw TrialError.accessibility }
 
         var result: [ClientWindow] = []
@@ -119,13 +114,21 @@ private struct ClientWindow {
 
 @MainActor
 private final class TrialShell: NSObject, NSApplicationDelegate {
-    private let entries: [CompanionTrialEntry]
+    private let titleText: String
+    private let prompt: String
+    private let actions: [(title: String, action: CompanionWorkspaceAction)]
     private let status = NSTextField(wrappingLabelWithString: "")
     private var window: NSWindow?
     private var selection = UUID()
 
-    init(entries: [CompanionTrialEntry]) {
-        self.entries = entries
+    init(
+        windowTitle: String,
+        prompt: String,
+        actions: [(title: String, action: CompanionWorkspaceAction)]
+    ) {
+        self.titleText = windowTitle
+        self.prompt = prompt
+        self.actions = actions
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -142,12 +145,12 @@ private final class TrialShell: NSObject, NSApplicationDelegate {
         stack.alignment = .leading
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        for (index, entry) in entries.enumerated() {
-            let button = NSButton(title: entry.name, target: self, action: #selector(selectEntry(_:)))
+        for (index, row) in actions.enumerated() {
+            let button = NSButton(title: row.title, target: self, action: #selector(selectRow(_:)))
             button.tag = index
             stack.addArrangedSubview(button)
         }
-        status.stringValue = "Select a roster entry to open its desktop."
+        status.stringValue = prompt
         stack.addArrangedSubview(status)
         status.widthAnchor.constraint(equalToConstant: 350).isActive = true
 
@@ -157,7 +160,7 @@ private final class TrialShell: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Sheprdr Focus Trial"
+        window.title = titleText
         window.contentView = stack
         window.center()
         self.window = window
@@ -167,16 +170,35 @@ private final class TrialShell: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    @objc private func selectEntry(_ sender: NSButton) {
-        let entry = entries[sender.tag]
+    func applicationDidBecomeActive(_ notification: Notification) {
+        selection = UUID()
+    }
+
+    @objc private func selectRow(_ sender: NSButton) {
         selection = UUID()
         let attempt = selection
-        do {
-            let target = try ClientWindow.select(entry.window)
-            status.stringValue = "Checking window focus…"
-            verifyFocus(target, name: entry.name, attempt: attempt, retries: 10)
-        } catch {
-            status.stringValue = error.localizedDescription
+        let row = actions[sender.tag]
+
+        switch row.action {
+        case .macAnchor:
+            status.stringValue = "Mac selected."
+            NSApp.activate()
+
+        case let .raise(windowID):
+            do {
+                let target = try ClientWindow.select(windowID)
+                status.stringValue = "Checking window focus…"
+                verifyFocus(target, name: row.title, attempt: attempt, retries: 10)
+            } catch {
+                status.stringValue = error.localizedDescription
+            }
+
+        case let .needsTitle(name):
+            status.stringValue = "Open the client, then use --list-windows to set window_title for \(name)."
+
+        case let .unsupported(tileID, kind):
+            status.stringValue = CompanionLaunchError.unsupportedClientBundle(
+                tileID: tileID, kind: kind).localizedDescription
         }
     }
 
@@ -194,6 +216,13 @@ private final class TrialShell: NSObject, NSApplicationDelegate {
     }
 }
 
+private func companionTiles(from config: WorkspaceConfig) -> [CompanionWorkspaceTile] {
+    config.tiles.map { tile in
+        CompanionWorkspaceTile(
+            id: tile.id, label: tile.label, kind: tile.kind.rawValue, windowTitle: tile.windowTitle)
+    }
+}
+
 @main
 private enum CompanionTrial {
     @MainActor
@@ -208,25 +237,50 @@ private enum CompanionTrial {
 
     @MainActor
     private static func run() throws {
-        guard CommandLine.arguments.count == 2 else { throw TrialError.usage }
-        let argument = CommandLine.arguments[1]
-        if argument == "--list-windows" {
+        let shell: TrialShell
+        switch CompanionLaunchPlan.resolve(arguments: CommandLine.arguments) {
+        case .usageError:
+            throw CompanionLaunchError.usage
+
+        case .listWindows:
             let windows = try ClientWindow.list()
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(windows.map(\.id))
             FileHandle.standardOutput.write(data + Data([10]))
             return
+
+        case let .checkConfig(path):
+            let data = try CompanionConfigLoader.loadConfigData(path: path, homePath: NSHomeDirectory())
+            let report = try CompanionConfigCheck.json(
+                path: path, tiles: companionTiles(from: try WorkspaceConfig.load(data)))
+            FileHandle.standardOutput.write(report + Data([10]))
+            return
+
+        case let .launchRoster(path):
+            let data = try Data(contentsOf: URL(fileURLWithPath: path))
+            let entries = try JSONDecoder().decode([CompanionTrialEntry].self, from: data)
+            guard !entries.isEmpty, entries.allSatisfy({
+                !$0.name.isEmpty && !$0.window.title.isEmpty && CompanionClientBundles.isSupported($0.window.bundleID)
+            }) else { throw TrialError.invalidRoster }
+            shell = TrialShell(
+                windowTitle: "Sheprdr Focus Trial",
+                prompt: "Select a roster entry to open its desktop.",
+                actions: entries.map { ($0.name, .raise($0.window)) }
+            )
+
+        case let .launchConfig(path):
+            let data = try CompanionConfigLoader.loadConfigData(path: path, homePath: NSHomeDirectory())
+            let tiles = companionTiles(from: try WorkspaceConfig.load(data))
+            guard !tiles.isEmpty else { throw CompanionLaunchError.invalidConfig }
+            shell = TrialShell(
+                windowTitle: "Sheprdr Workspaces",
+                prompt: "Select a workspace.",
+                actions: CompanionWorkspaceActions.forTiles(tiles)
+            )
         }
 
-        let data = try Data(contentsOf: URL(fileURLWithPath: argument))
-        let entries = try JSONDecoder().decode([CompanionTrialEntry].self, from: data)
-        guard !entries.isEmpty, entries.allSatisfy({
-            !$0.name.isEmpty && !$0.window.title.isEmpty && ClientWindow.bundleIDs.contains($0.window.bundleID)
-        }) else { throw TrialError.invalidRoster }
-
         let app = NSApplication.shared
-        let shell = TrialShell(entries: entries)
         app.setActivationPolicy(.regular)
         app.delegate = shell
         withExtendedLifetime(shell) { app.run() }

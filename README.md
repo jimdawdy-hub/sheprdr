@@ -49,4 +49,23 @@ Jim logged in to xrdp manually on each of three fresh Thincast connections. VM10
 
 After login in the title-bar and terminal-click trials, the guest reported the correct terminal focused while its test text was missing from the Thincast view. Resizing restored the visible text before typing. The terminal-click trial returned the window to its previous size. The cause of the initial three missed markers remains open.
 
-For the next check, show a changing counter in the disposable terminal. After each fresh reconnect and manual login, confirm the receiver has focus from inside the guest. At the same elapsed time after login, compare trials with and without resizing. Record whether Thincast shows the current counter and whether the receiver gets the complete first marker. Keep VM104's connection open.
+### VM100 saved-login checks
+
+The updated Thincast credential rejoined the existing xrdp session automatically after the RDP file-open confirmation. In the first trial the terminal was visible and focused, and the roster-selected window reported `Raised VM100`. The marker missed. Clicking inside the visible terminal delivered the control marker on the same connection. [Saved-login trial](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7253987812)
+
+Three further reconnects confirmed the same workaround with VM104 still connected. A title-bar click followed by typing after about 100 ms and roster selection followed by typing after about 750 ms both missed. A click inside the terminal followed by typing after about 100 ms delivered the complete marker. Click-free first-keystroke delivery remains open for VM100. For the companion trial, click inside the visible guest terminal before typing. [Saved-login comparison](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7254012154)
+
+## Companion workspace selection
+
+Build with Swift 6 and run the same companion executable. Copy `config.example.toml` to `~/.config/sheprdr/config.toml` for the default launch, or pass a configuration file with `--config`. The window shows one row per configured tile.
+
+```sh
+app/.build/companion/SheprdrCompanion --check-config config.example.toml
+app/.build/companion/SheprdrCompanion                     # default config
+app/.build/companion/SheprdrCompanion --config my.toml    # explicit config
+app/.build/companion/SheprdrCompanion /path/to/roster.json  # Phase 0 roster still works
+```
+
+`--check-config PATH` validates the file and prints the configured tile IDs, labels, kinds, and titles as JSON.
+
+Set each remote tile's `window_title` to the exact title reported by `--list-windows`. Sheprdr looks up the client window on each click and reports missing or ambiguous matches. The Mac tile returns focus to the local workspace. Use the same marker check for configured rows and the roster fixture.

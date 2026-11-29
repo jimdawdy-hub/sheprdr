@@ -1,9 +1,8 @@
 .PHONY: test test-companion companion-trial
 
-SWIFTC ?= swiftc
-SWIFT_FLAGS ?= -target x86_64-apple-macosx14.0
+SWIFT ?= swift
+SWIFT_FLAGS ?=
 COMPANION_BUILD_DIR ?= app/.build/companion
-COMPANION_SHELL := app/Sheprdr/Shell
 
 ifeq ($(shell uname -s),Darwin)
 test: test-companion
@@ -13,10 +12,9 @@ test:
 	cd cliphub && go test ./...
 
 test-companion:
-	mkdir -p "$(COMPANION_BUILD_DIR)"
-	$(SWIFTC) $(SWIFT_FLAGS) $(COMPANION_SHELL)/CompanionWindow.swift app/Tests/CompanionWindowTests.swift -o "$(COMPANION_BUILD_DIR)/window-tests"
-	"$(COMPANION_BUILD_DIR)/window-tests"
+	$(SWIFT) test --package-path app --disable-xctest $(SWIFT_FLAGS)
 
 companion-trial:
+	$(SWIFT) build --package-path app --product SheprdrCompanion $(SWIFT_FLAGS)
 	mkdir -p "$(COMPANION_BUILD_DIR)"
-	$(SWIFTC) $(SWIFT_FLAGS) $(COMPANION_SHELL)/CompanionWindow.swift $(COMPANION_SHELL)/CompanionTrial.swift -o "$(COMPANION_BUILD_DIR)/SheprdrCompanion"
+	cp "$$($(SWIFT) build --package-path app --show-bin-path $(SWIFT_FLAGS))/SheprdrCompanion" "$(COMPANION_BUILD_DIR)/SheprdrCompanion"
