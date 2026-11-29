@@ -1,0 +1,28 @@
+# Xcode / Swift
+.build/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# C/C++ & Vendor Builds
+vendor/src/
+vendor/build/
+vendor/xcframeworks/
+*.o
+*.a
+*.dylib
+
+# Go / Rust binaries
+cliphub/bin/
+target/
+
+# Local config & secrets
+config.toml
+*.local.toml
+.env
+
+# macOS
+.DS_Store

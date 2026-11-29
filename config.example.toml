@@ -1,0 +1,57 @@
+# Example Sheprdr configuration
+# Copy to ~/.config/sheprdr/config.toml (or local config.toml)
+
+[window]
+# Reserved host-only shortcut to toggle active pane full-screen / 2x2 grid.
+# Never forwarded to remote VMs.
+zoom_hotkey = "cmd+shift+enter"
+# Optional: return to macOS desktop (same as clicking the Mac tile)
+mac_hotkey = "cmd+shift+m"
+grid_fps_unfocused = 10
+grid_fps_focused = 60
+
+[clipboard]
+# Out-of-band plain-text (UTF-8) sync hub; RDP CLIPRDR & Moonlight clipboard stay OFF.
+listen_addr = "0.0.0.0:9845" # bind to Tailscale / LAN interface
+max_bytes = 1048576          # 1 MiB text cap
+
+[cotal]
+# How Sheprdr maps Cotal roster entries to VM tiles:
+# "prefix" matches agent names like "claude@vm1" -> tile "vm1"
+# "channel" watches per-tile channels like "#vm1"
+mapping_mode = "prefix"
+poll_interval_ms = 1000
+
+[[tiles]]
+id = "mac"
+label = "Mac"
+kind = "mac_anchor" # Static screenshot / click-to-hide Sheprdr
+
+[[tiles]]
+id = "vm1"
+label = "VM1-Server1"
+kind = "rdp"        # KDE xrdp
+host = "100.x.x.1"
+port = 3389
+width = 1920
+height = 1200
+clipboard_port = 9845
+
+[[tiles]]
+id = "vm2"
+label = "VM2-Server2"
+kind = "rdp"        # KDE xrdp
+host = "100.x.x.2"
+port = 3389
+width = 1920
+height = 1200
+clipboard_port = 9845
+
+[[tiles]]
+id = "omarchy"
+label = "VM3-Omarchy"
+kind = "moonlight"  # Sunshine / Hyprland Wayland
+host = "100.x.x.3"
+width = 2560
+height = 1600
+clipboard_port = 9845
