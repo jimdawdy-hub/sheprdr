@@ -1,13 +1,7 @@
 # Sheprdr
 
-Native macOS multi-VM remote desktop mosaic + out-of-band text clipboard + Cotal agent status cockpit.
+Sheprdr is a planned macOS workspace for Jim's two KDE desktops, his Omarchy desktop, and the Cotal agents he follows. The native design keeps three live sessions in one window. Click a desktop to type, use Command-Shift-Return to zoom it, and use the Mac tile to return to local work. The Mac tile also shows local and unmapped agents. Copying text shares it with the focused guest by default.
 
-## What It Is
-- **4-Tile Launch Grid:** Static Mac anchor tile (click to hide/switch to macOS desktop) + live KDE `xrdp` tiles + Omarchy (Sunshine/Moonlight) tile.
-- **Click-to-Focus & Hotkey Zoom:** Click any tile to route raw OS keyboard/mouse input to that machine; press the reserved host hotkey (`Cmd+Shift+Enter`) to zoom the active tile full-screen and back—with **no dynamic resolution thrashing** (`DISPLAYCONTROL` disabled; GPU downscales in Metal/`AVSampleBufferDisplayLayer`).
-- **Out-of-Band Text Clipboard (`cliphub`):** Plain UTF-8 text sync over Tailscale/LAN (`NSPasteboard` ↔ `xclip` on KDE / `wl-copy` on Omarchy). RDP `CLIPRDR` and Moonlight clipboard channels are **disabled** to eliminate protocol deadlocks.
-- **Cotal Status Pills:** Watches Cotal presence (`idle` / `working` / `waiting`) and lights up the corresponding VM tile border when an agent on that box needs attention.
+**Start with the implementation handoff.** It contains the accepted architecture, controlling build rules, task assignments by model class, and the tests that close each phase. This checkout contains the plan and example configuration. Implementation starts by comparing the intended workflow with the installed Thincast and Moonlight clients. [Implementation handoff](ARCHITECTURE.md) · [Phase and model assignments](ARCHITECTURE.md#phase-and-model-assignments)
 
-## Docs
-- See [ARCHITECTURE.md](./ARCHITECTURE.md) for the repo layout, build pipeline, component boundaries, and known landmines.
-- See [config.example.toml](./config.example.toml) for tile, hotkey, clipboard, and Cotal configuration.
+The sample names VM100 and VM104 for RDP and VM103 for Sunshine. It uses the Mac's SSH configuration for clipboard transport and the `main` Cotal space for read-only presence. Choose the agent destinations for your own workspace. [Example configuration](config.example.toml)

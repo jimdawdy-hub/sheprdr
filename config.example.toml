@@ -1,57 +1,61 @@
-# Example Sheprdr configuration
-# Copy to ~/.config/sheprdr/config.toml (or local config.toml)
+# Example for Jim's four tiles. Copy to ~/.config/sheprdr/config.toml when running the app.
+# The video host is a DNS name. ssh_target uses the Mac user's SSH configuration.
+# Passwords, pairing keys, and certificate trust belong in the user's credential store.
 
 [window]
-# Reserved host-only shortcut to toggle active pane full-screen / 2x2 grid.
-# Never forwarded to remote VMs.
+# Host shortcuts apply while the native window is active.
 zoom_hotkey = "cmd+shift+enter"
-# Optional: return to macOS desktop (same as clicking the Mac tile)
 mac_hotkey = "cmd+shift+m"
-grid_fps_unfocused = 10
-grid_fps_focused = 60
 
 [clipboard]
-# Out-of-band plain-text (UTF-8) sync hub; RDP CLIPRDR & Moonlight clipboard stay OFF.
-listen_addr = "0.0.0.0:9845" # bind to Tailscale / LAN interface
-max_bytes = 1048576          # 1 MiB text cap
+# "focused" connects the Mac clipboard to the selected remote desktop.
+# Choosing "shared" includes the Mac and every remote tile with an ssh_target.
+mode = "focused"
+max_bytes = 1048576  # UTF-8 bytes per change, in each direction
 
 [cotal]
-# How Sheprdr maps Cotal roster entries to VM tiles:
-# "prefix" matches agent names like "claude@vm1" -> tile "vm1"
-# "channel" watches per-tile channels like "#vm1"
-mapping_mode = "prefix"
-poll_interval_ms = 1000
+executable = "~/.local/bin/cotal"
+space = "main"
+
+[cotal.agent_tiles]
+# Example destinations for these agent names in the selected space.
+# Choose the desktop you want to open. Unmapped agents appear in the Mac tile.
+"codex" = "vm100"
+"mac-codex" = "mac"
 
 [[tiles]]
 id = "mac"
 label = "Mac"
-kind = "mac_anchor" # Static screenshot / click-to-hide Sheprdr
+kind = "mac_anchor"
 
 [[tiles]]
-id = "vm1"
-label = "VM1-Server1"
-kind = "rdp"        # KDE xrdp
-host = "100.x.x.1"
+id = "vm100"
+label = "Desktop · VM100"
+kind = "rdp"
+host = "desktop"
 port = 3389
-width = 1920
-height = 1200
-clipboard_port = 9845
+width = 1280
+height = 800
+ssh_target = "vm100"
 
 [[tiles]]
-id = "vm2"
-label = "VM2-Server2"
-kind = "rdp"        # KDE xrdp
-host = "100.x.x.2"
+id = "vm104"
+label = "Kubuntu · VM104"
+kind = "rdp"
+host = "strata-vm104"
 port = 3389
-width = 1920
-height = 1200
-clipboard_port = 9845
+width = 1280
+height = 800
+ssh_target = "vm104"
 
 [[tiles]]
 id = "omarchy"
-label = "VM3-Omarchy"
-kind = "moonlight"  # Sunshine / Hyprland Wayland
-host = "100.x.x.3"
+label = "Omarchy · VM103"
+kind = "moonlight"
+host = "omarchyvm"
+app = "Desktop"
+codec = "h264"
 width = 2560
-height = 1600
-clipboard_port = 9845
+height = 1440
+fps = 30
+ssh_target = "jim@omarchyvm"

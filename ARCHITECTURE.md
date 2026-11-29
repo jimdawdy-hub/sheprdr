@@ -1,109 +1,170 @@
-# Sheprdr Architecture & Critique Spec
+# Sheprdr implementation handoff
 
-> **Status:** Pre-implementation blueprint (v0.1). Designed for multi-model architectural critique before code generation.
+Build a workspace on Jim’s Intel Mac where he can spot an agent, open the desktop that contains its terminal, type, zoom, and return to the overview. Carry the same three remote sessions through those actions. The fourth tile returns Jim to the Mac and holds local and unmapped agents.
 
-## 1. Non-Goals (Intentional Scope Cuts)
-- **No Herdr / terminal multiplexer embedding:** Agents already run inside terminal windows on each VM's desktop. Clicking a VM tile reaches both terminals and GUI apps.
-- **No dynamic remote resolution resizing (`DISPLAYCONTROL`):** Each VM runs at a fixed logical resolution. The macOS compositor scales textures in GPU for the 2x2 grid vs. full-screen zoom.
-- **No rich clipboard / file transfer:** Plain UTF-8 text only. RDP `CLIPRDR` and Moonlight clipboard channels are **hard-disabled**.
-- **No `Cmd` ↔ `Ctrl` key remapping:** Raw OS keybindings per pane. Only reserved host hotkeys are intercepted locally.
-- **No live macOS screen capture:** The Mac tile is a static anchor/screenshot; clicking it hides/minimizes Sheprdr (or switches macOS Spaces) to return to the local desktop.
+Start with Phase 0. Thincast and Moonlight already reach these desktops. If their windows meet the interaction requirements, deliver the roster and clipboard as a companion. If the workflow needs one window with reliable focus and zoom, build the native mosaic. The first native milestone is one usable RDP tile and one usable Moonlight tile **together on the Mac**. Add the second RDP connection to the same window before investing in distribution packaging.
 
----
+Leave terminal windows and GUI applications inside their existing guest sessions. The first release keeps Herdr integration, live Mac screen capture, file transfer, and Cmd/Ctrl remapping out of scope. Zoom scales the guest’s fixed desktop locally.
 
-## 2. Repository Layout
+The initial commit `9408595` contains four tracked files. The paths below are intended locations as code lands. A fresh clone can create each directory with its first real file. The configuration contract is in the [example TOML](config.example.toml).
 
-```text
-sheprdr/
-├── app/
-│   └── Sheprdr/                     # Native macOS App (Swift + AppKit/SwiftUI + Metal)
-│       ├── Shell/                   # 2x2 Mosaic layout, full-screen zoom transitions, Mac anchor tile
-│       ├── Tiles/                   # Tile protocol + RDPView / MoonlightView / MacAnchorView
-│       ├── Input/                   # Global/local NSEvent tap, reserved host hotkeys, stuck-key flusher
-│       ├── Cotal/                   # Cotal roster/presence client + tile badge state machine
-│       └── Clipboard/               # Embedded client or IPC to local cliphub daemon
-├── bridges/                         # Thin C / Obj-C++ FFI shims (minimal surface area)
-│   ├── freerdp-bridge/              # Wraps MacFreeRDP/libfreerdp -> CVPixelBuffer + raw input
-│   └── moonlight-bridge/            # Wraps libmoonlight-common-c + VideoToolbox -> CVPixelBuffer + raw input
-├── cliphub/                         # Standalone Go (or Rust) plain-text clipboard sync daemon
-│   ├── cmd/cliphub-mac/             # NSPasteboard watcher + WebSocket hub
-│   ├── cmd/cliphub-linux/           # xclip (KDE xrdp) + wl-clipboard (Omarchy Hyprland) agent
-│   └── internal/sync/               # Echo-loop prevention (SHA-256 hash + origin ID + monotonic seq)
-├── scripts/
-│   └── build-deps.sh                # Builds/pins vendor C libs into .xcframeworks before Xcode/SwiftPM
-├── vendor/                          # Git-ignored third-party sources & compiled .xcframeworks
-├── config.example.toml              # Tile definitions, hotkeys, clipboard & Cotal mapping
-├── ARCHITECTURE.md
-└── README.md
+## Build rules
+
+**Vibecode Enforcer and TDD Guard govern every implementation phase.** On Jim’s Mac, read both skill entry points. The rules and examples here also apply when an implementer receives only this checkout. [Vibecode Enforcer](../vibecode-enforcer/SKILL.md) · [TDD Guard](/Users/jimdawdy/.agents/skills/tdd-guard/SKILL.md)
+
+1. **Prove each new behavior red, green, then refactor.** Write one focused test, run it, and observe the expected failure before changing production logic. Make the smallest change that passes it. Run the same test again, then run its suite. Refactor while green and rerun. A missing SDK or an unrelated compile error is a setup failure. For a bug, reproduce the reported behavior first. Keep the command, failing assertion, and green exit in the commit or handoff summary. A test added after the fix gives weaker evidence.
+2. **Verify hook enforcement in the implementation session.** From the repo root, invoke `$tdd-guard status` in Codex or `/tdd-guard status` in Claude Code or Antigravity. Only an injected `[TDD-GUARD HOOK]` line establishes the reported state. Repeat it exactly when answering a guard command. If absent, report that `UserPromptSubmit` or `PreInvocation` did not fire for that turn. In Codex, open `/hooks`, trust the entries from `~/.codex/hooks.json`, and retry. In Claude Code or Antigravity, start a fresh session and retry. Jim controls explicit mode changes. Resolve a denied write by correcting the test or guard configuration. Continue the red-first discipline while diagnosing a missing hook.
+3. **Check what the guard covers.** This scratch checkout is outside `~/Projects`. The installed wrappers look for a `probity.config.*` in scope. The generic template’s `src/**` and `lib/**` patterns miss Sheprdr’s production paths. In Phase 1 scope a repo-local configuration to Swift behavior, bridge code, and Go logic. Exclude test files, generated dependencies, and presentation-only layout. Verify with a disposable test file and an unimplemented behavior that a test edit is admitted and a premature production edit is denied. Exercise each language used. The inspected Antigravity matcher recognizes `go test` and `make test`. It omits plain `swift test`, `ctest`, and Objective-C `.m` and `.mm` edits. A real `make test` target can run the relevant suites and propagate failure. Use focused tests and the native build checks for any uncovered bridge edits. Report the actual coverage. Probity’s AI judgment and command-pattern checks supplement deterministic test exits. [Bailiff setup](../vibecode-enforcer/references/bailiff-setup.md) · [Installed Antigravity matcher](/Users/jimdawdy/.agents/hooks/tdd/antigravity-tdd-gate.cjs)
+4. **Apply Rule Zero.** Check external behavior against an independent source. Use the installed CLI’s JSON for Cotal, the pinned upstream header for a bridge signature, the guest’s encoder log for a codec, a visible moving desktop for presentation, and a guest-side event viewer for input. A fixture produced by the parser under test cannot validate that parser. Test doubles can generate a disconnect or a clock tick. Exercise the real parser, state transitions, transport boundary, and final application on their respective checks. [Rule Zero](../vibecode-enforcer/references/opposing-counsel.md)
+5. **Run deterministic checks first.** As each component lands, run its compiler, tests, and applicable static checks. Pin dependencies and their submodules, verify their provenance, scan staged content and Git history for secrets, and surface errors with a recoverable UI state. Use the same commands locally and in CI when CI is available. Keep credentials, clipboard contents, keystrokes, and raw agent activity out of logs, fixtures, and commits. Validate input at the receiving end, cap allocations before reading payloads, and keep operations safe across retries. [Universal base checks](../vibecode-enforcer/references/base.md)
+6. **Judge the product by the harm it can cause.** The native desktop app and its read-only roster observer fall outside the enforcer’s SaaS, data-platform, and agent-runtime profiles. A formal audit uses `OUT OF PROFILE`, the universal base, and the four desktop-specific harms below. Revisit the profile if the product gains agent-control powers. Distinguish a verified pass from partial, missing, unknown, or inapplicable. Reserve blockers for evidenced defects. An unrun hardware check stays open.
+7. **Keep review bounded.** For a high-risk change, give a fresh reviewer the goal, invariants, raw diff, and relevant file paths. Prefer a different model family. Cite a command or file and line for each blocker. Fix proven regressions with a red test first. Nits are advisory. Allow one review round and a targeted check of substantive fixes. Escalate a remaining trade-off to Jim. Use the canonical checkout and small commits. Git history, test exits, and concise observations are sufficient. [Process hygiene](../vibecode-enforcer/references/anti-bureaucracy.md)
+
+| Harm to Jim or his work | Required observation |
+|---|---|
+| A key, modifier, drag, or paste reaches the wrong desktop | Guest event viewers and disposable clipboards show that only the selected destination received the action, including during a focus change. |
+| A peer or log receives sensitive clipboard text or credentials | An untrusted peer is refused, the unfocused guest retains its sentinel text in focused mode, and the known test sentinel is absent from logs. |
+| Reconnect or feedback silently overwrites a newer clipboard | A → B → A remains possible. Duplicate or old messages and reconnect after either end restarts leave the newer copy intact. |
+| A frozen picture or stale badge looks live and invites input into the wrong session | Interrupt one connection. Its tile shows the loss and stops accepting input, the other tiles remain usable, and reconnection reaches the intended desktop. |
+
+## Reference machines and sessions
+
+These observations are dated **2026-11-28**. Recheck host identity and session state before a live test. RDP and Sunshine need a resolvable network hostname. The separate `ssh_target` field accepts a destination from the Mac user’s SSH configuration.
+
+| Tile ID | Verified endpoint | Starting settings and evidence |
+|---|---|---|
+| `mac` | MacBookPro11,5, Intel x86_64, macOS 14.8.7. The panel has 2880×1800 pixels and 1440×900 logical points. | VideoToolbox reports hardware H.264 decoding and no hardware HEVC decoding. Moonlight 6.2.0 logged 30 rendered fps at 2560×1440 using `AVSampleBufferDisplayLayer` (Apple’s video presentation layer). Its OpenGL preference applies to the Qt interface. Three-tile performance and grid legibility need a direct test. |
+| `vm100` | `pve-freecase` VM100, RDP host `desktop`, SSH alias `vm100` | xrdp 0.10.6.1 logged H.264 with the guest’s software x264 encoder at 1280×800. A console on `:0` and an xrdp session on `:10` coexisted. Select the intended xrdp desktop. |
+| `vm104` | `pve-inference` VM104, Kubuntu, RDP host `strata-vm104`, SSH alias `vm104` | xrdp 0.10.6.1 also logged H.264 with x264 at 1280×800. Both KDE user-service managers exposed `DISPLAY=:10.0` at inspection. Neither guest had `xclip` or `xsel` on its command path. |
+| `omarchy` | `pve-inference` VM103, Sunshine host `omarchyvm`, SSH destination `jim@omarchyvm` | Sunshine exposed the `Desktop` app. A connected session logged `h264_vulkan` encoding on the Quadro RTX 5000. Use H.264 at 2560×1440 and 30 fps initially. Guest display size and negotiated video size can differ. The older VM151 on `pve-freecase` was stopped. |
+
+The Mac had Swift, Go, CMake, and Apple Command Line Tools selected. `xcodebuild -version` required full Xcode. Use SwiftPM and a C toolchain for the initial prototype where supported. Select a compatible full Xcode installation when packaging needs it. Preserve the working clients as the comparison and recovery path.
+
+## Phase and model assignments
+
+Use the lowest class that can independently verify the task. **Low** means Luna class, **Medium** means Terra class, and **High** means Sol, Astra, Opus, or Neon class. A Low owner can run a prescribed hardware check. A High owner interprets unexpected protocol, security, lifetime, or cross-session results. When a behavior changes hands, pass the failing test and its expected result so the next owner can rerun it before editing.
+
+| Phase | Depends on | Low (Luna) | Medium (Terra) | High (Sol / Astra / Opus / Neon) |
+|---|---|---|---|---|
+| 0. Establish the baseline | Existing clients | Inventory versions, tile IDs, and display sizes. Run the comparison script of actions below. | Arrange the three client windows and capture timing and resource observations. | Decide which interaction justifies embedding and record the evidence for the chosen route. |
+| 1. Configure the workspace and tests | 0 | Add sanitized config cases and command documentation. | Build the config reader, test entry points, and Mac window or companion shell. | Define focus ownership for both routes. Verify guard scope and trust boundaries. |
+| 2. Present one RDP desktop | 1, native route | Check build flags and add rectangle and stride fixtures. | Implement geometry and presentation against the agreed buffer contract. | Own the FreeRDP session, certificate checks, damage updates, buffer lifetime, and teardown. |
+| 3. Present one Sunshine desktop | 1, native route, shared display contract | Verify pins, submodules, and sanitized response fixtures. | Implement connection status and retry UI. | Own pairing, certificate identity, launch/resume, decode callbacks, and VideoToolbox delivery. |
+| 4. Operate the mosaic | 2 and 3 | Run the input and display matrix on all three guests. | Build borders, local zoom, geometry, and stale/error presentation. | Own key and button routing, race handling, concurrent stream performance, and the native go/no-go. |
+| 5. Show the Cotal roster | 1 for parsing and companion. 4 for native integration. | Sanitize real-shaped fixtures and check labels and accessibility. | Build the subprocess reader, explicit mapping, reconnection, and badges. | Resolve any ambiguous desktop identity and verify the companion’s focus signal. |
+| 6. Share plain text | 1 for protocol tests. 4 or 5 for a trustworthy focus signal on the chosen route. | Add bilateral clipboard cases, Unicode, size boundaries, and sentinel checks. | Build Mac and Linux adapters after the routing and session contract is settled. | Own SSH trust, session selection, ordering, focus changes, and restart safety. |
+| 7. Package and verify | 5 and 6, plus 4 for native | Reproduce a clean build, verify binary architectures, update usage and notices. | Assemble the app and helper builds and automate the proven checks. | Review the release artifacts, authenticated boundaries, hardware results, and rollback. |
+
+Phases 2 and 3 can proceed independently once Phase 1 defines the frame and focus contracts. Phase 5 parsing and Phase 6 ordering tests can also proceed with those contracts. On the companion route, skip Phases 2–4 and use the Phase 5 target selection for Phase 6. Keep ownership of each bridge, the shared router, and the clipboard ordering logic with one implementer at a time. Escalate a task when its test requires changing another component’s contract.
+
+## Implementation phases
+
+### Phase 0. Measure the existing workflow
+
+Use the installed Thincast and Moonlight apps on the Intel Mac. From the checkout, confirm the current branch, guest identities, and services. The SSH commands are read-only.
+
+```sh
+git status --short --branch
+uname -m
+xcode-select -p
+ssh vm100 'hostname && systemctl is-active xrdp'
+ssh vm104 'hostname && systemctl is-active xrdp'
+ssh jim@omarchyvm 'hostname && systemctl --user is-active sunshine'
 ```
 
----
+Identify the existing graphical sessions. Check `cotal watch --space main --view roster --json` locally. Stop the observer after a connected snapshot. Keep personal activity text off disk.
 
-## 3. Build Pipeline (Two-Stage, Deterministic)
+- [ ] Arrange VM100, VM104, and Omarchy on the display at the reference settings. Use a harmless, identifiable terminal on each. If a client would displace someone’s active session, use a disposable session for that check.
+- [ ] Follow one mapped agent to its intended terminal. Type a marker, zoom, return to the overview, and return to macOS. Try again with a different target. Record extra window selections, focus mistakes, readable text, and which operations require the mouse. Record the missing operation if the installed clients cannot perform it.
+- [ ] Sample 60 seconds idle, then 60 seconds with the same text scrolling in both KDE terminals and motion on Omarchy. Read client CPU in Activity Monitor, xrdp process CPU inside each guest using `top`, and frames presented/dropped in Moonlight’s session statistics. Record the window sizes and text size. In Phase 4 repeat this workload in the native app, with the existing clients disconnected from those test sessions. Idle RDP sends updates when content changes.
+- [ ] Choose the delivery route. Select the companion if existing windows can be identified and selected reliably and meet Jim’s zoom and return workflow. Select native if a required operation fails. Mark Jim’s subjective judgment of readability as pending if he has not seen it. Record the decision and measurements in the normal implementation handoff or commit description.
 
-Do **not** let Xcode or SwiftPM compile FreeRDP/Moonlight CMake trees directly—that is the #1 source of linker/header thrash.
+**Exit.** The next developer can name the limitation being addressed and repeat the comparison with the same desktops and workload.
 
-### Stage 1: Native C/C++ Dependencies (`scripts/build-deps.sh`)
-1. Pin exact upstream commits/tags in `scripts/build-deps.sh`:
-   - `FreeRDP` (built with `-DWITH_CLIENT_MAC=ON` or `libfreerdp` + `libwinpr`, `-DCHANNEL_CLIPRDR=OFF` or runtime disabled, H.264/VideoToolbox enabled).
-   - `moonlight-common-c` + Apple VideoToolbox/Metal decode shim (extracted from `moonlight-ios` / `moonlight-qt` rather than written from scratch).
-   - Transitive deps (`openssl`, `ffmpeg`, `opus`, `enet`) pinned via Homebrew or static CMake superbuild for `arm64-apple-darwin`.
-2. Package outputs into `vendor/xcframeworks/` (`FreeRDPBridge.xcframework`, `MoonlightBridge.xcframework`) with clean C header umbrellas (`module.modulemap`).
-3. **Gate:** Stage 1 must produce a green compile of a blank Swift window importing both modules before any UI or input code is written.
+### Phase 1. Establish config, focus ownership, and a test entry point
 
-### Stage 2: Application & Daemon Builds
-- **macOS App (`app/Sheprdr`):** SwiftPM / XcodeGen (`project.yml`) linking against `vendor/xcframeworks/`. Outputs `Sheprdr.app`.
-- **Clipboard Daemon (`cliphub/`):** Single static Go binary per platform:
-  - `cliphub-mac` (`darwin/arm64`, can run embedded or as a `launchd` agent).
-  - `cliphub-linux` (`linux/amd64` and `linux/arm64`, deployed to KDE `xrdp` VMs and Omarchy via `systemd --user`).
+Start the Swift package in `app/`. Use `app/Sheprdr/Shell/` for the native grid or companion controls and `app/Tests/` for tests. Introduce the Go module in `cliphub/` when its first test lands. Put the production rule scopes and the genuine test entry points at the repo root. Create each target with a purpose. A new clone should not depend on files in an existing build directory.
 
----
+- [ ] Bootstrap a runnable test target and the repo-local guard scope before writing product logic. Exercise blocked-before-red and allowed-after-red using disposable files. Make a deliberate failing assertion surface as a nonzero test exit. Restore green after the check. Record uncovered tool or language paths and use an observed red and green test on those paths too.
+- [ ] Drive loading the example and resolving its four tiles with a test. Then change one agent destination to an unknown tile in a test copy. Expect rejection and observe the assertion fail because the reader accepts the bad reference. Implement reference checking and rerun. Apply the same cycle to duplicate tile IDs, colliding shortcuts, invalid dimensions, and invalid transport options. Include the field and tile ID in a validation error.
+- [ ] Separate the video `host` from `ssh_target`. Validate their syntax and reject option-like SSH destinations. Validate ports, image dimensions, the two clipboard modes, and `max_bytes` in the range 1–1,048,576. Parse configured hotkeys once. Resolve the Cotal executable’s leading `~` and launch it with arguments. The Finder-launched app can have a different `PATH` from a shell.
+- [ ] Let the shell own one active target and a generation that changes when the target or its connection changes. Input and clipboard consumers use that authority. In native mode the Mac anchor, hidden window, and inactive app clear the remote target. In companion mode a verified frontmost remote window can own it. An ambiguous window clears it.
+- [ ] For native, agree on the bridge contract before splitting work. Each session reports state and the negotiated pixel size. Each frame identifies its connection generation and has an explicit retain/release lifetime across threads. The shell presents the latest complete image on the AppKit thread. Disconnect retires that generation. The shell owns focus, scaling, and badges. The bridges own transport and translated input.
 
-## 4. Component Boundaries & Interfaces
+**Exit.** A fresh build parses the actual example, identifies all four tiles, and reports invalid references. The window opens from the normal app entry point. A real focused test can go red and green. Record which hook engine and languages were actually exercised.
 
-Every component talks across a narrow, explicit boundary so subsystems can be tested or replaced independently:
+### Phase 2. Show and update VM100 through FreeRDP
 
-### A. `TileRenderer` (Swift Protocol) ↔ `bridges/*`
-- **Owned by Bridge (C/Obj-C++):** Network session lifecycle, H.264/HEVC decode into `CVPixelBuffer`, sending pointer/keyboard events, tearing down cleanly on disconnect.
-- **Owned by Swift Shell:** `CAMetalLayer` / `AVSampleBufferDisplayLayer` presentation, aspect-fit GPU scaling (2x2 grid vs. full-screen), focus border, Cotal status overlay.
-- **Boundary Rule:** Bridges never create `NSWindow`s, never manage focus, and never touch `NSPasteboard`. They only push `CVPixelBuffer` frames and accept normalized `(x, y)` mouse + raw keycode events.
+Put the native shim in `bridges/freerdp-bridge/` and its Swift presentation in `app/Sheprdr/Tiles/`. Start `scripts/build-deps.sh` with exact upstream versions and required build options. Build the embedding libraries, client-common support, and the negotiated graphics channels for Intel macOS. Keep RDP clipboard redirection (`CLIPRDR`) and dynamic remote resizing (`DISPLAYCONTROL`) disabled in the embedded client. Verify the selected options against the pinned source. [FreeRDP client build options](https://github.com/FreeRDP/FreeRDP/blob/master/cmake/ConfigOptions.cmake) · [FreeRDP rendering example](https://github.com/FreeRDP/FreeRDP/blob/master/client/SDL/SDL2/sdl_freerdp.cpp)
 
-### B. `InputRouter` (Swift)
-- Maintains `activeTileID: TileID?` and `pressedKeysByTile: [TileID: Set<UInt16>]`.
-- Intercepts **only** configured host hotkeys (e.g., `Cmd+Shift+Enter`, `Cmd+Shift+M`) before forwarding.
-- **Focus-Loss Flush:** Whenever `activeTileID` changes (click, zoom, or hide), `InputRouter` immediately dispatches synthetic `keyUp` events for every key currently in `pressedKeysByTile[oldTileID]`.
+- [ ] Start red with two disjoint damage rectangles (areas changed in the framebuffer), a padded row stride, and an asynchronous consumer. Updating the second rectangle must preserve the first. A retained image must remain stable while the next update arrives. Exercise a late callback after disconnect.
+- [ ] Use the composed FreeRDP framebuffer and apply reported damage to an owned presentation surface. Preserve all updates needed to reconstruct the image even when the shell coalesces paints. Bound pending presentations and release superseded buffers. Convert coordinates against the actual fitted image.
+- [ ] Verify the guest’s certificate or its explicitly trusted identity. Keep saved credentials in Keychain. Reconnection must reach the intended xrdp session. Render a moving terminal or clock on VM100, check a change at each edge, and compare it with Thincast. Disconnect the client from the test session and check that the tile displays the loss.
 
-### C. `cliphub` (Out-of-Band Text Clipboard)
-- **Protocol:** WebSocket over Tailscale/LAN carrying `{ origin_id, seq, sha256, utf8_text }`.
-- **Echo-Loop Guard:** Each node stores `lastAppliedHash`. When `xclip`/`wl-paste`/`NSPasteboard` fires a change event whose SHA-256 matches `lastAppliedHash`, it is ignored.
-- **Wayland vs. X11:** `cliphub-linux` auto-detects `$WAYLAND_DISPLAY` (`wl-copy` / `wl-paste --watch` via `wlr-data-control`) vs. `$DISPLAY` (`xclip -selection clipboard`).
+**Exit.** A visibly changing VM100 desktop appears through the app’s bridge. The rectangle tests pass and the connection log identifies the negotiated codec. A successful import or an exported PNG is only a diagnostic on the way to that result.
 
-### D. `CotalWatcher` (Swift)
-- Connects to Cotal (read/presence listener) and polls/subscribes to roster + `status` (`idle`, `working`, `waiting`) + `activity`.
-- Maps agent → tile via config (`prefix` e.g. `claude@vm1` → `vm1`, or `channel` e.g. `#vm1`).
-- Emits `TileBadgeState` to the Swift Shell. Clicking a `waiting` badge focuses that tile (and optionally zooms it).
+### Phase 3. Show and update Omarchy through Moonlight
 
----
+Put the stream shim in `bridges/moonlight-bridge/`. Build `moonlight-common-c` with the exact **ENet submodule revision it ships**. Upstream documents incompatible changes in that networking library. Pin the submodules recursively and inspect the macOS binaries before linking. Implement or reuse the authenticated Sunshine control requests for server identity, pairing, app enumeration, and launch or resume. The common library performs the RTSP streaming handshake. [Moonlight build notes](https://github.com/moonlight-stream/moonlight-common-c#note-to-developers) · [Control requests in Moonlight Qt](https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/app/backend/nvhttp.cpp) · [Stream and callback API](https://github.com/moonlight-stream/moonlight-common-c/blob/master/src/Limelight.h)
 
-## 5. Potential Landmines (Critique Targets)
+- [ ] Write failing tests for a changed server identity, a missing `Desktop` entry, an expired connection generation, and disconnect during setup, one behavior at a time. Use nonsecret response fixtures derived from the actual format. Store the client pairing key in Keychain. Use the normal PIN flow for a new client identity.
+- [ ] Request H.264 at the configured session size and frame rate. Decode using VideoToolbox and start presentation with `AVSampleBufferDisplayLayer`. Supply a valid stream configuration. A silent prototype can use the library’s default audio callbacks. Zoom is a local layout change. Closing a tile disconnects its client and preserves the remote desktop. If Sunshine reports a different active application, surface that condition to Jim. A reconnect must never terminate his existing application.
+- [ ] Show continuous motion from `omarchyvm` in the native window. Cross-check the connected-session encoder log on VM103 and presentation on the Mac. Compare the same stream in Moonlight.app. Confirm a visible image after hiding and restoring the view. A decoder reporting frames can still present a black view.
 
-1. **Multi-Stream Decode & Encode Load:**
-   - Decoding 3–4 H.264 streams on Apple Silicon VideoToolbox is cheap, *but* software-encoding 3 idle KDE `xrdp` desktops on the Proxmox host is not.
-   - *Mitigation to evaluate:* Does `xrdp` + `libfreerdp` support frame-rate/update throttling when a tile is unfocused, or should unfocused RDP tiles drop to `GFX`/RFX low-FPS polling?
+**Exit.** The native client can pair or resume, show live motion, disconnect, and reconnect to the intended desktop. Record the actual codec, dimensions, and renderer. Preserve pairing and the working existing client.
 
-2. **Moonlight Pairing & Session Setup Complexity:**
-   - `libmoonlight-common-c` only handles the *stream*, not Sunshine's HTTPS pairing/PIN handshake, RTSP session setup, or app-list XML.
-   - *Mitigation to evaluate:* Porting the pairing/RTSP layer from `moonlight-ios` vs. calling a tiny helper/CLI for initial pairing and only embedding the stream in Sheprdr.
+### Phase 4. Prove native interaction with all three guests
 
-3. **macOS Keyboard Capture vs. System Shortcuts:**
-   - Standard `NSView.keyDown` does **not** reliably receive `Cmd+Tab`, `Cmd+Space`, or `Ctrl+Arrow` (Spaces) without a `CGEventTap` (which requires Accessibility permissions).
-   - *Decision needed:* Should Sheprdr use `CGEventTap` when a VM tile is focused (so `Cmd+Tab` / `Super` go to Linux/Omarchy, except the reserved `zoom_hotkey`), or stick to standard `NSEvent` local monitoring?
+Own the router in `app/Sheprdr/Input/` and the layout in `Shell/`. First operate VM100 and Omarchy together. Then instantiate a second independent RDP session for VM104. Each tile retains its own framebuffer, connection state, input ownership, and error presentation.
 
-4. **X11 `xrdp` Clipboard Ownership Races:**
-   - On X11/KDE, `xclip` forks a background process to serve `CLIPBOARD` selection requests until another app claims ownership. Rapid copy-paste bursts can leave zombie `xclip` processes or race if not managed via `xsel` or direct X11 `XSetSelectionOwner` / `clipnotify`.
+- [ ] Drive the router red-first with physical key and button sequences. Consume both edges of both configured host shortcuts. Use `flagsChanged` for modifiers and preserve ordinary guest bindings. Translate macOS physical key codes into RDP scan codes or Moonlight virtual keys at the respective bridge. Include standalone Super, both Shift keys, repeats, Shift-click, modifier-drag, and a host chord after a modifier has already been sent. A pending modifier must resolve before a genuine modified pointer action. Consume the host chord’s final key down, repeat, and up. If a modifier already reached the guest during a previous legitimate action, balance that earlier press exactly once.
+- [ ] Track what was actually sent to each guest. On focus transfer, release its sent keys and buttons while its transport is usable. Discard pending input on deactivation, lock, sleep, or disconnect. Start a new connection with clean local state and use the protocol’s input-state synchronization where available. Keep the same target when zoom only changes its size.
+- [ ] Use click-to-focus. Ignore hover and wheel events over unfocused tiles. Aspect-fit the guest image. Exclude the margins, apply the view’s coordinate orientation and Retina scale once, and map clicks to the negotiated remote dimensions. Test corners, center, and margins in the grid and zoomed view. Keep the two host shortcuts local through focused AppKit handling. Consider an opt-in event tap only for a specific demonstrated need to forward a system-reserved shortcut. Respect Secure Input. [Apple event handling](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/EventOverview/HandlingKeyEvents/HandlingKeyEvents.html) · [Secure Input](https://developer.apple.com/library/archive/technotes/tn2150/_index.html)
+- [ ] Observe guest input using an event viewer in each test desktop. Repeat the Phase 0 workflow and workload with all three tiles visible. Verify zero wrong-tile events, zero leaked completed host chords, and zero new remote sessions caused by zoom. Drop one connection and continue typing in another. Restore the dropped tile. Check the Mac escape and return, including after sleep/wake when available.
+- [ ] Compare visible motion, legibility, Mac CPU and frame drops, and each KDE guest’s encoder CPU to the baseline. Keep visible thumbnails live. Suppress Output pauses RDP updates and is suitable for a fully hidden tile if measured savings justify it. A lower local repaint cadence alone does not reduce remote encoding. [xrdp capture settings](https://github.com/neutrinolabs/xrdp/blob/v0.10.6.1/xrdp/xrdp.ini.in) · [RDP Suppress Output](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/d1ba009d-47b9-440a-b7b2-105a4b063c36)
 
-5. **Focus-Follows-Mouse vs. Click-to-Focus:**
-   - In a 2x2 grid, accidental cursor drift across tile borders will steal focus if hover-focus is used. Strict click-to-focus is safer, *except* scroll-wheel events—decide whether scrolling over an unfocused tile scrolls it or is ignored.
+**Exit.** Jim can see motion, read the working terminal when zoomed, select the intended session, type, and return. A stuck modifier, cross-tile input, black video, or an apparent live tile after loss is a failed case. Identify the failing layer before changing guest resolutions.
 
-6. **Cotal Identity Mapping Drift:**
-   - If an agent connects to Cotal without the `@vm` suffix (or from a tmux session where hostname isn't obvious), `CotalWatcher` won't know which tile to light up. Needs a deterministic fallback (e.g., unmatched agents appear in a global top bar).
+### Phase 5. Attach Cotal presence to the desktop Jim wants
+
+Implement `app/Sheprdr/Cotal/` as a read-only child-process consumer. Launch `cotal watch --space main --view roster --json` using the configured executable and space. The installed 0.182.1 stream uses newline-delimited envelopes. A `snapshot` carries `target.space` and `data.agents[]` with `id`, `name`, `reportedStatus`, `activity`, and `heartbeatAt`. Connection, gap, error, and end records carry other shapes. The roster rows omit `card.meta.host`. Recheck this on an upgrade. [Installed roster serializer](/Users/jimdawdy/.local/share/cotal/lib/node_modules/cotal-ai/node_modules/@cotal-ai/cli/dist/watch-json.js)
+
+- [ ] Capture the field names from a connected snapshot. Replace identities and activities with synthetic examples before committing fixtures. Test multiple JSON lines in one read, a line split across reads, a missing activity, an unknown status, an empty roster, and a lost observer. Parse by envelope type. Reconcile a fresh connected snapshot after a gap. Show the last known rows as stale when observation is lost. If the child exits, reconnect with bounded backoff and stop it when the app exits.
+- [ ] Map the configured space and exact agent name via `[cotal.agent_tiles]`. Multiple agents may map to one tile. A Mac-hosted agent may deliberately point at a remote tile. Give unmatched agents their own group within the Mac tile. Show the reported state in text and include activity when supplied. `waiting` can describe paused delivery. Clicking a mapped badge selects its native tile or raises the identified companion window. Show a disconnected target as such.
+- [ ] In companion mode, verify a distinct existing client window for each desktop. Use the client’s exposed window or session identity if reliable. Two Thincast windows must remain distinguishable after reconnect. If the frontmost window cannot be associated uniquely, pause automatic input-dependent sharing and expose an explicit target for a user-initiated transfer. Let the existing clients handle typing. Make the Mac action easy to reach in either route.
+
+**Exit.** Compare several displayed cards with the current CLI roster, including an unmatched agent. Stop only Sheprdr’s observer and check the visible stale state. Restart observation and verify recovery without duplicates. Desktop sessions continue during a Cotal outage.
+
+### Phase 6. Implement the session-bound text clipboard
+
+Build `cliphub/cmd/cliphub-mac/`, `cliphub/cmd/cliphub-linux/`, and `cliphub/internal/sync/` in Go. The Mac helper reads and writes plain text through a small AppKit adapter. A private pipe from the shell supplies focus changes. The Mac opens an authenticated SSH connection to each configured remote helper. Use SSH host-key verification and the user’s existing identities. Pass fixed commands and validated arguments. Clipboard text travels as framed data on the connection. This design requires no application TCP listener on the LAN.
+
+Run the Linux clipboard owner **inside the intended graphical login**. On KDE attach to the xrdp X11 selection. On Omarchy attach to the Hyprland Wayland clipboard. The SSH side can relay over a user-only Unix socket in that login’s runtime directory. Identify the registered session and reject ambiguous or stale registrations. A session autostart entry or a graphical-session-bound user unit can start the owner. Inspect the effective display and removal on logout. An SSH shell’s environment alone cannot identify the clipboard Jim is viewing.
+
+- [ ] Start with a real encode/decode and routing test using two peers and a Mac. In `focused` mode, new text travels only between the Mac and the current connected guest. When focus is absent, pause automatic transfer. Focusing or reconnecting a tile leaves every clipboard intact. Provide an explicit **Send current Mac text** action for text Jim copied before selecting a guest. In `shared` mode the user has opted into the Mac and all configured clipboard peers. Forward an accepted change through the Mac once to each eligible peer.
+- [ ] Bound the framed UTF-8 payload in bytes before allocation and on both ends. Reject invalid UTF-8, oversized input, and unexpected message shapes. Carry an origin, a fresh sender-session identity, and a monotonically increasing sequence. The Mac’s acceptance order breaks ties between concurrent copies. Discard duplicates and messages from retired connections. On a target switch, pause automatic sharing until the old route’s pending writes complete or are canceled. Never retarget a queued write to the newly focused guest. Establish a fresh observation baseline on reconnect. Keep clipboard payloads in memory.
+- [ ] Suppress the notification caused by one known local write using the pasteboard change count or selection ownership where available. A previous content hash alone cannot distinguish a legitimate repeat. Test A → B → A, identical text from a different origin, simultaneous copies, peer restart with sequence reset, focus change during transfer, and reconnect after a newer local copy. Verify exact Unicode and multiline round trips, the 1 MiB boundary, and rejection one byte above it.
+- [ ] Watch `NSPasteboard.changeCount` on the Mac. For X11, use selection-owner notifications or a tested watcher and keep an owner alive to serve selections. `xclip` alone does not announce arbitrary changes. Check installed prerequisites on each guest. For Wayland, verify `wl-paste --watch` and `wl-copy` in the real compositor session. Preserve other clipboard formats when ignoring a non-text event. Report a missing helper or display through the UI without affecting the video sessions.
+- [ ] Use disposable clipboards or harmless sentinel strings in the intended test desktops. Test both directions separately for each guest and verify the other guests stay untouched in focused mode. Reject an untrusted SSH host, exercise reconnect, and inspect redacted logs. Disable RDP `CLIPRDR` wherever cliphub owns that route. In companion mode use a Sheprdr-specific Thincast profile or launch override, preserving Jim’s normal profile for rollback. Moonlight’s type-clipboard-text command is a one-way input feature. It supplies no bidirectional clipboard sync. [Moonlight input implementation](https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/app/streaming/input/keyboard.cpp)
+
+**Exit.** Focused sharing, explicit whole-grid sharing, and failure recovery all satisfy the recipient and ordering tests on X11 and Wayland. A copy into a different user session, a replay that overwrites newer text, or a logged sentinel fails the phase.
+
+### Phase 7. Package the chosen route and hand it back
+
+Build the Mac app and `cliphub-mac` for Intel macOS (`x86_64`, Go `darwin/amd64`) and the Linux helper for `linux/amd64`. The Mac adapter links Apple system frameworks. For the native route, package the proven C libraries and thin headers into XCFrameworks under ignored `vendor/xcframeworks/`, then link the app from those artifacts. Keep the pins and build recipe tracked. The companion route packages the shell and helpers directly.
+
+- [ ] Build from a fresh clone with the checked-in dependency pins. Verify architecture and linked libraries with `file`, `lipo -archs`, and `otool -L` on the Mac. Launch through Finder to catch GUI environment and library search issues. Inspect the pinned Moonlight GPLv3 license and the licenses of copied code before proposing distribution. Jim owns public release. [Moonlight license](https://github.com/moonlight-stream/moonlight-common-c/blob/master/LICENSE.txt)
+- [ ] Run the applicable commands below from the stated directories. Have the build execute the native bridge tests when that route is included. Pin the versions of any added scanning tools. Use a clean committed checkout and redact findings. Report an unavailable tool or unavailable real desktop check by name.
+- [ ] Repeat Phase 0 with the packaged app using the Phase 4 and 6 failure cases. Close Sheprdr and its own helper processes. Verify Jim can return to Thincast and Moonlight, resume the existing desktops, and use their previous clipboard settings. Scope persistent per-desktop integration to what this build installed. Keep pairing material and unrelated user services intact.
+- [ ] Hand back the commit, exact commands and exit codes, the route built, and the observed hardware results. Name each remaining limitation and its effect. Keep the built-in access to macOS available if video, Cotal, or clipboard fails.
+
+| Future check | Working directory and command | What the result establishes |
+|---|---|---|
+| Config syntax, available today with Python 3.11+ | Repo root, `python3 -c 'import pathlib,tomllib; tomllib.loads(pathlib.Path("config.example.toml").read_text())'` | The sample parses as TOML. Phase 1 also feeds it to the production config reader. |
+| Swift logic and adapter tests | Repo root, `swift test --package-path app` | The package’s registered tests exercise the behavior. Observe the relevant failing and passing assertion in the focused run. |
+| Go tests and static checks | `cliphub/`, run `go test ./...` and `go vet ./...`. Run `go test -race ./...` on a supported native runner. | Routing, message order, and concurrent teardown pass on the tested platform. Exercise the OS adapters on their own operating systems. |
+| Native bridge suite | Each configured bridge build directory, `ctest --output-on-failure --no-tests=error` | Registered bridge tests ran. An empty suite fails. |
+| Repository entry point | Repo root, `make test` once Phase 1 provides it | Runs the suites implemented for the chosen route and returns failure when any fails. |
+| Secrets and dependency provenance | Repo root, `gitleaks git --redact .` and `gitleaks git --pre-commit --staged --redact .`. Review pinned upstream revisions. | Checks committed history and staged changes for recognized secrets. Runtime log redaction and dependency advisories have separate checks. |
+
+**Finish when the chosen route works from its packaged entry point on Jim’s Mac.** A future implementer can report a narrower milestone with its evidence. Only mark the full workflow complete after the real desktop, keyboard, roster, and clipboard observations pass.
