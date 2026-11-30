@@ -381,6 +381,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             disconnect(tile.id)
             return
         }
+        // The transport can finish between the last frame update and a click.
+        if sessions[tile.id] != nil { disconnect(tile.id) }
         clearInput()
         if tile.kind == .moonlight {
             connectMoonlight(card)
@@ -416,7 +418,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func refreshFrames() {
         for card in cards {
             guard let session = sessions[card.tile.id] else { continue }
-            switch session.status {
+            let status = session.status
+            switch status {
             case .connecting:
                 card.hasLiveDesktop = false
                 card.status.stringValue = "Connecting…"
@@ -428,6 +431,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 card.primary.title = "Disconnect"
             case .disconnected, .failed:
                 if router.target == session.target { clearInput() }
+                sessions.removeValue(forKey: card.tile.id)
                 if connectionProfiles.removeValue(forKey: card.tile.id) != nil {
                     card.updateProfile(card.tile, pendingReconnect: false)
                     configureClipboard()
@@ -435,7 +439,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 card.video?.clearFrame()
                 card.hasLiveDesktop = false
                 card.primary.title = "Reconnect"
-                if case let .failed(message) = session.status {
+                if case let .failed(message) = status {
                     card.status.stringValue = message
                 } else {
                     card.status.stringValue = "Disconnected."
