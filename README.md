@@ -1,130 +1,93 @@
 # Sheprdr
 
-Sheprdr is an Intel macOS workspace for two KDE desktops, an Omarchy desktop, and the Cotal agents you follow. The native app presents three sessions in one window. Select **Focus** or a mapped Cotal card to type into a desktop. The example config uses Control-Option-Shift-Z to zoom and Control-Option-Shift-M to return to the Mac tile.
+Sheprdr is an Intel Mac workspace for two xrdp desktops, one Sunshine desktop, and your Cotal roster. It puts the desktops in one window with local zoom, keyboard and pointer routing, and optional session-bound text clipboard sharing.
 
-The implementation handoff describes the transport design and the graphical checks for the alpha. The companion remains available for trials with the installed Thincast and Moonlight clients. [Implementation handoff](ARCHITECTURE.md) · [Companion graphical results](https://github.com/jimdawdy-hub/sheprdr/pull/2#issuecomment-7259689679)
+**v.0.0.1** is the first private alpha. It was tested on an Intel Mac running macOS 14.8.7 with two KDE xrdp sessions and an Omarchy Sunshine session. [Release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.0.1) · [Mac acceptance](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)
 
-The sample names VM100 and VM104 for RDP and VM103 for Sunshine. It uses the Mac's SSH configuration for clipboard transport and the `main` Cotal space for read-only presence. Choose the agent destinations for your own workspace. [Example configuration](config.example.toml)
+## Install on the Mac
 
-## Build and run the native app
+You need an Intel Mac with macOS 14 or later, an Apple toolchain with Swift 6, Go 1.25 or later, Python 3.9 or later, Git, Make, CMake, pkg-config, and OpenSSL 3. Use Xcode or compatible Command Line Tools. The build detects Homebrew's `openssl@3` or uses `OPENSSL_ROOT_DIR` if set.
 
-On an Intel Mac with macOS 14 or later, use Swift 6, Go 1.25 or later, Python 3.9 or later, CMake, pkg-config, and OpenSSL 3. Use the Apple command line tools or Xcode. The build uses the OpenSSL prefix from Homebrew or `OPENSSL_ROOT_DIR`. RDP and Moonlight build from pinned sources.
+Clone the private repository with an account that has access, then build and verify the bundle.
 
 ```sh
+git clone --branch v.0.0.1 https://github.com/jimdawdy-hub/sheprdr.git
+cd sheprdr
 make native-deps
 make test-native
 make package-mac
-app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --check-config config.example.toml
+codesign --verify --deep --strict app/.build/Sheprdr.app
 ```
 
-Save a configured copy as `~/.config/sheprdr/config.toml` and open `app/.build/Sheprdr.app` in Finder. To try a different configuration, run `app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --native /path/to/test.toml`.
+`make native-deps` builds the pinned FreeRDP and Moonlight dependencies. `make package-mac` produces the ad-hoc-signed Intel bundle at `app/.build/Sheprdr.app` with the Mac clipboard helper and runtime libraries.
 
-For each RDP tile, verify the xrdp server certificate fingerprint through a trusted host session and set `certificate_sha256` if needed for your server's certificate. The optional `username` prefills the prompt. Select **Save in Keychain** to reuse credentials for that user and endpoint. To connect Omarchy for the first time, approve the displayed PIN in Sunshine. Pairing is stored in Keychain and subsequent connections reuse it. Shift-Control-Option-Q disconnects the focused Moonlight stream while preserving the guest desktop.
+### Configure and launch
 
-The build produces two Intel XCFrameworks in `vendor/xcframeworks`, links the app from their Intel slices, embeds its runtime libraries, and ad-hoc signs the bundle. The bundle includes dependency notices, including the Moonlight common library's GPLv3 license. Public distribution requires a separate licensing and signing decision.
-
-### Measure the native workspace
-
-After validating a Finder launch, use the same signed bundle and configuration for the measurements in the implementation handoff.
+1. Copy [config.example.toml](config.example.toml) to `~/.config/sheprdr/config.toml`. Keep any existing configuration and edit it in place if you are upgrading.
+2. Set each remote tile's video `host`, port if applicable, and desktop dimensions. For xrdp, verify the server certificate's SHA-256 fingerprint through a trusted guest session and set `certificate_sha256` when a pin is required. For Sunshine, use the configured H.264 stream and the published desktop name.
+3. For Cotal cards, set `[cotal]` to your installed Cotal CLI path and space. Under `[cotal.agent_tiles]`, map each agent's name to a tile ID. Unmapped agents appear under Mac.
+4. Validate the file, then open `Sheprdr.app` in Finder.
 
 ```sh
-SHEPRDR_FRAME_STATS=1 app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --native /path/to/test.toml 2>frame-statistics.log
+mkdir -p "$HOME/.config/sheprdr"
+if [ ! -e "$HOME/.config/sheprdr/config.toml" ]; then
+  cp config.example.toml "$HOME/.config/sheprdr/config.toml"
+fi
+app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --check-config "$HOME/.config/sheprdr/config.toml"
+open app/.build/Sheprdr.app
 ```
 
-The app emits a `native_frame_stats` JSON record about once a second for each visible, ready guest. Use the difference between the first and last counters over each idle or active interval. Use `uptime` for the elapsed seconds and verify that `generation` and, for Moonlight, `rendererEpoch` match across the interval.
+To try a separate file, run `app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --native /path/to/config.toml` from the checkout.
 
-- RDP reports distinct framebuffer revisions drawn and earlier revisions coalesced before drawing. Damage from a coalesced revision remains in the framebuffer.
-- Moonlight reports submitted samples and frame-number gaps between submissions. Those gaps can occur anywhere before the renderer, including during keyframe recovery. On macOS 14.4 and later, the renderer also reports its total frames and drops. Subtract `renderer.dropped` from `renderer.frames` for the AVFoundation presentation count.
+## Use the workspace
 
-### Clipboard setup
+- Select **Connect** on a remote tile. For xrdp, enter the guest credentials and use **Save in Keychain** if you want the app to reuse them. For Sunshine, approve the displayed PIN on the server during first pairing. Subsequent connections use the saved identity.
+- Click the guest picture, its **Focus** button, or a mapped Cotal card to send input to that desktop. Roster cards show the last known state during an observer outage and refresh after reconnection.
+- Use **Control–Option–Shift–Z** to toggle zoom and **Control–Option–Shift–M** to return to the Mac tile. Both shortcuts come from `[window]` in the example. **Shift–Control–Option–Q** detaches the focused Moonlight stream while preserving the guest desktop.
 
-Build the Linux helper on a compatible Linux amd64 system with Go, a C compiler, pkg-config, and X11, XFixes, and Wayland client development files.
+### Enable clipboard sharing
+
+Build the helper on a compatible Linux amd64 system with Go, a C compiler, pkg-config, and X11, XFixes, and Wayland client development files. Install it under the SSH user's home directory on each participating guest.
 
 ```sh
 make package-linux
 install -Dm755 cliphub/bin/cliphub-linux "$HOME/.local/bin/cliphub-linux"
 ```
 
-In a terminal inside each intended graphical login, run the corresponding owner. Use `x11` on each KDE xrdp desktop and `wayland` on the Omarchy desktop. The Wayland owner uses a compositor with `ext-data-control-v1` and one seat. Keep the owner running for the duration of the trial.
+In a terminal **inside the graphical login you want to share**, note `XDG_SESSION_ID`, then run the owner. Keep the owner running while sharing. Use `x11` in a KDE xrdp login and `wayland` in the Omarchy login. The Wayland owner requires `ext-data-control-v1` and one seat.
 
 ```sh
 printf '%s\n' "$XDG_SESSION_ID"
 ~/.local/bin/cliphub-linux owner x11
-# In the Omarchy graphical login, use: ~/.local/bin/cliphub-linux owner wayland
+# In the Wayland login, run ~/.local/bin/cliphub-linux owner wayland instead.
 ```
 
-Set the remote tile's `clipboard_session` to that login ID, particularly when a console and an xrdp login coexist. If the field is absent, there must be exactly one live registered owner of the correct display kind. The Mac uses each tile's `ssh_target` and verifies the SSH host key through OpenSSH. The SSH process relays clipboard data to the registered owner.
+Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the host or SSH alias configured on the Mac. The app uses the Mac's SSH identities and known-host verification. If you omit the login ID, the relay requires exactly one matching live owner.
 
-In `focused` mode, new text is shared between the Mac and the focused guest. Click **Send current Mac text** to send text copied before selecting a desktop. Set `mode = "shared"` only when all clipboard-enabled tiles should receive copies. A tile can continue streaming while its clipboard owner or SSH connection is unavailable.
+- `focused` shares newly copied text between the Mac and the focused guest.
+- **Send current Mac text** sends a copy made before selecting the guest.
+- `shared` passes new text among all configured clipboard peers. Choose this explicitly in `[clipboard]`.
+- Clipboard transfers support UTF-8 plain text up to the configured `max_bytes` limit of at most 1 MiB.
 
-To exercise the Wayland backend in the Go suite, set `SHEPRDR_WAYLAND_TEST_DISPLAY` to the absolute socket path of a disposable compositor under `/tmp`. The test uses `wl-copy` and `wl-paste` to verify selection ownership and data transfer.
+## Known issues and limits
 
-## Companion focus trial
+- This alpha targets Intel macOS. The acceptance run covered macOS 14.8.7. Sleep and wake remain untested.
+- A saved Sunshine identity may prompt for Keychain access. If the stream times out while the prompt is open, approve it in the foreground and reconnect.
+- Clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
+- One Moonlight stream can run at a time. Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
+- The optional Thincast companion can miss the first keystroke after VM100 reconnects. Click inside the guest terminal first when using that companion. The native xrdp route passed the reconnect check. [Companion findings](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7254012154)
+- The native and stock benchmarks used different window sizes. The runs record CPU and frame behavior under those conditions. [Benchmark results](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)
 
-Phase 0 selected a companion for the existing Thincast and Moonlight clients. This prototype opens an already connected client window from a trial roster. It uses a local roster fixture while live Cotal observation is still pending. [Phase 0 Mac results](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7252770813)
+## Test and troubleshoot
 
-On the Intel Mac, run these commands from the checkout in a graphical session with Accessibility access. The inventory prints the bundle ID and title from each running client window.
+Run `make test` for the shared tests and `make test-native` on the Intel Mac for the native bridge and app suites. For a disposable Wayland test compositor, set `SHEPRDR_WAYLAND_TEST_DISPLAY` to its absolute socket path under `/tmp` and have `wl-copy` and `wl-paste` available.
 
-```sh
-make test-companion companion-trial
-app/.build/companion/SheprdrCompanion --list-windows
-```
+On the Intel test Mac, standalone Command Line Tools required a SwiftPM overlay for Swift Testing. The [build record](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7264869281) shows that setup and the verification commands. [Architecture and test plan](ARCHITECTURE.md)
 
-Create a temporary `roster.json` with one entry per guest. Use the exact item from the inventory as `window` for each entry. For example, if the inventory identifies `Desktop` as the VM100 session, use the following row.
+Set `SHEPRDR_FRAME_STATS=1` before launching from a terminal to emit opt-in JSON frame samples to stderr. Use counter differences within the same connection generation and Moonlight renderer epoch. RDP reports drawn and coalesced framebuffer revisions. Moonlight reports submissions and sequence gaps, plus AVFoundation presentation and drop counters on macOS 14.4 or later.
 
-```json
-[
-  {"name": "codex", "window": {"bundleID": "com.thincast.rdc.app", "title": "Desktop"}}
-]
-```
+The optional companion can select existing Thincast and Moonlight windows. Run `make companion-trial`, grant the needed macOS Accessibility access, then use `app/.build/companion/SheprdrCompanion --list-windows` to set each `window_title` in the configuration. [Companion acceptance](https://github.com/jimdawdy-hub/sheprdr/pull/2#issuecomment-7259689679)
 
-Run `app/.build/companion/SheprdrCompanion /path/to/roster.json`. Keep both RDP clients open using the Phase 0 clipboard settings. Place a disposable terminal that accepts markers without executing them on each guest.
+## License
 
-1. Select a roster row and type a unique marker immediately. Check the intended terminal for the complete marker, including its first character, and verify that the other terminals received nothing.
-2. Repeat for all three guests. After each disposable client reconnects to the same guest session, repeat with a fresh marker. Record whether any attempt needed an extra click inside the terminal.
-3. While a test window is disconnected, select its roster row and check that the trial reports the missing window. Record any duplicate title or failed focus confirmation.
-
-`Raised` confirms that the client process is frontmost and macOS Accessibility reports the selected window focused. The guest marker supplies the evidence for first-keystroke delivery.
-
-### Graphical results for `e106538`
-
-| Guest | Existing connection | After reconnect |
-| --- | --- | --- |
-| VM100 (Thincast) | Complete marker | Zero of three markers arrived in the initial run. The trial reported `Raised VM100` and the xrdp session survived. |
-| VM104 (Thincast) | Two complete markers with roster selection alone | Pending. The original connection was preserved. |
-| VM103 (Moonlight) | Complete marker | Complete marker on a disposable client reconnect. |
-
-The Mac trial reported the missing window while each disposable client was disconnected. Across the VM100 and VM103 trials, zero markers reached a different guest. VM100's `xrdp-sesman` journal recorded a reconnect to display `:10.0` at 08:59:13 UTC on November 29, 2026.
-
-### VM100 reconnect controls
-
-Jim logged in to xrdp manually on each of three fresh Thincast connections. VM100's `xrdp-sesman` journal confirms that all three rejoined the same session on display `:10.0` at 09:32:37, 09:32:57, and 09:33:22 UTC on November 29, 2026. After login and once the terminal was visible, roster selection, a Thincast title-bar click, and a click inside the guest terminal each delivered a complete marker. Roster selection and the title-bar click each worked on their own. Unattended reconnect and keyboard readiness before login remain unverified. VM104 stayed connected throughout.
-
-After login in the title-bar and terminal-click trials, the guest reported the correct terminal focused while its test text was missing from the Thincast view. Resizing restored the visible text before typing. The terminal-click trial returned the window to its previous size. The cause of the initial three missed markers remains open.
-
-### VM100 saved-login checks
-
-The updated Thincast credential rejoined the existing xrdp session automatically after the RDP file-open confirmation. In the first trial the terminal was visible and focused, and the roster-selected window reported `Raised VM100`. The marker missed. Clicking inside the visible terminal delivered the control marker on the same connection. [Saved-login trial](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7253987812)
-
-Three further reconnects confirmed the same workaround with VM104 still connected. A title-bar click followed by typing after about 100 ms and roster selection followed by typing after about 750 ms both missed. A click inside the terminal followed by typing after about 100 ms delivered the complete marker. Click-free first-keystroke delivery remains open for VM100. For the companion trial, click inside the visible guest terminal before typing. [Saved-login comparison](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7254012154)
-
-## Companion workspace selection
-
-Build with Swift 6 and run the same companion executable. Copy `config.example.toml` to `~/.config/sheprdr/config.toml` for the default launch, or pass a configuration file with `--config`. The window shows one row per configured tile.
-
-```sh
-app/.build/companion/SheprdrCompanion --check-config config.example.toml
-app/.build/companion/SheprdrCompanion                     # default config
-app/.build/companion/SheprdrCompanion --config my.toml    # explicit config
-app/.build/companion/SheprdrCompanion /path/to/roster.json  # Phase 0 roster still works
-```
-
-`--check-config PATH` validates the file and prints the configured tile IDs, labels, kinds, and titles as JSON.
-
-Set each remote tile's `window_title` to the exact title reported by `--list-windows`. Sheprdr looks up the client window on each click and reports missing or ambiguous matches. The Mac tile returns focus to the local workspace. Use the same marker check for configured rows and the roster fixture.
-
-### Live Cotal roster
-
-A workspace opened from TOML starts a read-only `cotal watch --space main --view roster --json` observer using the executable and space from `[cotal]`. Agent cards show the reported status and activity. Selecting a mapped card uses the same window selection as its tile. Agents without a mapping appear under Mac.
-
-If the observer disconnects, Sheprdr keeps the last known cards, marks them stale, and keeps the workspace buttons available. The observer retries on exit and stops when Sheprdr quits.
+Sheprdr's original source is available under the [MIT License](LICENSE). Third-party dependencies and generated Wayland protocol files retain their own licenses and notices. The Mac bundle ships dependency notices, including the [GPLv3 license for the pinned Moonlight common library](https://github.com/moonlight-stream/moonlight-common-c/blob/f900dd4767759c7b9d0e93bcea666b55c69ea62f/LICENSE.txt).
