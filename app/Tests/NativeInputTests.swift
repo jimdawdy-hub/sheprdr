@@ -22,6 +22,28 @@ private func makeRouter() -> NativeInputRouter {
     )
 }
 
+@Test func macPasteUsesOnlyTheFocusedConnectionAndSwallowsTheChord() {
+    var router = makeRouter()
+    let v: UInt16 = 0x09
+    _ = router.modifier(code: leftCommand, down: true)
+    #expect(router.key(code: v, down: true).isEmpty)
+    #expect(!router.isConsumedKey(v))
+    _ = router.focus(desktop)
+    #expect(router.key(code: v, down: true) == [.paste(desktop)])
+    #expect(router.key(code: v, down: true, repeat: true).isEmpty)
+    _ = router.focus(moonlight)
+    #expect(router.key(code: v, down: false).isEmpty)
+    #expect(router.modifier(code: leftCommand, down: false).isEmpty)
+    _ = router.modifier(code: leftCommand, down: true)
+    #expect(router.key(code: v, down: true) == [.paste(moonlight)])
+    _ = router.key(code: v, down: false)
+    _ = router.modifier(code: leftShift, down: true)
+    #expect(router.key(code: v, down: true) == [.paste(moonlight, terminal: true)])
+    _ = router.key(code: v, down: false)
+    _ = router.modifier(code: leftShift, down: false)
+    #expect(router.key(code: keyA, down: true, pasteKey: true) == [.paste(moonlight)])
+}
+
 @Test func nativePointerExcludesLetterboxAndUsesGuestPixels() throws {
     let image = try #require(DesktopFittedImage(
         view: CGRect(x: 10, y: 20, width: 400, height: 400),

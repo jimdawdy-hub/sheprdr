@@ -316,6 +316,15 @@ bool sheprdr_moonlight_key(SheprdrMoonlightSession *stream, uint16_t key, bool d
     return sent;
 }
 
+bool sheprdr_moonlight_text(SheprdrMoonlightSession *stream, const char *utf8, size_t length) {
+    if (!utf8 || length == 0 || length > 1024 * 1024) return false;
+    pthread_mutex_lock(&stream->lock);
+    const bool ok = can_send(stream) &&
+        LiSendUtf8TextEvent(utf8, (unsigned int)length) == 0;
+    pthread_mutex_unlock(&stream->lock);
+    return ok;
+}
+
 bool sheprdr_moonlight_pointer(SheprdrMoonlightSession *stream, uint16_t x, uint16_t y) {
     pthread_mutex_lock(&stream->lock);
     const bool sent = can_send(stream) && x < stream->status.width && y < stream->status.height &&

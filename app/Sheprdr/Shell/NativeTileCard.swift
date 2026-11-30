@@ -13,6 +13,7 @@ final class NativeTileCard: NSStackView {
     let focusButton = NSButton(title: "Focus", target: nil, action: nil)
     let sendClipboard = NSButton(title: "Send current Mac text", target: nil, action: nil)
     private let clipboardStatus = NSTextField(labelWithString: "Connecting clipboard…")
+    private let pasteError = NSTextField(wrappingLabelWithString: "")
     private(set) var clipboardConnected = false
     private(set) var needsRDPSignIn = false
     var hasLiveDesktop = false {
@@ -87,6 +88,9 @@ final class NativeTileCard: NSStackView {
         clipboardStatus.lineBreakMode = .byTruncatingTail
         addArrangedSubview(clipboardStatus)
         addArrangedSubview(sendClipboard)
+        pasteError.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        pasteError.isHidden = true
+        addArrangedSubview(pasteError)
         updateProfile(tile, pendingReconnect: false)
         setAccessibilityLabel(tile.label)
     }
@@ -102,6 +106,11 @@ final class NativeTileCard: NSStackView {
     }
 
     func hideTrustRequest() { trustPanel.isHidden = true }
+
+    func showPasteError(_ message: String?) {
+        pasteError.stringValue = message ?? ""
+        pasteError.isHidden = message == nil
+    }
 
     func showConnecting() {
         needsRDPSignIn = false

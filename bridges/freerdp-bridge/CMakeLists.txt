@@ -9,7 +9,7 @@ include(CTest)
 include(GNUInstallDirs)
 
 add_subdirectory(../frame-buffer frame-buffer)
-add_library(sheprdr_rdp STATIC rdp_session.c rdp_keyboard.c)
+add_library(sheprdr_rdp STATIC rdp_session.c rdp_keyboard.c rdp_clipboard.c)
 target_include_directories(sheprdr_rdp PUBLIC include)
 if(SHEPRDR_OPENSSL_HEADERS AND IS_DIRECTORY "${SHEPRDR_OPENSSL_HEADERS}/openssl")
     target_include_directories(sheprdr_rdp BEFORE PRIVATE "${SHEPRDR_OPENSSL_HEADERS}")
@@ -26,6 +26,9 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sheprdr-rdp.pc"
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 
 if(BUILD_TESTING)
+    add_executable(sheprdr_rdp_clipboard_test tests/clipboard_test.c)
+    target_link_libraries(sheprdr_rdp_clipboard_test PRIVATE sheprdr_rdp freerdp-client)
+    add_test(NAME sheprdr_rdp_clipboard_test COMMAND sheprdr_rdp_clipboard_test)
     add_executable(sheprdr_rdp_test tests/session_test.c)
     target_link_libraries(sheprdr_rdp_test PRIVATE sheprdr_rdp)
     add_test(NAME sheprdr_rdp_test COMMAND sheprdr_rdp_test)

@@ -74,6 +74,7 @@ enum GuestPointerEvent: Equatable {
 }
 
 enum NativeInputEffect: Equatable {
+    case paste(DesktopInputTarget, terminal: Bool = false)
     case zoom
     case mac
     case disconnect(DesktopInputTarget)
@@ -149,7 +150,7 @@ struct NativeInputRouter {
         return [.key(target, code, down: true, repeat: false), .key(target, code, down: false, repeat: false)]
     }
 
-    mutating func key(code: UInt16, down: Bool, repeat repeated: Bool = false) -> [NativeInputEffect] {
+    mutating func key(code: UInt16, down: Bool, repeat repeated: Bool = false, pasteKey: Bool? = nil) -> [NativeInputEffect] {
         if !down {
             if consumedKeys.remove(code) != nil { return [] }
             guard let target, sentKeys.remove(code) != nil else { return [] }
@@ -163,7 +164,7 @@ struct NativeInputRouter {
         guard !sentKeys.contains(code) else { return [] }
 
         let shortcut = NativeShortcut(modifiers: Set(physicalModifiers.compactMap(NativeModifier.init(code:))), key: code)
-        if let action = hostAction(shortcut) {
+        if let action = hostAction(shortcut, pasteKey: pasteKey ?? (code == 0x09)) {
             consumedKeys.insert(code)
             consumedModifiers.formUnion(physicalModifiers)
             var effects: [NativeInputEffect] = []
@@ -204,12 +205,16 @@ struct NativeInputRouter {
         }
     }
 
-    private func hostAction(_ shortcut: NativeShortcut) -> NativeInputEffect? {
+    private func hostAction(_ shortcut: NativeShortcut, pasteKey: Bool) -> NativeInputEffect? {
         if let target, target.transport == .moonlight, shortcut == Self.moonlightDisconnect {
             return .disconnect(target)
         }
         if shortcut == zoom { return .zoom }
         if shortcut == mac { return .mac }
+        if let target, pasteKey {
+            if shortcut.modifiers == [.command] { return .paste(target) }
+            if shortcut.modifiers == [.command, .shift] { return .paste(target, terminal: true) }
+        }
         return nil
     }
 

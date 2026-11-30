@@ -1,4 +1,5 @@
 #include "sheprdr_rdp.h"
+#include "rdp_clipboard.h"
 
 #include <freerdp/addin.h>
 #include <freerdp/channels/channels.h>
@@ -11,6 +12,7 @@
 #include <freerdp/gdi/gdi.h>
 #include <freerdp/gdi/gfx.h>
 #include <freerdp/input.h>
+#include <freerdp/scancode.h>
 #include <freerdp/settings.h>
 #include <openssl/crypto.h>
 #include <openssl/pem.h>
@@ -23,7 +25,7 @@
 
 enum { input_capacity = 512, pin_size = 32, max_certificate_chain = 1 << 20 };
 
-typedef enum { send_key, send_pointer, sync_keys } InputKind;
+typedef enum { send_key, send_pointer, sync_keys, paste_keys } InputKind;
 
 typedef struct {
     InputKind kind;
@@ -44,6 +46,7 @@ struct SheprdrRDPSession {
     pthread_t worker;
     bool worker_created;
     pthread_mutex_t input_lock;
+    RDPPasteboard clipboard;
     HANDLE wake;
     size_t dequeue_index, input_count;
     InputEvent input[input_capacity];
@@ -176,6 +179,8 @@ static bool initialize_graphics_pipeline(SessionContext *context) {
 
 static void channel_connected(void *value, const ChannelConnectedEventArgs *event) {
     SessionContext *context = value;
+    if (strcmp(event->name, CLIPRDR_SVC_CHANNEL_NAME) == 0 && event->pInterface)
+        rdp_clipboard_attach(&context->owner->clipboard, event->pInterface);
     if (strcmp(event->name, RDPGFX_DVC_CHANNEL_NAME) == 0) {
         context->gfx = event->pInterface;
         if (!initialize_graphics_pipeline(context)) {
@@ -186,6 +191,8 @@ static void channel_connected(void *value, const ChannelConnectedEventArgs *even
 
 static void channel_disconnected(void *value, const ChannelDisconnectedEventArgs *event) {
     SessionContext *context = value;
+    if (strcmp(event->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
+        rdp_clipboard_detach(&context->owner->clipboard);
     if (strcmp(event->name, RDPGFX_DVC_CHANNEL_NAME) == 0 && event->pInterface == context->gfx) {
         if (context->gfx_initialized) {
             gdi_graphics_pipeline_uninit(context->base.gdi, context->gfx);
@@ -222,6 +229,7 @@ static BOOL post_connect(freerdp *instance) {
 
 static void post_disconnect(freerdp *instance) {
     SessionContext *context = (SessionContext *)instance->context;
+    rdp_clipboard_detach(&context->owner->clipboard);
     PubSub_UnsubscribeChannelConnected(context->base.pubSub, channel_connected);
     PubSub_UnsubscribeChannelDisconnected(context->base.pubSub, channel_disconnected);
     if (context->gfx_initialized) {
@@ -257,7 +265,8 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
         freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, FALSE) &&
         freerdp_settings_set_bool(settings, FreeRDP_ExternalCertificateManagement,
                                   options->certificate_sha256 != NULL) &&
-        freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, FALSE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE) &&
+        freerdp_settings_set_uint32(settings, FreeRDP_ClipboardFeatureMask, CLIPRDR_FLAG_LOCAL_TO_REMOTE) &&
         freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, FALSE) &&
         freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, FALSE) &&
         freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE) &&
@@ -288,6 +297,15 @@ static bool transmit(rdpInput *input, InputEvent event) {
             return freerdp_input_send_mouse_event(input, (UINT16)event.code, event.x, event.y);
         case sync_keys:
             return freerdp_input_send_synchronize_event(input, event.code);
+        case paste_keys: {
+            const bool shift = event.code != 0;
+            return freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE, RDP_SCANCODE_LCONTROL) &&
+                (!shift || freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE, RDP_SCANCODE_LSHIFT)) &&
+                freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE, RDP_SCANCODE_KEY_V) &&
+                freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE, RDP_SCANCODE_KEY_V) &&
+                (!shift || freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE, RDP_SCANCODE_LSHIFT)) &&
+                freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE, RDP_SCANCODE_LCONTROL);
+        }
     }
     return false;
 }
@@ -341,6 +359,11 @@ SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options) {
         free(session);
         return NULL;
     }
+    if (pthread_mutex_init(&session->clipboard.lock, NULL) != 0) {
+        pthread_mutex_destroy(&session->input_lock);
+        free(session);
+        return NULL;
+    }
     session->frames = sheprdr_frame_store_create();
     session->wake = CreateEvent(NULL, TRUE, FALSE, NULL);
     session->instance = freerdp_new();
@@ -388,7 +411,33 @@ void sheprdr_rdp_destroy(SheprdrRDPSession *session) {
     if (session->wake != NULL) CloseHandle(session->wake);
     sheprdr_frame_store_destroy(session->frames);
     pthread_mutex_destroy(&session->input_lock);
+    rdp_clipboard_detach(&session->clipboard);
+    pthread_mutex_destroy(&session->clipboard.lock);
     free(session);
+}
+
+bool sheprdr_rdp_clipboard_ready(SheprdrRDPSession *session) {
+    pthread_mutex_lock(&session->clipboard.lock);
+    const bool ready = session->clipboard.ready && !session->clipboard.awaiting_ack;
+    pthread_mutex_unlock(&session->clipboard.lock);
+    return ready;
+}
+
+bool sheprdr_rdp_offer_text(SheprdrRDPSession *session, const uint8_t *utf16le, size_t size) {
+    return atomic_load(&session->phase) == SHEPRDR_RDP_READY && rdp_clipboard_offer(&session->clipboard, utf16le, size);
+}
+
+SheprdrPasteResult sheprdr_rdp_paste_result(SheprdrRDPSession *session) {
+    return atomic_load(&session->phase) == SHEPRDR_RDP_READY ? rdp_clipboard_result(&session->clipboard) : SHEPRDR_PASTE_FAILED;
+}
+
+void sheprdr_rdp_cancel_paste(SheprdrRDPSession *session) { rdp_clipboard_cancel(&session->clipboard); }
+
+bool sheprdr_rdp_paste_data_sent(SheprdrRDPSession *session) {
+    pthread_mutex_lock(&session->clipboard.lock);
+    const bool sent = session->clipboard.data_sent;
+    pthread_mutex_unlock(&session->clipboard.lock);
+    return sent;
 }
 
 SheprdrRDPStatus sheprdr_rdp_status(const SheprdrRDPSession *session) {
@@ -435,6 +484,14 @@ static bool enqueue(SheprdrRDPSession *session, InputEvent event) {
 
 bool sheprdr_rdp_key(SheprdrRDPSession *session, uint32_t scan_code, bool down, bool repeat) {
     return enqueue(session, (InputEvent){.kind = send_key, .code = scan_code, .down = down, .repeat = repeat});
+}
+
+bool sheprdr_rdp_paste_keys(SheprdrRDPSession *session, bool shift) {
+    pthread_mutex_lock(&session->clipboard.lock);
+    const bool accepted = session->clipboard.result == SHEPRDR_PASTE_ACCEPTED &&
+        enqueue(session, (InputEvent){.kind = paste_keys, .code = shift});
+    pthread_mutex_unlock(&session->clipboard.lock);
+    return accepted;
 }
 
 bool sheprdr_rdp_pointer(SheprdrRDPSession *session, uint16_t flags, uint16_t x, uint16_t y) {
