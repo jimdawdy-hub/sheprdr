@@ -19,7 +19,7 @@ final class NativeClipboardController {
     }
 
     private let executable: URL
-    private let arguments: [String]
+    let arguments: [String]
     private let peers: Set<String>
     private let onStatus: (ClipboardHelperStatus) -> Void
     private var child: Child?
@@ -29,10 +29,10 @@ final class NativeClipboardController {
     private var delay = 1
     private var running = false
 
-    init?(config: WorkspaceConfig, onStatus: @escaping (ClipboardHelperStatus) -> Void) {
-        let configuredPeers = config.tiles.compactMap { tile -> Peer? in
+    init?(config: WorkspaceConfig, profiles: [WorkspaceConfig.Tile], onStatus: @escaping (ClipboardHelperStatus) -> Void) {
+        let configuredPeers = profiles.compactMap { tile -> Peer? in
             guard let target = tile.sshTarget, tile.kind != .macAnchor else { return nil }
-            return Peer(id: tile.id, target: target, kind: tile.kind == .rdp ? "x11" : "wayland",
+            return Peer(id: tile.id, target: target, kind: tile.effectiveSessionType,
                         session: tile.clipboardSession)
         }
         guard !configuredPeers.isEmpty, let local = config.tiles.first(where: { $0.kind == .macAnchor }) else { return nil }
@@ -41,6 +41,7 @@ final class NativeClipboardController {
         guard let executable = env["SHEPRDR_CLIPHUB_MAC"].map({ URL(fileURLWithPath: $0) }) ?? packaged else { return nil }
         var arguments = ["--mode", config.clipboard.mode, "--max-bytes", String(config.clipboard.maxBytes), "--local", local.id]
         let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
         for peer in configuredPeers {
             guard let payload = try? encoder.encode(peer) else { return nil }
             arguments += ["--peer", String(decoding: payload, as: UTF8.self)]

@@ -120,6 +120,7 @@ struct SunshineServerInfo {
 
     let id: String
     let paired: Bool
+    let isSunshine: Bool
     let httpsPort: UInt16
     let appVersion: String
     let gfeVersion: String?
@@ -150,12 +151,20 @@ struct SunshineServerInfo {
         self.gfeVersion = gfeVersion.isEmpty ? nil : gfeVersion
         self.codecModes = capabilities
         self.activeApp = active
+        self.isSunshine = state == "SUNSHINE_SERVER_BUSY" || state == "SUNSHINE_SERVER_FREE"
         self.busy = state.hasSuffix("_SERVER_BUSY")
     }
 
     func streamAction(appNamed: String, list: Data, expectedHost: String) throws -> StreamAction {
         guard id == expectedHost else { throw SunshineControlError.changedIdentity }
         guard paired else { throw SunshineControlError.notPaired }
+        let app = try Self.applicationID(named: appNamed, list: list)
+        if activeApp == app { return .resume(app) }
+        guard activeApp == 0 && !busy else { throw SunshineControlError.otherAppActive }
+        return .launch(app)
+    }
+
+    static func applicationID(named appNamed: String, list: Data) throws -> Int {
         let root = try SunshineReply(list).root
         var matching: [Int] = []
         var ids: Set<Int> = []
@@ -167,9 +176,7 @@ struct SunshineServerInfo {
             if title == appNamed { matching.append(id) }
         }
         guard matching.count == 1, let app = matching.first else { throw SunshineControlError.appMissing }
-        if activeApp == app { return .resume(app) }
-        guard activeApp == 0 && !busy else { throw SunshineControlError.otherAppActive }
-        return .launch(app)
+        return app
     }
 
     private static func validVersion(_ version: String) -> Bool {

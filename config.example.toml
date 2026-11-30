@@ -1,4 +1,4 @@
-# Example for Jim's four tiles. Copy to ~/.config/sheprdr/config.toml when running the app.
+# Example desktop profiles. First-run Setup creates a workspace for your own machines.
 # The video host is a DNS name. ssh_target uses the Mac user's SSH configuration.
 # Passwords, pairing keys, and certificate trust belong in the user's credential store.
 # The focus companion selects remote tiles by window_title. Set each one to the
@@ -23,7 +23,7 @@ space = "main"
 
 [cotal.agent_tiles]
 # Example destinations for these agent names in the selected space.
-# Choose the desktop you want to open. Unmapped agents appear in the Mac tile.
+# Choose the desktop you want to open. Unassigned names appear separately from recognized Mac agents.
 "codex" = "vm100"
 "mac-codex" = "mac"
 
@@ -41,6 +41,7 @@ port = 3389
 width = 1280
 height = 800
 ssh_target = "vm100"
+# session_type = "x11"  # Optional clipboard backend: x11 or wayland
 # clipboard_session = "c3"  # XDG_SESSION_ID from the intended xrdp login
 # username = "jim"
 # certificate_sha256 = "<verify the xrdp server certificate before adding its SHA-256 fingerprint>"

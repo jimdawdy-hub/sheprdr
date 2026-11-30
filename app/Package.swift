@@ -20,7 +20,8 @@ let package = Package(
         .executableTarget(
             name: "SheprdrCompanion",
             dependencies: [.product(name: "TOMLDecoder", package: "TOMLDecoder")] + desktopDependencies,
-            path: "Sheprdr"
+            path: "Sheprdr",
+            resources: [.embedInCode("Config/starter.toml")]
         ),
         .testTarget(name: "SheprdrTests", dependencies: ["SheprdrCompanion"], path: "Tests"),
     ] + desktopTargets,

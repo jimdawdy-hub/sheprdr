@@ -1,0 +1,20 @@
+# Workspace settings. Add guest desktops in Settings → VM Setup.
+[window]
+zoom_hotkey = "ctrl+opt+shift+z"
+mac_hotkey = "ctrl+opt+shift+m"
+
+[clipboard]
+mode = "focused"
+max_bytes = 1048576
+
+[cotal]
+executable = "~/.local/bin/cotal"
+space = "main"
+
+[cotal.agent_tiles]
+# Map an agent's exact name to a tile ID here.
+
+[[tiles]]
+id = "mac"
+label = "Mac"
+kind = "mac_anchor"

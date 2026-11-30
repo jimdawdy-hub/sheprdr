@@ -1,0 +1,103 @@
+import Darwin
+import Foundation
+
+final class WorkspaceSettingsStore {
+    let url: URL
+    private(set) var config: WorkspaceConfig
+    private var allowMissing: Bool
+
+    static let starter = String(decoding: PackageResources.starter_toml, as: UTF8.self)
+
+    init(url: URL, allowMissing: Bool = true) throws {
+        self.url = url.resolvingSymlinksInPath()
+        let existing = try Self.read(self.url, allowMissing: allowMissing)
+        self.allowMissing = existing == nil
+        config = try WorkspaceConfig.load(Data((existing ?? Self.starter).utf8))
+    }
+
+    func preview(profile: WorkspaceProfile) throws -> WorkspaceConfig.Tile {
+        let text = try Self.read(url, allowMissing: allowMissing) ?? Self.starter
+        let updated = try Self.edit(profile, in: text)
+        guard let tile = try WorkspaceConfig.load(Data(updated.utf8)).tiles.first(where: { $0.id == profile.id }) else {
+            throw WorkspaceEditError.noProfile
+        }
+        return tile
+    }
+
+    @discardableResult
+    func save(profile: WorkspaceProfile) throws -> WorkspaceConfig {
+        try write { try Self.edit(profile, in: $0) }
+    }
+
+    @discardableResult
+    func save(zoomHotkey: String, macHotkey: String) throws -> WorkspaceConfig {
+        let original = config.window
+        return try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8)).window
+            guard current.zoomHotkey == original.zoomHotkey, current.macHotkey == original.macHotkey else {
+                throw WorkspaceEditError.changed("Keybindings")
+            }
+            let updated = try SettingsTOML.update(source, section: .window,
+                before: ["zoom_hotkey": tomlString(current.zoomHotkey.displayString),
+                         "mac_hotkey": tomlString(current.macHotkey.displayString)],
+                after: ["zoom_hotkey": tomlString(zoomHotkey), "mac_hotkey": tomlString(macHotkey)])
+            let window = try WorkspaceConfig.load(Data(updated.utf8)).window
+            if [window.zoomHotkey, window.macHotkey].contains(where: { $0.key == "q" && $0.modifiers == ["shift", "ctrl", "opt"] }) {
+                throw WorkspaceEditError.reserved
+            }
+            return updated
+        }
+    }
+
+    private static func edit(_ profile: WorkspaceProfile, in text: String) throws -> String {
+        guard profile.kind != .macAnchor else { throw WorkspaceEditError.noProfile }
+        let current = try WorkspaceConfig.load(Data(text.utf8))
+        guard let original = profile.original else {
+            guard !current.tiles.contains(where: { $0.id == profile.id }) else {
+                throw WorkspaceEditError.changed("Profile")
+            }
+            let newline = text.contains("\r\n") ? "\r\n" : "\n"
+            let fields = profile.fields
+            let entries = fields.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }
+            return text + newline + "[[tiles]]" + newline + entries.joined(separator: newline) + newline
+        }
+        guard let index = current.tiles.firstIndex(where: { $0.id == profile.id }) else {
+            throw WorkspaceEditError.changed("Profile")
+        }
+        let disk = WorkspaceProfile(tile: current.tiles[index]).fields
+        let before = WorkspaceProfile(tile: original).fields
+        var values = disk
+        let edited = profile.fields
+        // Apply the form's changes to the latest disk values so a concurrent edit to a
+        // different field, including one in the same profile, survives this save.
+        for key in Set(before.keys).union(edited.keys) where before[key] != edited[key] {
+            guard disk[key] == before[key] || disk[key] == edited[key] else { throw WorkspaceEditError.changed(key) }
+            values[key] = edited[key]
+        }
+        return try SettingsTOML.update(text, section: .tile(index), before: disk, after: values)
+    }
+
+    private static func read(_ url: URL, allowMissing: Bool) throws -> String? {
+        do { return try String(contentsOf: url, encoding: .utf8) }
+        catch let error as CocoaError where allowMissing && error.code == .fileReadNoSuchFile { return nil }
+    }
+
+    private func write(_ edit: (String) throws -> String) throws -> WorkspaceConfig {
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        // Serialize cooperating Sheprdr writers on a stable inode (the file itself is replaced).
+        let lock = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard lock >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(lock) }
+        guard flock(lock, LOCK_EX) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let existing = try Self.read(url, allowMissing: allowMissing)
+        let text = try edit(existing ?? Self.starter)
+        let bytes = Data(text.utf8)
+        let decoded = try WorkspaceConfig.load(bytes)
+        if existing != text { try bytes.write(to: url, options: .atomic) }
+        allowMissing = false
+        config = decoded
+        return decoded
+    }
+}
