@@ -1,0 +1,403 @@
+#include "sheprdr_rdp.h"
+
+#include <freerdp/addin.h>
+#include <freerdp/channels/channels.h>
+#include <freerdp/channels/rdpgfx.h>
+#include <freerdp/client.h>
+#include <freerdp/client/channels.h>
+#include <freerdp/codec/color.h>
+#include <freerdp/error.h>
+#include <freerdp/gdi/gdi.h>
+#include <freerdp/gdi/gfx.h>
+#include <freerdp/input.h>
+#include <freerdp/settings.h>
+#include <openssl/crypto.h>
+#include <openssl/pem.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <winpr/synch.h>
+
+enum { input_capacity = 512, pin_size = 32, max_certificate_chain = 1 << 20 };
+
+typedef enum { send_key, send_pointer, sync_keys } InputKind;
+
+typedef struct {
+    InputKind kind;
+    uint32_t code;
+    uint16_t x, y;
+    bool down, repeat;
+} InputEvent;
+
+struct SheprdrRDPSession {
+    freerdp *instance;
+    SheprdrFrameStore *frames;
+    uint64_t generation;
+    unsigned char pin[pin_size];
+    bool has_pin;
+    pthread_t worker;
+    bool worker_created;
+    pthread_mutex_t input_lock;
+    HANDLE wake;
+    size_t dequeue_index, input_count;
+    InputEvent input[input_capacity];
+    atomic_bool stopping;
+    atomic_int phase;
+    atomic_uint protocol_error;
+};
+
+typedef struct {
+    rdpContext base;
+    SheprdrRDPSession *owner;
+    RdpgfxClientContext *gfx;
+    bool gfx_initialized;
+    size_t width, height;
+} SessionContext;
+
+static pthread_once_t register_addins_once = PTHREAD_ONCE_INIT;
+static bool registered_addins;
+
+static void register_addins(void) {
+    registered_addins =
+        freerdp_register_addin_provider(freerdp_channels_load_static_addin_entry, 0) == CHANNEL_RC_OK;
+}
+
+static int hex_value(unsigned char character) {
+    if (character >= '0' && character <= '9') return character - '0';
+    if (character >= 'a' && character <= 'f') return character - 'a' + 10;
+    if (character >= 'A' && character <= 'F') return character - 'A' + 10;
+    return -1;
+}
+
+static bool parse_pin(const char *hex, unsigned char *pin) {
+    if (strlen(hex) != pin_size * 2) return false;
+    for (size_t i = 0; i < pin_size; i++) {
+        const int high = hex_value((unsigned char)hex[i * 2]);
+        const int low = hex_value((unsigned char)hex[i * 2 + 1]);
+        if (high < 0 || low < 0) return false;
+        pin[i] = (unsigned char)((high << 4) | low);
+    }
+    return true;
+}
+
+static int verify_certificate(freerdp *instance, const BYTE *data, size_t length,
+                              const char *host, UINT16 port, DWORD flags) {
+    (void)flags;
+    const SessionContext *context = (const SessionContext *)instance->context;
+    const rdpSettings *settings = context->base.settings;
+    if (!context->owner->has_pin || length == 0 || length > max_certificate_chain ||
+        host == NULL || strcasecmp(host, freerdp_settings_get_string(settings, FreeRDP_ServerHostname)) != 0 ||
+        port != freerdp_settings_get_uint32(settings, FreeRDP_ServerPort)) {
+        return 0;
+    }
+    BIO *chain = BIO_new_mem_buf(data, (int)length);
+    if (chain == NULL) return 0;
+    X509 *leaf = PEM_read_bio_X509(chain, NULL, NULL, NULL);
+    BIO_free(chain);
+    if (leaf == NULL) return 0;
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int digest_length = 0;
+    const bool matches = X509_digest(leaf, EVP_sha256(), digest, &digest_length) == 1 &&
+        digest_length == pin_size && CRYPTO_memcmp(digest, context->owner->pin, pin_size) == 0 &&
+        X509_cmp_current_time(X509_get0_notBefore(leaf)) < 0 &&
+        X509_cmp_current_time(X509_get0_notAfter(leaf)) > 0;
+    X509_free(leaf);
+    return matches ? 2 : 0;
+}
+
+static BOOL authenticate(freerdp *instance, char **username, char **password,
+                         char **domain, rdp_auth_reason reason) {
+    (void)instance;
+    (void)username;
+    (void)password;
+    (void)domain;
+    // A TLS-only xrdp session can show its own login screen. FreeRDP must
+    // never fall back to a prompt on the app's standard input.
+    return reason == AUTH_TLS;
+}
+
+static BOOL begin_paint(rdpContext *context) {
+    HGDI_WND window = context->gdi->primary->hdc->hwnd;
+    if (window != NULL) {
+        window->invalid->null = TRUE;
+        window->ninvalid = 0;
+    }
+    return TRUE;
+}
+
+static BOOL end_paint(rdpContext *context) {
+    rdpGdi *gdi = context->gdi;
+    const HGDI_WND window = gdi->primary->hdc->hwnd;
+    if (window == NULL || window->invalid->null) return TRUE;
+    const GDI_RGN damage = *window->invalid;
+    if (damage.x < 0 || damage.y < 0 || damage.w <= 0 || damage.h <= 0) return FALSE;
+    const SheprdrRect rect = {
+        (size_t)damage.x, (size_t)damage.y, (size_t)damage.w, (size_t)damage.h
+    };
+    SheprdrRDPSession *owner = ((SessionContext *)context)->owner;
+    return sheprdr_frame_store_update(owner->frames, owner->generation, gdi->primary_buffer,
+                                       (size_t)gdi->height * gdi->stride, gdi->stride, &rect, 1);
+}
+
+static BOOL desktop_resize(rdpContext *context) {
+    const SessionContext *session = (const SessionContext *)context;
+    return freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopWidth) == session->width &&
+        freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopHeight) == session->height;
+}
+
+static bool initialize_graphics_pipeline(SessionContext *context) {
+    if (context->base.gdi == NULL || context->gfx == NULL || context->gfx_initialized) return true;
+    context->gfx_initialized = gdi_graphics_pipeline_init(context->base.gdi, context->gfx);
+    return context->gfx_initialized;
+}
+
+static void channel_connected(void *value, const ChannelConnectedEventArgs *event) {
+    SessionContext *context = value;
+    if (strcmp(event->name, RDPGFX_DVC_CHANNEL_NAME) == 0) {
+        context->gfx = event->pInterface;
+        if (!initialize_graphics_pipeline(context)) {
+            freerdp_abort_connect_context(&context->base);
+        }
+    }
+}
+
+static void channel_disconnected(void *value, const ChannelDisconnectedEventArgs *event) {
+    SessionContext *context = value;
+    if (strcmp(event->name, RDPGFX_DVC_CHANNEL_NAME) == 0 && event->pInterface == context->gfx) {
+        if (context->gfx_initialized) {
+            gdi_graphics_pipeline_uninit(context->base.gdi, context->gfx);
+        }
+        context->gfx_initialized = false;
+        context->gfx = NULL;
+    }
+}
+
+static BOOL pre_connect(freerdp *instance) {
+    SessionContext *context = (SessionContext *)instance->context;
+    return !atomic_load(&context->owner->stopping) &&
+        PubSub_SubscribeChannelConnected(context->base.pubSub, channel_connected) >= 0 &&
+        PubSub_SubscribeChannelDisconnected(context->base.pubSub, channel_disconnected) >= 0;
+}
+
+static BOOL post_connect(freerdp *instance) {
+    SessionContext *context = (SessionContext *)instance->context;
+    SheprdrRDPSession *owner = context->owner;
+    if (!gdi_init(instance, PIXEL_FORMAT_BGRX32)) return FALSE;
+    rdpGdi *gdi = context->base.gdi;
+    if (gdi->width <= 0 || gdi->height <= 0) return FALSE;
+    context->width = (size_t)gdi->width;
+    context->height = (size_t)gdi->height;
+    if (!sheprdr_frame_store_begin(owner->frames, owner->generation, context->width, context->height) ||
+        !initialize_graphics_pipeline(context)) {
+        return FALSE;
+    }
+    context->base.update->BeginPaint = begin_paint;
+    context->base.update->EndPaint = end_paint;
+    context->base.update->DesktopResize = desktop_resize;
+    return TRUE;
+}
+
+static void post_disconnect(freerdp *instance) {
+    SessionContext *context = (SessionContext *)instance->context;
+    PubSub_UnsubscribeChannelConnected(context->base.pubSub, channel_connected);
+    PubSub_UnsubscribeChannelDisconnected(context->base.pubSub, channel_disconnected);
+    if (context->gfx_initialized) {
+        gdi_graphics_pipeline_uninit(context->base.gdi, context->gfx);
+    }
+    context->gfx_initialized = false;
+    context->gfx = NULL;
+    gdi_free(instance);
+}
+
+static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
+    rdpSettings *settings = instance->context->settings;
+    return freerdp_settings_set_string(settings, FreeRDP_ServerHostname, options->host) &&
+        freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, options->port) &&
+        freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, options->width) &&
+        freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, options->height) &&
+        freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32) &&
+        freerdp_settings_set_uint32(settings, FreeRDP_TcpConnectTimeout, 5000) &&
+        freerdp_settings_set_bool(settings, FreeRDP_RdpSecurity, FALSE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_TlsSecurity, TRUE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_NlaSecurity, TRUE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, FALSE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_ExternalCertificateManagement,
+                                  options->certificate_sha256 != NULL) &&
+        freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, FALSE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, FALSE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, FALSE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, FALSE) &&
+        (options->username == NULL || freerdp_settings_set_string(settings, FreeRDP_Username, options->username)) &&
+        (options->password == NULL || freerdp_settings_set_string(settings, FreeRDP_Password, options->password));
+}
+
+static bool take_input(SheprdrRDPSession *session, InputEvent *event) {
+    pthread_mutex_lock(&session->input_lock);
+    const bool pending = session->input_count != 0;
+    if (pending) {
+        *event = session->input[session->dequeue_index];
+        session->dequeue_index = (session->dequeue_index + 1) % input_capacity;
+        session->input_count--;
+    }
+    if (session->input_count == 0) ResetEvent(session->wake);
+    pthread_mutex_unlock(&session->input_lock);
+    return pending;
+}
+
+static bool transmit(rdpInput *input, InputEvent event) {
+    switch (event.kind) {
+        case send_key:
+            return freerdp_input_send_keyboard_event_ex(input, event.down, event.repeat, event.code);
+        case send_pointer:
+            return freerdp_input_send_mouse_event(input, (UINT16)event.code, event.x, event.y);
+        case sync_keys:
+            return freerdp_input_send_synchronize_event(input, event.code);
+    }
+    return false;
+}
+
+static void run_connection(SheprdrRDPSession *session) {
+    rdpContext *context = session->instance->context;
+    while (!atomic_load(&session->stopping) && !freerdp_shall_disconnect_context(context)) {
+        HANDLE handles[MAXIMUM_WAIT_OBJECTS] = { session->wake };
+        const DWORD count = freerdp_get_event_handles(context, handles + 1, MAXIMUM_WAIT_OBJECTS - 1);
+        if (count == 0 || WaitForMultipleObjects(count + 1, handles, FALSE, INFINITE) == WAIT_FAILED ||
+            atomic_load(&session->stopping) || !freerdp_check_event_handles(context)) {
+            break;
+        }
+        InputEvent event;
+        while (!atomic_load(&session->stopping) && take_input(session, &event)) {
+            if (!transmit(context->input, event)) return;
+        }
+    }
+}
+
+static void *transport_worker(void *value) {
+    SheprdrRDPSession *session = value;
+    const bool connected = !atomic_load(&session->stopping) && freerdp_connect(session->instance);
+    if (connected) {
+        atomic_store(&session->phase, SHEPRDR_RDP_READY);
+        run_connection(session);
+    }
+    atomic_store(&session->protocol_error, freerdp_get_last_error(session->instance->context));
+    sheprdr_frame_store_end(session->frames, session->generation);
+    atomic_store(&session->phase, atomic_load(&session->stopping) ? SHEPRDR_RDP_STOPPED : SHEPRDR_RDP_FAILED);
+    if (connected) freerdp_disconnect(session->instance);
+    return NULL;
+}
+
+SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options) {
+    if (options == NULL || options->host == NULL || options->host[0] == '\0' ||
+        options->port == 0 || options->generation == 0 ||
+        options->width == 0 || options->width > 8192 || options->height == 0 || options->height > 8192 ||
+        pthread_once(&register_addins_once, register_addins) != 0 || !registered_addins) {
+        return NULL;
+    }
+    SheprdrRDPSession *session = calloc(1, sizeof(*session));
+    if (session == NULL) return NULL;
+    atomic_init(&session->stopping, false);
+    atomic_init(&session->phase, SHEPRDR_RDP_CONNECTING);
+    atomic_init(&session->protocol_error, 0);
+    session->generation = options->generation;
+    session->has_pin = options->certificate_sha256 != NULL;
+    if ((session->has_pin && !parse_pin(options->certificate_sha256, session->pin)) ||
+        pthread_mutex_init(&session->input_lock, NULL) != 0) {
+        free(session);
+        return NULL;
+    }
+    session->frames = sheprdr_frame_store_create();
+    session->wake = CreateEvent(NULL, TRUE, FALSE, NULL);
+    session->instance = freerdp_new();
+    if (session->frames == NULL || session->wake == NULL || session->instance == NULL) {
+        sheprdr_rdp_destroy(session);
+        return NULL;
+    }
+    freerdp *instance = session->instance;
+    instance->ContextSize = sizeof(SessionContext);
+    instance->PreConnect = pre_connect;
+    instance->PostConnect = post_connect;
+    instance->PostDisconnect = post_disconnect;
+    instance->LoadChannels = freerdp_client_load_channels;
+    instance->VerifyX509Certificate = verify_certificate;
+    instance->AuthenticateEx = authenticate;
+    if (!freerdp_context_new(instance) || !configure(instance, options)) {
+        sheprdr_rdp_destroy(session);
+        return NULL;
+    }
+    ((SessionContext *)instance->context)->owner = session;
+    if (pthread_create(&session->worker, NULL, transport_worker, session) != 0) {
+        sheprdr_rdp_destroy(session);
+        return NULL;
+    }
+    session->worker_created = true;
+    return session;
+}
+
+void sheprdr_rdp_stop(SheprdrRDPSession *session) {
+    if (!session->worker_created) return;
+    atomic_store(&session->stopping, true);
+    SetEvent(session->wake);
+    freerdp_abort_connect_context(session->instance->context);
+    pthread_join(session->worker, NULL);
+    session->worker_created = false;
+}
+
+void sheprdr_rdp_destroy(SheprdrRDPSession *session) {
+    if (session == NULL) return;
+    sheprdr_rdp_stop(session);
+    if (session->instance != NULL) {
+        freerdp_context_free(session->instance);
+        freerdp_free(session->instance);
+    }
+    if (session->wake != NULL) CloseHandle(session->wake);
+    sheprdr_frame_store_destroy(session->frames);
+    pthread_mutex_destroy(&session->input_lock);
+    free(session);
+}
+
+SheprdrRDPStatus sheprdr_rdp_status(const SheprdrRDPSession *session) {
+    return (SheprdrRDPStatus){
+        .phase = (SheprdrRDPPhase)atomic_load(&session->phase),
+        .protocol_error = atomic_load(&session->protocol_error),
+    };
+}
+
+SheprdrFrame *sheprdr_rdp_snapshot(SheprdrRDPSession *session, uint64_t after_revision) {
+    if (atomic_load(&session->phase) != SHEPRDR_RDP_READY) return NULL;
+    return sheprdr_frame_store_snapshot(session->frames, after_revision);
+}
+
+static bool enqueue(SheprdrRDPSession *session, InputEvent event) {
+    pthread_mutex_lock(&session->input_lock);
+    const bool ready = atomic_load(&session->phase) == SHEPRDR_RDP_READY &&
+        !atomic_load(&session->stopping);
+    const bool accepted = ready && session->input_count < input_capacity;
+    if (accepted) {
+        const size_t index = (session->dequeue_index + session->input_count) % input_capacity;
+        session->input[index] = event;
+        session->input_count++;
+        SetEvent(session->wake);
+    } else if (ready) {
+        // A dropped key or button release could leave the guest held down.
+        // Abort this connection if the complete input sequence will not fit.
+        freerdp_abort_connect_context(session->instance->context);
+    }
+    pthread_mutex_unlock(&session->input_lock);
+    return accepted;
+}
+
+bool sheprdr_rdp_key(SheprdrRDPSession *session, uint32_t scan_code, bool down, bool repeat) {
+    return enqueue(session, (InputEvent){.kind = send_key, .code = scan_code, .down = down, .repeat = repeat});
+}
+
+bool sheprdr_rdp_pointer(SheprdrRDPSession *session, uint16_t flags, uint16_t x, uint16_t y) {
+    return enqueue(session, (InputEvent){.kind = send_pointer, .code = flags, .x = x, .y = y});
+}
+
+bool sheprdr_rdp_sync_keys(SheprdrRDPSession *session, uint32_t toggles) {
+    return enqueue(session, (InputEvent){.kind = sync_keys, .code = toggles});
+}

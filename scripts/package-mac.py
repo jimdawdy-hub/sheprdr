@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Assemble local Intel SDK artifacts and an ad-hoc signed app bundle."""
+
+import argparse
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parent.parent
+INTEL_SLICE = "macos-x86_64"
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def xcframeworks(prefix, destination):
+    for name, archives, headers, requirements in [
+        (
+            "rdp",
+            ("sheprdr_rdp", "sheprdr_frame"),
+            ("sheprdr_rdp.h", "sheprdr_frame.h"),
+            "freerdp-client3, freerdp3, winpr3, libcrypto >= 3",
+        ),
+        (
+            "moonlight",
+            ("sheprdr_moonlight", "moonlight-common-c", "enet"),
+            ("sheprdr_moonlight.h", "sheprdr_sunshine.h"),
+            "libcrypto >= 3",
+        ),
+    ]:
+        archive_name = f"libsheprdr_{name}_xc.a"
+        bundle = destination / f"Sheprdr-{name}.xcframework"
+        slice_path = bundle / INTEL_SLICE
+        include = slice_path / "Headers"
+        include.mkdir(parents=True, exist_ok=True)
+        run(
+            "libtool", "-static", "-arch_only", "x86_64", "-o", slice_path / archive_name,
+            *(prefix / "lib" / f"lib{archive}.a" for archive in archives),
+        )
+        assert_intel(slice_path / archive_name)
+        for header in headers:
+            shutil.copy2(prefix / "include" / header, include)
+        with (bundle / "Info.plist").open("wb") as out:
+            plistlib.dump({
+                "AvailableLibraries": [{
+                    "HeadersPath": "Headers",
+                    "LibraryIdentifier": INTEL_SLICE,
+                    "LibraryPath": archive_name,
+                    "SupportedArchitectures": ["x86_64"],
+                    "SupportedPlatform": "macos",
+                }],
+                "CFBundlePackageType": "XFWK",
+                "XCFrameworkFormatVersion": "1.0",
+            }, out)
+        # Consume the Intel slice from SwiftPM's existing system-library targets.
+        pkgconfig = destination / "pkgconfig"
+        pkgconfig.mkdir(exist_ok=True)
+        (pkgconfig / f"sheprdr-{name}.pc").write_text(
+            f'slice=${{pcfiledir}}/../{bundle.name}/{INTEL_SLICE}\n\n'
+            f"Name: sheprdr-{name}\nDescription: Sheprdr Intel XCFramework slice\nVersion: 0.1.0\n"
+            f"Requires: {requirements}\n"
+            f'Libs: -L"${{slice}}" -lsheprdr_{name}_xc\nCflags: -I"${{slice}}/Headers"\n',
+            encoding="utf-8",
+        )
+
+
+def assert_intel(path):
+    if output("lipo", "-archs", path) != "x86_64":
+        raise RuntimeError(f"Expected an x86_64 artifact at {path}")
+
+
+def linked_paths(binary, is_library):
+    lines = output("otool", "-L", binary).splitlines()
+    return [line.strip().split(" (compatibility version", 1)[0] for line in lines[2 if is_library else 1:]]
+
+
+def rpaths(binary):
+    lines = output("otool", "-l", binary).splitlines()
+    for index, line in enumerate(lines):
+        if line.strip() == "cmd LC_RPATH":
+            entry = lines[index + 2].strip()
+            yield entry.removeprefix("path ").rsplit(" (offset", 1)[0]
+
+
+def is_system(path):
+    return path.startswith(("/usr/lib/", "/System/Library/"))
+
+
+def runtime_libraries(prefix, frameworks, binary, helper, licenses):
+    copies = {}
+    queue = [(binary, False), (helper, False)]
+    for current, is_library in queue:
+        edits = []
+        has_runtime_dependencies = False
+        for reference in linked_paths(current, is_library):
+            if is_system(reference):
+                continue
+            has_runtime_dependencies = True
+            name = Path(reference).name
+            if reference.startswith("@rpath/"):
+                source = prefix / "lib" / name
+            elif reference.startswith("/") and name.endswith(".dylib"):
+                source = Path(reference)
+            else:
+                raise RuntimeError(f"Unsupported runtime dependency {reference}")
+            source = source.resolve(strict=True)
+            installed = frameworks / name
+            if name in copies and copies[name] != source:
+                raise RuntimeError(f"Multiple runtime dependencies named {name}")
+            if name not in copies:
+                copies[name] = source
+                shutil.copy2(source, installed)
+                installed.chmod(0o755)
+                assert_intel(installed)
+                queue.append((installed, True))
+                for filename in ("LICENSE", "LICENSE.txt", "COPYING"):
+                    notice = source.parent.parent / filename
+                    if notice.is_file():
+                        shutil.copy2(notice, licenses / f"{name}-{filename}.txt")
+            portable = f"@rpath/{name}"
+            if reference != portable:
+                edits.extend(["-change", reference, portable])
+        if is_library:
+            edits.extend(["-id", f"@rpath/{current.name}"])
+        current_rpaths = list(rpaths(current))
+        for path in current_rpaths:
+            if not is_system(path) and path != "@executable_path/../Frameworks":
+                edits.extend(["-delete_rpath", path])
+        if not is_library and has_runtime_dependencies and "@executable_path/../Frameworks" not in current_rpaths:
+            edits.extend(["-add_rpath", "@executable_path/../Frameworks"])
+        if edits:
+            run("install_name_tool", *edits, current)
+    for path in frameworks.iterdir():
+        run("codesign", "--force", "--sign", "-", path)
+    run("codesign", "--force", "--sign", "-", helper)
+
+
+def bundle(prefix, destination, executable, helper, swift_checkout):
+    if destination.suffix != ".app" or destination.exists() and not destination.is_dir():
+        raise RuntimeError("Bundle output must be an .app directory")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".sheprdr-build-") as work:
+        staging = Path(work) / "Sheprdr.app"
+        contents = staging / "Contents"
+        macos = contents / "MacOS"
+        frameworks = contents / "Frameworks"
+        licenses = contents / "Resources" / "Licenses"
+        for directory in (macos, frameworks, licenses):
+            directory.mkdir(parents=True)
+        shutil.copy2(ROOT / "app" / "Info.plist", contents / "Info.plist")
+        app_executable = macos / "Sheprdr"
+        app_helper = macos / "cliphub-mac"
+        for source, target in ((executable, app_executable), (helper, app_helper)):
+            shutil.copy2(source, target)
+            target.chmod(0o755)
+            assert_intel(target)
+        for name, notice in [
+            ("freerdp", ROOT / "vendor/src/freerdp/LICENSE"),
+            ("moonlight-common-c", ROOT / "vendor/src/moonlight-common-c/LICENSE.txt"),
+            ("enet", ROOT / "vendor/src/moonlight-common-c/enet/LICENSE"),
+            ("nanors", ROOT / "vendor/src/moonlight-common-c/nanors/LICENSE"),
+            ("TOMLDecoder", swift_checkout / "LICENSE.md"),
+        ]:
+            shutil.copy2(notice, licenses / f"{name}.txt")
+        runtime_libraries(prefix, frameworks, app_executable, app_helper, licenses)
+        run("codesign", "--force", "--sign", "-", staging)
+        run("codesign", "--verify", "--deep", "--strict", staging)
+        backup = Path(work) / "previous.app"
+        if destination.exists():
+            destination.rename(backup)
+        try:
+            staging.rename(destination)
+        except OSError:
+            if backup.exists():
+                backup.rename(destination)
+            raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prefix", type=Path, required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
+    xc = commands.add_parser("xcframeworks")
+    xc.add_argument("destination", type=Path)
+    app = commands.add_parser("bundle")
+    app.add_argument("destination", type=Path)
+    app.add_argument("executable", type=Path)
+    app.add_argument("helper", type=Path)
+    app.add_argument("swift_checkout", type=Path)
+    args = parser.parse_args()
+    if args.command == "xcframeworks":
+        xcframeworks(args.prefix, args.destination)
+    else:
+        bundle(args.prefix, args.destination, args.executable, args.helper, args.swift_checkout)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,284 @@
+import Foundation
+import TOMLDecoder
+
+/// The workspace described by one `config.toml`.
+struct WorkspaceConfig: Decodable {
+    private struct InvalidSetting: LocalizedError {
+        let field: String
+        let detail: String
+
+        init(_ field: String, _ detail: String) {
+            self.field = field
+            self.detail = detail
+        }
+
+        var errorDescription: String? { "\(field) \(detail)" }
+    }
+
+    struct Hotkey: Decodable, Equatable {
+        let modifiers: Set<String>
+        let key: String
+
+        private static let modifierNames = [
+            "cmd": "cmd", "command": "cmd", "ctrl": "ctrl", "control": "ctrl",
+            "shift": "shift", "alt": "opt", "opt": "opt", "option": "opt",
+        ]
+        private static let namedKeys: Set<String> = [
+            "enter", "escape", "space", "tab", "left", "right", "up", "down", "backspace", "delete",
+        ]
+
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            let parts = raw.lowercased().components(separatedBy: "+").map {
+                $0.trimmingCharacters(in: .whitespaces)
+            }
+            let modifiers = Set(parts.dropLast().compactMap { Self.modifierNames[$0] })
+            let lastPart = parts.last ?? ""
+            let key = lastPart == "return" ? "enter" : lastPart
+            guard !modifiers.isEmpty, modifiers.count == parts.count - 1,
+                  Self.namedKeys.contains(key) || WorkspaceConfig.matches(key, "[a-z0-9]") else {
+                throw InvalidSetting(decoder.codingPath.map(\.stringValue).joined(separator: "."),
+                                     "must contain distinct modifiers and a key.")
+            }
+            self.modifiers = modifiers
+            self.key = key
+        }
+    }
+
+    struct Window: Decodable {
+        let zoomHotkey: Hotkey
+        let macHotkey: Hotkey
+
+        enum CodingKeys: String, CodingKey {
+            case zoomHotkey = "zoom_hotkey"
+            case macHotkey = "mac_hotkey"
+        }
+    }
+
+    struct Clipboard: Decodable {
+        let mode: String
+        let maxBytes: Int
+
+        enum CodingKeys: String, CodingKey {
+            case mode
+            case maxBytes = "max_bytes"
+        }
+    }
+
+    enum Kind: String, Decodable {
+        case macAnchor = "mac_anchor"
+        case rdp
+        case moonlight
+    }
+
+    struct Tile: Decodable, Equatable {
+        let id: String
+        let label: String
+        let kind: Kind
+        let windowTitle: String?
+        let host: String?
+        let port: Int?
+        let width: Int?
+        let height: Int?
+        let app: String?
+        let codec: String?
+        let fps: Int?
+        let sshTarget: String?
+        let clipboardSession: String?
+        let username: String?
+        let certificateSHA256: String?
+
+        var normalizedCertificateSHA256: String? {
+            certificateSHA256?.replacingOccurrences(of: ":", with: "").lowercased()
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id, label, kind, host, port, width, height, app, codec, fps, username
+            case windowTitle = "window_title"
+            case sshTarget = "ssh_target"
+            case clipboardSession = "clipboard_session"
+            case certificateSHA256 = "certificate_sha256"
+        }
+
+        fileprivate func validate() throws {
+            let prefix = "tiles[\(id)]"
+            guard WorkspaceConfig.hasText(label) else {
+                throw InvalidSetting("\(prefix).label", "must contain a label.")
+            }
+            if let windowTitle, !WorkspaceConfig.hasText(windowTitle) {
+                throw InvalidSetting("\(prefix).window_title", "must contain the exact client window title.")
+            }
+            if kind == .macAnchor {
+                try rejectFields([
+                    ("host", host != nil), ("port", port != nil), ("width", width != nil), ("height", height != nil),
+                    ("app", app != nil), ("codec", codec != nil), ("fps", fps != nil),
+                    ("ssh_target", sshTarget != nil), ("window_title", windowTitle != nil),
+                    ("clipboard_session", clipboardSession != nil),
+                    ("username", username != nil), ("certificate_sha256", certificateSHA256 != nil),
+                ], prefix: prefix)
+                return
+            }
+
+            guard let host, WorkspaceConfig.isHost(host) else {
+                throw InvalidSetting("\(prefix).host", "must be a DNS name or IPv4 address.")
+            }
+            guard let width, width > 0 else {
+                throw InvalidSetting("\(prefix).width", "must be a positive pixel width.")
+            }
+            guard let height, height > 0 else {
+                throw InvalidSetting("\(prefix).height", "must be a positive pixel height.")
+            }
+            if let sshTarget, !WorkspaceConfig.isSSHTarget(sshTarget) {
+                throw InvalidSetting("\(prefix).ssh_target", "must be an SSH host or user@host destination.")
+            }
+            if let clipboardSession,
+               sshTarget == nil || clipboardSession == "-" || !WorkspaceConfig.matches(clipboardSession, "[A-Za-z0-9_-]{1,32}") {
+                throw InvalidSetting("\(prefix).clipboard_session", "requires ssh_target and a graphical login ID.")
+            }
+
+            if kind == .rdp {
+                guard let port, (1...65535).contains(port) else {
+                    throw InvalidSetting("\(prefix).port", "must be in 1...65535.")
+                }
+                if let username, !WorkspaceConfig.hasText(username) || username.utf8.count > 255 ||
+                    username.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+                    throw InvalidSetting("\(prefix).username", "must contain a valid user name.")
+                }
+                if let certificateSHA256,
+                   !WorkspaceConfig.matches(certificateSHA256, "[A-Fa-f0-9]{64}|(?:[A-Fa-f0-9]{2}:){31}[A-Fa-f0-9]{2}") {
+                    throw InvalidSetting("\(prefix).certificate_sha256", "must contain a SHA-256 certificate fingerprint.")
+                }
+                try rejectFields([("app", app != nil), ("codec", codec != nil), ("fps", fps != nil)], prefix: prefix)
+            } else {
+                try rejectFields([("port", port != nil), ("username", username != nil),
+                                  ("certificate_sha256", certificateSHA256 != nil)], prefix: prefix)
+                guard let app, WorkspaceConfig.hasText(app) else {
+                    throw InvalidSetting("\(prefix).app", "must name a Sunshine app.")
+                }
+                guard codec == "h264" else {
+                    throw InvalidSetting("\(prefix).codec", "must be h264.")
+                }
+                guard let fps, fps > 0 else {
+                    throw InvalidSetting("\(prefix).fps", "must be a positive frame rate.")
+                }
+            }
+        }
+
+        private func rejectFields(_ fields: [(name: String, present: Bool)], prefix: String) throws {
+            if let field = fields.first(where: { $0.present }) {
+                throw InvalidSetting("\(prefix).\(field.name)", "is unavailable for \(kind.rawValue).")
+            }
+        }
+    }
+
+    struct Cotal: Decodable {
+        /// The configured executable with a leading `~/` resolved to the
+        /// current user's home directory.
+        let executable: URL
+        let space: String
+        let agentTiles: [String: String]
+
+        enum CodingKeys: String, CodingKey {
+            case executable, space
+            case agentTiles = "agent_tiles"
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let raw = try container.decode(String.self, forKey: .executable)
+            guard (raw.hasPrefix("/") && raw.count > 1) || (raw.hasPrefix("~/") && raw.count > 2) else {
+                throw InvalidSetting("cotal.executable", "must be an absolute path or begin with ~/.")
+            }
+            self.executable = WorkspaceConfig.resolveHomeRelativePath(raw)
+            self.space = try container.decode(String.self, forKey: .space)
+            self.agentTiles = try container.decodeIfPresent([String: String].self, forKey: .agentTiles) ?? [:]
+        }
+    }
+
+    let window: Window
+    let clipboard: Clipboard
+    let tiles: [Tile]
+    let cotal: Cotal
+
+    func tile(forAgent name: String) -> Tile? {
+        guard let id = cotal.agentTiles[name] else { return nil }
+        return tiles.first { $0.id == id }
+    }
+
+    private static func resolveHomeRelativePath(_ raw: String) -> URL {
+        if raw.hasPrefix("~/") {
+            return FileManager.default
+                .homeDirectoryForCurrentUser
+                .appendingPathComponent(String(raw.dropFirst(2)))
+        }
+        return URL(fileURLWithPath: raw)
+    }
+
+    static func load(_ data: Data) throws -> WorkspaceConfig {
+        let config = try TOMLDecoder().decode(WorkspaceConfig.self, from: data)
+        try config.validate()
+        return config
+    }
+
+    private func validate() throws {
+        guard window.zoomHotkey != window.macHotkey else {
+            throw InvalidSetting("window.mac_hotkey", "must differ from window.zoom_hotkey.")
+        }
+        if tiles.contains(where: { $0.kind == .moonlight }) {
+            let hotkeys = [("window.zoom_hotkey", window.zoomHotkey), ("window.mac_hotkey", window.macHotkey)]
+            for (field, key) in hotkeys where key.modifiers == ["shift", "ctrl", "opt"] && key.key == "q" {
+                throw InvalidSetting(field, "is reserved for disconnecting a focused Moonlight stream.")
+            }
+        }
+        guard ["focused", "shared"].contains(clipboard.mode) else {
+            throw InvalidSetting("clipboard.mode", "must be focused or shared.")
+        }
+        guard (1...1_048_576).contains(clipboard.maxBytes) else {
+            throw InvalidSetting("clipboard.max_bytes", "must be in 1...1048576.")
+        }
+        guard Self.matches(cotal.space, "[A-Za-z0-9_][A-Za-z0-9_.-]*") else {
+            throw InvalidSetting("cotal.space", "must name a space.")
+        }
+        guard tiles.filter({ $0.kind == .macAnchor }).count == 1 else {
+            throw InvalidSetting("tiles.kind", "must include exactly one mac_anchor tile.")
+        }
+
+        var ids: Set<String> = []
+        var titlesByKind: [Kind: Set<String>] = [:]
+        for tile in tiles {
+            guard Self.hasText(tile.id), ids.insert(tile.id).inserted else {
+                throw InvalidSetting("tiles[\(tile.id)].id", "must be nonempty and unique.")
+            }
+            try tile.validate()
+            if let title = tile.windowTitle, !titlesByKind[tile.kind, default: []].insert(title).inserted {
+                throw InvalidSetting("tiles[\(tile.id)].window_title", "must be unique within its client.")
+            }
+        }
+        for (agent, id) in cotal.agentTiles where !ids.contains(id) {
+            throw InvalidSetting("cotal.agent_tiles.\(agent)", "references an unknown tile.")
+        }
+    }
+
+    private static func hasText(_ string: String) -> Bool {
+        !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private static func matches(_ string: String, _ pattern: String) -> Bool {
+        string.range(of: "\\A(?:\(pattern))\\z", options: .regularExpression) != nil
+    }
+
+    private static func isHost(_ host: String) -> Bool {
+        let name = host.hasSuffix(".") ? String(host.dropLast()) : host
+        return name.utf8.count <= 253 && name.components(separatedBy: ".").allSatisfy { label in
+            matches(label, "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+        }
+    }
+
+    private static func isSSHTarget(_ target: String) -> Bool {
+        let parts = target.components(separatedBy: "@")
+        if parts.count == 1 {
+            return matches(parts[0], "[A-Za-z0-9_][A-Za-z0-9_.-]*")
+        }
+        return parts.count == 2 && parts.allSatisfy { matches($0, "[A-Za-z0-9_][A-Za-z0-9_.-]*") }
+    }
+}

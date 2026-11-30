@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: sheprdr-moonlight
+Description: Sheprdr Moonlight and Sunshine bridge
+Version: 0.1.0
+Requires: libcrypto >= 3
+Libs: -L${libdir} -lsheprdr_moonlight -lmoonlight-common-c -lenet
+Cflags: -I${includedir}

@@ -1,0 +1,134 @@
+#include "sheprdr_frame.h"
+
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define REQUIRE(condition)                                                     \
+    do {                                                                       \
+        if (!(condition)) {                                                    \
+            fprintf(stderr, "%s:%d: %s failed\n", __FILE__, __LINE__, #condition); \
+            exit(1);                                                           \
+        }                                                                      \
+    } while (0)
+
+static uint8_t pixel(const SheprdrFrame *frame, size_t x, size_t y) {
+    return sheprdr_frame_pixels(frame)[y * sheprdr_frame_stride(frame) + x * 4];
+}
+
+static void *read_retained_frame(void *argument) {
+    SheprdrFrame *frame = argument;
+    REQUIRE(sheprdr_frame_generation(frame) == 1);
+    REQUIRE(pixel(frame, 0, 0) == 17);
+    REQUIRE(pixel(frame, 2, 1) == 0);
+    sheprdr_frame_release(frame);
+    return NULL;
+}
+
+static void test_disjoint_damage_preserves_pixels_and_old_snapshot(void) {
+    SheprdrFrameStore *store = sheprdr_frame_store_create();
+    REQUIRE(store != NULL);
+    REQUIRE(sheprdr_frame_store_begin(store, 1, 3, 2));
+    REQUIRE(sheprdr_frame_store_snapshot(store, 0) == NULL);
+
+    const size_t padded_stride = 16;
+    uint8_t source[32] = {0};
+    memset(source, 17, 4);
+    const SheprdrRect first = {0, 0, 1, 1};
+    REQUIRE(sheprdr_frame_store_update(store, 1, source, sizeof(source),
+                                      padded_stride, &first, 1));
+
+    SheprdrFrame *before = sheprdr_frame_store_snapshot(store, 0);
+    REQUIRE(before != NULL);
+    REQUIRE(sheprdr_frame_width(before) == 3);
+    REQUIRE(sheprdr_frame_height(before) == 2);
+    REQUIRE(sheprdr_frame_stride(before) == 12);
+    const uint64_t before_revision = sheprdr_frame_revision(before);
+    REQUIRE(sheprdr_frame_store_snapshot(store, before_revision) == NULL);
+
+    pthread_t consumer;
+    REQUIRE(pthread_create(&consumer, NULL, read_retained_frame,
+                           sheprdr_frame_retain(before)) == 0);
+
+    memset(source, 3, 4);
+    memset(source + padded_stride + 8, 42, 4);
+    const SheprdrRect second = {2, 1, 1, 1};
+    REQUIRE(sheprdr_frame_store_update(store, 1, source, sizeof(source),
+                                      padded_stride, &second, 1));
+    SheprdrFrame *after = sheprdr_frame_store_snapshot(store, before_revision);
+    REQUIRE(after != NULL);
+    REQUIRE(sheprdr_frame_revision(after) > before_revision);
+    REQUIRE(pixel(after, 0, 0) == 17);
+    REQUIRE(pixel(after, 2, 1) == 42);
+    REQUIRE(pixel(after, 1, 1) == 0);
+
+    REQUIRE(pthread_join(consumer, NULL) == 0);
+    sheprdr_frame_store_destroy(store);
+    REQUIRE(pixel(before, 2, 1) == 0);
+    REQUIRE(pixel(after, 2, 1) == 42);
+    sheprdr_frame_release(before);
+    sheprdr_frame_release(after);
+}
+
+static void test_retired_generations_are_rejected(void) {
+    SheprdrFrameStore *store = sheprdr_frame_store_create();
+    REQUIRE(store != NULL);
+    REQUIRE(sheprdr_frame_store_begin(store, 15, 1, 1));
+    const uint8_t source[] = {30, 0, 0, 0};
+    const SheprdrRect full = {0, 0, 1, 1};
+    REQUIRE(sheprdr_frame_store_update(store, 15, source, sizeof(source), 4, &full, 1));
+    SheprdrFrame *old = sheprdr_frame_store_snapshot(store, 0);
+    REQUIRE(old != NULL);
+    REQUIRE(sheprdr_frame_store_end(store, 15));
+    REQUIRE(sheprdr_frame_store_snapshot(store, 0) == NULL);
+    REQUIRE(!sheprdr_frame_store_update(store, 15, source, sizeof(source), 4, &full, 1));
+    REQUIRE(!sheprdr_frame_store_begin(store, 15, 1, 1));
+    REQUIRE(sheprdr_frame_store_begin(store, 16, 1, 1));
+    REQUIRE(!sheprdr_frame_store_end(store, 15));
+    REQUIRE(!sheprdr_frame_store_update(store, 15, source, sizeof(source), 4, &full, 1));
+    REQUIRE(sheprdr_frame_store_snapshot(store, 0) == NULL);
+    REQUIRE(sheprdr_frame_store_update(store, 16, source, sizeof(source), 4, &full, 1));
+    SheprdrFrame *current = sheprdr_frame_store_snapshot(store, sheprdr_frame_revision(old));
+    REQUIRE(current != NULL);
+    REQUIRE(sheprdr_frame_generation(current) == 16);
+    REQUIRE(pixel(current, 0, 0) == 30);
+
+    sheprdr_frame_release(old);
+    sheprdr_frame_release(current);
+    sheprdr_frame_store_destroy(store);
+}
+
+static void test_invalid_damage_does_not_partially_apply(void) {
+    SheprdrFrameStore *store = sheprdr_frame_store_create();
+    REQUIRE(store != NULL);
+    REQUIRE(!sheprdr_frame_store_begin(store, 1, SIZE_MAX, 2));
+    REQUIRE(sheprdr_frame_store_begin(store, 1, 2, 1));
+    const uint8_t original[] = {11, 0, 0, 0, 22, 0, 0, 0};
+    const SheprdrRect full = {0, 0, 2, 1};
+    REQUIRE(sheprdr_frame_store_update(store, 1, original, sizeof(original), 8, &full, 1));
+    SheprdrFrame *old = sheprdr_frame_store_snapshot(store, 0);
+    REQUIRE(old != NULL);
+
+    const uint8_t invalid[] = {99, 0, 0, 0, 99, 0, 0, 0};
+    const SheprdrRect regions[] = {{0, 0, 1, 1}, {1, 0, 2, 1}};
+    REQUIRE(!sheprdr_frame_store_update(store, 1, invalid, sizeof(invalid), 8, regions, 2));
+    REQUIRE(!sheprdr_frame_store_update(store, 1, invalid, 7, 8, &full, 1));
+    REQUIRE(!sheprdr_frame_store_update(store, 1, invalid, sizeof(invalid), 7, &full, 1));
+
+    SheprdrFrame *current = sheprdr_frame_store_snapshot(store, 0);
+    REQUIRE(current != NULL);
+    REQUIRE(sheprdr_frame_revision(current) == sheprdr_frame_revision(old));
+    REQUIRE(pixel(current, 0, 0) == 11);
+    REQUIRE(pixel(current, 1, 0) == 22);
+    sheprdr_frame_release(old);
+    sheprdr_frame_release(current);
+    sheprdr_frame_store_destroy(store);
+}
+
+int main(void) {
+    test_disjoint_damage_preserves_pixels_and_old_snapshot();
+    test_retired_generations_are_rejected();
+    test_invalid_damage_does_not_partially_apply();
+    return 0;
+}

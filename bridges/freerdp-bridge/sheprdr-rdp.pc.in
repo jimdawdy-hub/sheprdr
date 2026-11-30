@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: sheprdr-rdp
+Description: Sheprdr native RDP and retained frame bridge
+Version: 0.1.0
+Requires: freerdp-client3, freerdp3, winpr3, libcrypto >= 3
+Libs: -L${libdir} -lsheprdr_rdp -lsheprdr_frame
+Cflags: -I${includedir}

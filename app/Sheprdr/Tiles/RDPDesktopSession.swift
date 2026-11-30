@@ -1,0 +1,148 @@
+#if canImport(CSheprdrRDP)
+import CoreGraphics
+import CSheprdrRDP
+import Foundation
+
+@MainActor
+final class RDPDesktopSession: NativeDesktopSession {
+    private struct Release: @unchecked Sendable {
+        let handle: OpaquePointer
+    }
+
+    private final class Handle {
+        let pointer: OpaquePointer
+
+        init(_ pointer: OpaquePointer) { self.pointer = pointer }
+
+        deinit {
+            let release = Release(handle: pointer)
+            DispatchQueue.global(qos: .userInitiated).async {
+                sheprdr_rdp_destroy(release.handle)
+            }
+        }
+    }
+
+    let target: DesktopInputTarget
+    private var handle: Handle?
+    private var lastRevision: UInt64 = 0
+
+    init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?) {
+        guard tile.kind == .rdp, let host = tile.host, let port = tile.port,
+              let width = tile.width, let height = tile.height,
+              let wirePort = UInt16(exactly: port), let wireWidth = UInt16(exactly: width),
+              let wireHeight = UInt16(exactly: height) else { return nil }
+        let pointer = host.withCString { hostname in
+            withOptionalCString(username) { username in
+                withOptionalCString(password) { password in
+                    withOptionalCString(tile.normalizedCertificateSHA256) { fingerprint in
+                        var options = SheprdrRDPOptions(
+                            host: hostname, port: wirePort, width: wireWidth, height: wireHeight,
+                            generation: generation, username: username, password: password, certificate_sha256: fingerprint
+                        )
+                        return sheprdr_rdp_start(&options)
+                    }
+                }
+            }
+        }
+        guard let pointer else { return nil }
+        self.target = DesktopInputTarget(id: tile.id, generation: generation, transport: .rdp)
+        self.handle = Handle(pointer)
+    }
+
+    var status: NativeDesktopStatus {
+        guard let pointer = handle?.pointer else { return .disconnected }
+        let status = sheprdr_rdp_status(pointer)
+        switch status.phase {
+        case SHEPRDR_RDP_CONNECTING: return .connecting
+        case SHEPRDR_RDP_READY: return .ready
+        case SHEPRDR_RDP_FAILED:
+            return status.protocol_error == 0 ? .disconnected : .failed(String(format: "RDP connection ended (0x%08X).", status.protocol_error))
+        default: return .disconnected
+        }
+    }
+
+    func present(in view: NativeGuestView) {
+        if let image = takeFrame() { view.presentRDP(image, revision: lastRevision) }
+    }
+
+    private func takeFrame() -> CGImage? {
+        guard let pointer = handle?.pointer,
+              let frame = sheprdr_rdp_snapshot(pointer, lastRevision) else { return nil }
+        guard sheprdr_frame_generation(frame) == target.generation,
+              let pixels = sheprdr_frame_pixels(frame) else {
+            sheprdr_frame_release(frame)
+            return nil
+        }
+        lastRevision = sheprdr_frame_revision(frame)
+        let width = sheprdr_frame_width(frame)
+        let height = sheprdr_frame_height(frame)
+        let stride = sheprdr_frame_stride(frame)
+        guard let data = CGDataProvider(
+            dataInfo: UnsafeMutableRawPointer(frame), data: UnsafeRawPointer(pixels), size: stride * height,
+            releaseData: { info, _, _ in
+                if let info { sheprdr_frame_release(OpaquePointer(info)) }
+            }
+        ) else {
+            sheprdr_frame_release(frame)
+            return nil
+        }
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue).union(.byteOrder32Little)
+        return CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo, provider: data, decode: nil,
+            shouldInterpolate: true, intent: .defaultIntent
+        )
+    }
+
+    func key(_ code: UInt16, down: Bool, repeated: Bool) {
+        guard let pointer = handle?.pointer, let key = NativeKeyboard.virtualKey(for: code) else { return }
+        _ = sheprdr_rdp_virtual_key(pointer, key, NativeKeyboard.isExtended(code), down, repeated)
+    }
+
+    func pointer(_ event: GuestPointerEvent) {
+        guard let pointer = handle?.pointer else { return }
+        switch event {
+        case let .move(pixel):
+            sendPointer(pointer, flags: 0x0800, pixel: pixel)
+        case let .button(button, down, pixel):
+            let flag: UInt16
+            switch button {
+            case .left: flag = 0x1000
+            case .right: flag = 0x2000
+            case .middle: flag = 0x4000
+            }
+            sendPointer(pointer, flags: flag | (down ? 0x8000 : 0), pixel: pixel)
+        case let .wheel(vertical, horizontal, pixel):
+            if vertical != 0 {
+                sendPointer(pointer, flags: 0x0200 | wheelFlag(vertical), pixel: pixel)
+            }
+            if horizontal != 0 {
+                sendPointer(pointer, flags: 0x0400 | wheelFlag(horizontal), pixel: pixel)
+            }
+        }
+    }
+
+    func synchronizeKeys(capsLock: Bool) {
+        guard let pointer = handle?.pointer else { return }
+        _ = sheprdr_rdp_sync_keys(pointer, capsLock ? 4 : 0)
+    }
+
+    func disconnect() { handle = nil }
+
+    private func sendPointer(_ pointer: OpaquePointer, flags: UInt16, pixel: GuestPixel) {
+        guard let x = UInt16(exactly: pixel.x), let y = UInt16(exactly: pixel.y) else { return }
+        _ = sheprdr_rdp_pointer(pointer, flags, x, y)
+    }
+
+    private func wheelFlag(_ amount: Int) -> UInt16 {
+        UInt16(truncatingIfNeeded: max(-255, min(255, amount))) & 0x01ff
+    }
+}
+
+private func withOptionalCString<Result>(
+    _ value: String?, _ operation: (UnsafePointer<CChar>?) -> Result
+) -> Result {
+    guard let value else { return operation(nil) }
+    return value.withCString { operation($0) }
+}
+#endif

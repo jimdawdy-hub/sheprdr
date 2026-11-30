@@ -1,0 +1,195 @@
+#if canImport(CSheprdrMoonlight)
+import CSheprdrMoonlight
+import CoreMedia
+import Foundation
+
+@MainActor
+final class MoonlightDesktopSession: NativeDesktopSession {
+    private struct Release: @unchecked Sendable { let pointer: OpaquePointer }
+
+    private final class Handle {
+        let pointer: OpaquePointer
+        init(_ pointer: OpaquePointer) { self.pointer = pointer }
+        deinit {
+            let release = Release(pointer: pointer)
+            DispatchQueue.global(qos: .userInitiated).async {
+                sheprdr_moonlight_destroy(release.pointer)
+            }
+        }
+    }
+
+    let target: DesktopInputTarget
+    private var handle: Handle?
+    private var modifiers: Set<UInt16> = []
+    private var video = MoonlightPresentation()
+
+    init?(tile: WorkspaceConfig.Tile, prepared: SunshinePreparedStream, generation: UInt64) {
+        guard let host = tile.host, let width = tile.width, let height = tile.height, let fps = tile.fps,
+              let wireWidth = UInt16(exactly: width), let wireHeight = UInt16(exactly: height),
+              let wireFPS = UInt16(exactly: fps), prepared.key.count == 16, prepared.iv.count == 16 else {
+            return nil
+        }
+        let pointer = host.withCString { hostname in
+            prepared.server.appVersion.withCString { version in
+                prepared.url.withCString { rtsp in
+                    func start(_ gfe: UnsafePointer<CChar>?) -> OpaquePointer? {
+                        prepared.key.withUnsafeBytes { key in
+                            prepared.iv.withUnsafeBytes { iv in
+                                var options = SheprdrMoonlightOptions(
+                                    host: hostname, app_version: version, gfe_version: gfe, rtsp_url: rtsp,
+                                    server_codec_modes: prepared.server.codecModes,
+                                    width: wireWidth, height: wireHeight, fps: wireFPS, bitrate: 20_000,
+                                    generation: generation, key: key.bindMemory(to: UInt8.self).baseAddress,
+                                    iv: iv.bindMemory(to: UInt8.self).baseAddress
+                                )
+                                return sheprdr_moonlight_start(&options)
+                            }
+                        }
+                    }
+                    guard let gfe = prepared.server.gfeVersion else { return start(nil) }
+                    return gfe.withCString(start)
+                }
+            }
+        }
+        guard let pointer else { return nil }
+        target = DesktopInputTarget(id: tile.id, generation: generation, transport: .moonlight)
+        handle = Handle(pointer)
+    }
+
+    var status: NativeDesktopStatus {
+        guard let pointer = handle?.pointer else { return .disconnected }
+        let status = sheprdr_moonlight_status(pointer)
+        switch status.phase {
+        case SHEPRDR_MOONLIGHT_CONNECTING: return .connecting
+        case SHEPRDR_MOONLIGHT_READY: return .ready
+        case SHEPRDR_MOONLIGHT_FAILED: return .failed("Moonlight connection ended (\(status.error_code)).")
+        default: return .disconnected
+        }
+    }
+
+    func present(in view: NativeGuestView) {
+        guard let pointer = handle?.pointer else { return }
+        let status = sheprdr_moonlight_status(pointer)
+        guard status.phase == SHEPRDR_MOONLIGHT_READY, status.width > 0, status.height > 0 else { return }
+        if view.streamNeedsReset {
+            view.resetStream()
+            video = MoonlightPresentation()
+            sheprdr_moonlight_request_keyframe(pointer)
+            return
+        }
+        for _ in 0..<4 {
+            guard view.streamCanAcceptFrames, let frame = sheprdr_moonlight_take_frame(pointer) else { break }
+            defer { sheprdr_moonlight_frame_free(frame) }
+            guard sheprdr_moonlight_frame_generation(frame) == target.generation,
+                  let bytes = sheprdr_moonlight_frame_data(frame) else { continue }
+            let annexB = Data(bytes: bytes, count: sheprdr_moonlight_frame_size(frame))
+            guard let unit = try? H264AccessUnit(annexB: annexB), let sample = video.sample(unit) else {
+                sheprdr_moonlight_request_keyframe(pointer)
+                break
+            }
+            view.presentStream(
+                sample, width: Int(status.width), height: Int(status.height),
+                sequence: sheprdr_moonlight_frame_sequence(frame)
+            )
+        }
+    }
+
+    func key(_ code: UInt16, down: Bool, repeated: Bool) {
+        guard let pointer = handle?.pointer, let key = NativeKeyboard.virtualKey(for: code) else { return }
+        if NativeModifier(code: code) != nil {
+            if down { modifiers.insert(code) } else { modifiers.remove(code) }
+        }
+        var flags: UInt8 = NativeKeyboard.isExtended(code) ? 0x10 : 0
+        for family in modifiers.compactMap(NativeModifier.init(code:)) {
+            switch family {
+            case .shift: flags |= 0x01
+            case .control: flags |= 0x02
+            case .option: flags |= 0x04
+            case .command: flags |= 0x08
+            }
+        }
+        _ = sheprdr_moonlight_key(pointer, UInt16(key) | 0x8000, down, flags)
+    }
+
+    func pointer(_ event: GuestPointerEvent) {
+        guard let pointer = handle?.pointer else { return }
+        switch event {
+        case let .move(pixel):
+            _ = move(pointer, to: pixel)
+        case let .button(button, down, pixel):
+            guard move(pointer, to: pixel) else { return }
+            let buttons: [GuestButton: UInt8] = [.left: 1, .middle: 2, .right: 3]
+            if let button = buttons[button] { _ = sheprdr_moonlight_button(pointer, button, down) }
+        case let .wheel(vertical, horizontal, pixel):
+            guard move(pointer, to: pixel) else { return }
+            _ = sheprdr_moonlight_scroll(pointer, Int16(clamping: vertical), Int16(clamping: horizontal))
+        }
+    }
+
+    func synchronizeKeys(capsLock: Bool) {}
+
+    func disconnect() {
+        handle = nil
+        modifiers.removeAll()
+    }
+
+    private func move(_ pointer: OpaquePointer, to pixel: GuestPixel) -> Bool {
+        guard let x = UInt16(exactly: pixel.x), let y = UInt16(exactly: pixel.y) else { return false }
+        return sheprdr_moonlight_pointer(pointer, x, y)
+    }
+}
+
+private struct MoonlightPresentation {
+    private var format: CMVideoFormatDescription?
+
+    mutating func sample(_ unit: H264AccessUnit) -> CMSampleBuffer? {
+        if unit.isKeyFrame, let sps = unit.sps, let pps = unit.pps {
+            format = Self.formatDescription(sps: sps, pps: pps)
+        }
+        guard let format else { return nil }
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: unit.video.count,
+            blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+            dataLength: unit.video.count, flags: 0, blockBufferOut: &block
+        ) == noErr, let block else { return nil }
+        let copied = unit.video.withUnsafeBytes { bytes -> OSStatus in
+            guard let address = bytes.baseAddress else { return -1 }
+            return CMBlockBufferReplaceDataBytes(with: address, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes.count)
+        }
+        guard copied == noErr else { return nil }
+        var timing = CMSampleTimingInfo(
+            duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid
+        )
+        var size = unit.video.count
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateReady(
+            allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
+            sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+            sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample
+        ) == noErr, let sample else { return nil }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] {
+            attachments.first?[kCMSampleAttachmentKey_DisplayImmediately as String] = true
+            if !unit.isKeyFrame { attachments.first?[kCMSampleAttachmentKey_NotSync as String] = true }
+        }
+        return sample
+    }
+
+    private static func formatDescription(sps: Data, pps: Data) -> CMVideoFormatDescription? {
+        sps.withUnsafeBytes { spsBytes in
+            pps.withUnsafeBytes { ppsBytes in
+                guard let spsPointer = spsBytes.bindMemory(to: UInt8.self).baseAddress,
+                      let ppsPointer = ppsBytes.bindMemory(to: UInt8.self).baseAddress else { return nil }
+                let pointers = [spsPointer, ppsPointer]
+                let sizes = [spsBytes.count, ppsBytes.count]
+                var format: CMVideoFormatDescription?
+                guard CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                    allocator: kCFAllocatorDefault, parameterSetCount: pointers.count, parameterSetPointers: pointers,
+                    parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &format
+                ) == noErr else { return nil }
+                return format
+            }
+        }
+    }
+}
+#endif
