@@ -30,12 +30,17 @@ enum CotalRosterCards {
                 name: display(agent.name) ?? "Unnamed agent",
                 status: display(agent.reportedStatus) ?? "Unknown",
                 activity: display(agent.activity),
-                unmapped: mapped == nil
+                unmapped: mapped == nil && !Self.isMacAgent(agent.name)
             )
             cardsByID[tileID, default: []].append(card)
         }
 
         return config.tiles.map { cardsByID[$0.id] ?? [] }
+    }
+
+    private static func isMacAgent(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower == "spark" || lower.hasPrefix("mac-")
     }
 
     private static func display(_ text: String?) -> String? {

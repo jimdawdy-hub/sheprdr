@@ -177,3 +177,11 @@ struct CotalRosterCardsFieldTests {
         #expect(names == ["codex", "mac-codex"])
     }
 }
+
+@Test func recognizesMacAgentsWithoutClassifyingEveryUnmappedAgentAsLocal() throws {
+    let config = try exampleConfig()
+    let roster = CotalRoster(agents: [agent("Spark"), agent("mac-codex_2"), agent("unassigned")])
+    let mac = CotalRosterCards.groups(config: config, roster: roster)[0]
+    #expect(mac.filter { !$0.unmapped }.map(\.name) == ["Spark", "mac-codex_2"])
+    #expect(mac.filter(\.unmapped).map(\.name) == ["unassigned"])
+}

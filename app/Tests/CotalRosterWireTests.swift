@@ -69,3 +69,14 @@ struct CotalRosterWireTests {
         return Data((line + "\n").utf8)
     }
 }
+
+extension CotalRosterWireTests {
+    @Test func warnsAboutDegradedMeshWithCurrentEmptyRoster() {
+        var stream = CotalRosterStream(space: "main")
+        stream.append(snapshot(agents: "[]"))
+        let healthy = stream.roster
+        stream.append(record("snapshot", #"{"filter":"roster","agents":[],"connection":{"connected":true,"warningReported":true}}"#))
+        #expect(stream.roster != healthy)
+        #expect(stream.roster.availability == .current)
+    }
+}

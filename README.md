@@ -1,6 +1,6 @@
 # Sheprdr
 
-Sheprdr is an Intel Mac workspace for two xrdp desktops, one Sunshine desktop, and your Cotal roster. It puts the desktops in one window with local zoom, keyboard and pointer routing, and optional session-bound text clipboard sharing.
+Sheprdr puts your RDP and Sunshine desktops in one Intel Mac window alongside your Cotal roster. You can zoom a desktop, send it keyboard and pointer input, and share text with its clipboard. One Sunshine desktop can stream at a time.
 
 **v.0.0.1** is the first private alpha. It was tested on an Intel Mac running macOS 14.8.7 with two KDE xrdp sessions and an Omarchy Sunshine session. [Release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.0.1) · [Mac acceptance](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)
 
@@ -8,11 +8,9 @@ Sheprdr is an Intel Mac workspace for two xrdp desktops, one Sunshine desktop, a
 
 You need an Intel Mac with macOS 14 or later, an Apple toolchain with Swift 6, Go 1.25 or later, Python 3.9 or later, Git, Make, CMake, pkg-config, and OpenSSL 3. Use Xcode or compatible Command Line Tools. The build detects Homebrew's `openssl@3` or uses `OPENSSL_ROOT_DIR` if set.
 
-Clone the private repository with an account that has access, then build and verify the bundle.
+From the checkout containing the workspace changes, build and verify the bundle.
 
 ```sh
-git clone --branch v.0.0.1 https://github.com/jimdawdy-hub/sheprdr.git
-cd sheprdr
 make native-deps
 make test-native
 make package-mac
@@ -23,18 +21,16 @@ codesign --verify --deep --strict app/.build/Sheprdr.app
 
 ### Configure and launch
 
-1. Copy [config.example.toml](config.example.toml) to `~/.config/sheprdr/config.toml`. Keep any existing configuration and edit it in place if you are upgrading.
-2. Set each remote tile's video `host`, port if applicable, and desktop dimensions. For xrdp, verify the server certificate's SHA-256 fingerprint through a trusted guest session and set `certificate_sha256` when a pin is required. For Sunshine, use the configured H.264 stream and the published desktop name.
-3. For Cotal cards, set `[cotal]` to your installed Cotal CLI path and space. Under `[cotal.agent_tiles]`, map each agent's name to a tile ID. Unmapped agents appear under Mac.
-4. Validate the file, then open `Sheprdr.app` in Finder.
+On first launch, **VM Setup** opens with an empty workspace and portable defaults. Enter an IP address or hostname manually, or choose a local network or your tailnet (your Tailscale network) and click **Scan**. Choose the detected address and service, name the desktop, and select RDP/xrdp or Sunshine. **Test Connection** reports the stages it can verify. The guest can still require a login or pairing PIN. You can save an offline profile.
+
+The first save creates `~/.config/sheprdr/config.toml`. For manual setup, copy the [portable starter](app/Sheprdr/Config/starter.toml) to that path and edit it. The [example configuration](config.example.toml) shows named RDP and Sunshine profiles, clipboard settings, and agent mappings. If you skip Setup, use **Add VM** or **Settings** in the sidebar at any time.
+
+On the first connection to a self-signed RDP desktop, click **Trust & Connect** if you recognize the address. Sheprdr remembers its certificate in the profile and reconnects automatically. If that certificate changes, Sheprdr blocks the connection. After confirming the guest was reinstalled or its certificate was replaced, use **Forget Certificate** in VM Setup, save, and reconnect. RDP passwords can be saved in macOS Keychain. Sunshine uses PIN pairing.
+
+To validate an existing file, run:
 
 ```sh
-mkdir -p "$HOME/.config/sheprdr"
-if [ ! -e "$HOME/.config/sheprdr/config.toml" ]; then
-  cp config.example.toml "$HOME/.config/sheprdr/config.toml"
-fi
 app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --check-config "$HOME/.config/sheprdr/config.toml"
-open app/.build/Sheprdr.app
 ```
 
 To try a separate file, run `app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --native /path/to/config.toml` from the checkout.
@@ -43,7 +39,10 @@ To try a separate file, run `app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --nat
 
 - Select **Connect** on a remote tile. For xrdp, enter the guest credentials and use **Save in Keychain** if you want the app to reuse them. For Sunshine, approve the displayed PIN on the server during first pairing. Subsequent connections use the saved identity.
 - Click the guest picture, its **Focus** button, or a mapped Cotal card to send input to that desktop. Roster cards show the last known state during an observer outage and refresh after reconnection.
-- Use **Control–Option–Shift–Z** to toggle zoom and **Control–Option–Shift–M** to return to the Mac tile. Both shortcuts come from `[window]` in the example. **Shift–Control–Option–Q** detaches the focused Moonlight stream while preserving the guest desktop.
+- **Remove** disconnects a viewer and frees its tile for this run. **Add Back** restores it. All saved profiles appear at the next launch.
+- **Return to Mac** minimizes Sheprdr and releases guest input. Restore the window to see the same live sessions. Click a guest or **Focus** to resume typing.
+- **View** offers fullscreen and overview/zoom. **Settings → Keybindings** edits the zoom and Return to Mac shortcuts. The defaults are **Control–Option–Shift–Z** and **Control–Option–Shift–M**. **Shift–Control–Option–Q** detaches a focused Moonlight stream.
+- The sidebar shows mesh health independently of agent activity. Explicit agent mappings take precedence. Unmapped `mac-*` agents and Spark appear in **Mac Workspace**. Other unmatched names appear in **Unassigned**.
 
 ### Enable clipboard sharing
 

@@ -19,6 +19,10 @@ struct WorkspaceConfig: Decodable {
         let modifiers: Set<String>
         let key: String
 
+        var displayString: String {
+            (["ctrl", "opt", "shift", "cmd"].filter(modifiers.contains) + [key]).joined(separator: "+")
+        }
+
         private static let modifierNames = [
             "cmd": "cmd", "command": "cmd", "ctrl": "ctrl", "control": "ctrl",
             "shift": "shift", "alt": "opt", "opt": "opt", "option": "opt",
@@ -88,12 +92,22 @@ struct WorkspaceConfig: Decodable {
         let username: String?
         let certificateSHA256: String?
 
+        let sessionType: String?
+
+        var effectiveSessionType: String { sessionType ?? (kind == .rdp ? "x11" : "wayland") }
+
         var normalizedCertificateSHA256: String? {
             certificateSHA256?.replacingOccurrences(of: ":", with: "").lowercased()
         }
 
+        func hasSameRDPLogin(as other: Self) -> Bool {
+            kind == .rdp && other.kind == .rdp && id == other.id && host == other.host &&
+                port == other.port && username == other.username && normalizedCertificateSHA256 == other.normalizedCertificateSHA256
+        }
+
         enum CodingKeys: String, CodingKey {
             case id, label, kind, host, port, width, height, app, codec, fps, username
+            case sessionType = "session_type"
             case windowTitle = "window_title"
             case sshTarget = "ssh_target"
             case clipboardSession = "clipboard_session"
@@ -110,7 +124,7 @@ struct WorkspaceConfig: Decodable {
             }
             if kind == .macAnchor {
                 try rejectFields([
-                    ("host", host != nil), ("port", port != nil), ("width", width != nil), ("height", height != nil),
+                    ("session_type", sessionType != nil), ("host", host != nil), ("port", port != nil), ("width", width != nil), ("height", height != nil),
                     ("app", app != nil), ("codec", codec != nil), ("fps", fps != nil),
                     ("ssh_target", sshTarget != nil), ("window_title", windowTitle != nil),
                     ("clipboard_session", clipboardSession != nil),
@@ -120,7 +134,10 @@ struct WorkspaceConfig: Decodable {
             }
 
             guard let host, WorkspaceConfig.isHost(host) else {
-                throw InvalidSetting("\(prefix).host", "must be a DNS name or IPv4 address.")
+                throw InvalidSetting("\(prefix).host", "must be a DNS name or IP address.")
+            }
+            if let sessionType, !["x11", "wayland"].contains(sessionType) {
+                throw InvalidSetting("\(prefix).session_type", "must be x11 or wayland.")
             }
             guard let width, width > 0 else {
                 throw InvalidSetting("\(prefix).width", "must be a positive pixel width.")
@@ -268,6 +285,8 @@ struct WorkspaceConfig: Decodable {
     }
 
     private static func isHost(_ host: String) -> Bool {
+        var ipv6 = in6_addr()
+        if !host.contains("\0"), inet_pton(AF_INET6, host, &ipv6) == 1 { return true }
         let name = host.hasSuffix(".") ? String(host.dropLast()) : host
         return name.utf8.count <= 253 && name.components(separatedBy: ".").allSatisfy { label in
             matches(label, "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")

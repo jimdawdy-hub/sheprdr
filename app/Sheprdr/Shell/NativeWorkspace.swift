@@ -4,18 +4,29 @@ import Security
 
 @MainActor
 final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let config: WorkspaceConfig
-    private let container = NSView()
-    private let rosterStatus = NSTextField(labelWithString: "Connecting to Cotal…")
+    private let store: WorkspaceSettingsStore
+    private var config: WorkspaceConfig
+    private let grid = NativeGuestGrid()
+    private let sidebar = WorkspaceSidebar()
+    private let divider = NSBox()
+    private let sidebarToggle = NSButton()
+    private var gridLeading: NSLayoutConstraint?
+    private let empty = NSTextField(labelWithString: "Add a VM to open a desktop.")
+    private var removed = Set<String>()
+    private var connectionProfiles: [String: WorkspaceConfig.Tile] = [:]
+    private var minimizeAfterFullscreen = false
+    private var restoreFullscreen = false
+    private lazy var settings = WorkspaceSettingsController(store: store) { [weak self] config in
+        self?.applySettings(config)
+    }
     private var router: NativeInputRouter
     private var cards: [NativeTileCard] = []
     private var sessions: [String: any NativeDesktopSession] = [:]
     private var connecting: [String: Task<Void, Never>] = [:]
-    private var selected: Int?
-    private var zoomed: Int?
+    private var selected: String?
+    private var zoomed: String?
     private var generation: UInt64 = 0
     private var window: NSWindow?
-    private var grid: NSGridView?
     private var frames: Timer?
     private var nextFrameSample: TimeInterval? =
         ProcessInfo.processInfo.environment["SHEPRDR_FRAME_STATS"] == "1" ? 0 : nil
@@ -26,7 +37,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var watch: CotalWatch?
     private var clipboard: NativeClipboardController?
 
-    init(config: WorkspaceConfig) throws {
+    init(store: WorkspaceSettingsStore) throws {
+        self.store = store
+        let config = store.config
         guard let zoom = NativeKeyboard.shortcut(from: config.window.zoomHotkey),
               let mac = NativeKeyboard.shortcut(from: config.window.macHotkey) else {
             throw CompanionLaunchError.invalidConfig
@@ -49,43 +62,61 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.acceptsMouseMovedEvents = true
         self.window = window
 
-        cards = config.tiles.enumerated().map { index, tile in
-            let card = NativeTileCard(tile: tile)
-            card.primary.target = self
-            card.primary.action = tile.kind == .macAnchor ? #selector(selectCard(_:)) : #selector(connectCard(_:))
-            card.primary.tag = index
-            card.focusButton.target = self
-            card.focusButton.action = #selector(selectCard(_:))
-            card.focusButton.tag = index
-            card.sendClipboard.target = self
-            card.sendClipboard.action = #selector(sendClipboard(_:))
-            card.sendClipboard.tag = index
-            card.video?.onPointer = { [weak self] event in self?.point(at: index, event: event) }
-            return card
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        let content = NSView()
+        window.contentView = content
+        divider.boxType = .separator
+        for view in [sidebar, divider, grid, empty] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
         }
-        let root = NSStackView(views: [rosterStatus, container])
-        root.orientation = .vertical
-        root.alignment = .leading
-        root.spacing = 8
-        root.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
-        rosterStatus.setContentHuggingPriority(.required, for: .vertical)
-        window.contentView = root
-        container.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -24).isActive = true
-        layoutGrid()
+        NSLayoutConstraint.activate([
+            sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            sidebar.topAnchor.constraint(equalTo: content.topAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            sidebar.widthAnchor.constraint(equalToConstant: 224),
+            divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            divider.topAnchor.constraint(equalTo: content.topAnchor),
+            divider.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            divider.widthAnchor.constraint(equalToConstant: 1),
+            grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
+            grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
+            grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+            empty.centerXAnchor.constraint(equalTo: grid.centerXAnchor),
+            empty.centerYAnchor.constraint(equalTo: grid.centerYAnchor)
+        ])
+        sidebarToggle.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
+        sidebarToggle.imagePosition = .imageOnly
+        sidebarToggle.bezelStyle = .accessoryBarAction
+        sidebarToggle.frame.size = NSSize(width: 34, height: 24)
+        sidebarToggle.target = self
+        sidebarToggle.action = #selector(toggleSidebar)
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .leading
+        accessory.view = sidebarToggle
+        window.addTitlebarAccessoryViewController(accessory)
+        updateSidebarLayout()
+        sidebar.onBeginAddressEditing = { [weak self] in self?.clearInput() }
+        sidebar.wireAddress(target: self, action: #selector(addVM))
+        sidebar.returnToMac.target = self
+        sidebar.returnToMac.action = #selector(returnToMac)
+        sidebar.settings.target = self
+        sidebar.settings.action = #selector(showSettings)
+        installMenus()
+        reconcileCards()
         monitorInput()
         startRoster()
-        clipboard = NativeClipboardController(config: config) { [weak self] status in
-            guard let target = status.target,
-                  let card = self?.cards.first(where: { $0.tile.id == target }) else { return }
-            card.updateClipboard(state: status.state)
-        }
-        clipboard?.start()
+        configureClipboard()
         frames = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshFrames() }
         }
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        if WorkspaceFirstUse.shouldOpenSetup(at: store.url, hasGuests: !cards.isEmpty, defaults: .standard) {
+            showSettings()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -102,45 +133,163 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for connection in sessions.values { connection.disconnect() }
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) { sidebar.refreshIdentity() }
     func windowDidResignKey(_ notification: Notification) { clearInput() }
     func applicationDidResignActive(_ notification: Notification) { clearInput() }
 
+    @objc private func toggleSidebar() {
+        if !sidebar.isHidden, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: sidebar) {
+            window?.makeFirstResponder(nil)
+        }
+        sidebar.isHidden.toggle()
+        updateSidebarLayout()
+    }
+
+    private func updateSidebarLayout() {
+        guard let content = window?.contentView else { return }
+        divider.isHidden = sidebar.isHidden
+        gridLeading?.isActive = false
+        let leading = sidebar.isHidden ? content.leadingAnchor : divider.trailingAnchor
+        gridLeading = grid.leadingAnchor.constraint(equalTo: leading, constant: 8)
+        gridLeading?.isActive = true
+        let label = sidebar.isHidden ? "Show Sidebar" : "Hide Sidebar"
+        sidebarToggle.toolTip = label
+        sidebarToggle.setAccessibilityLabel(label)
+    }
+
+    private func reconcileCards() {
+        let existing = Dictionary(uniqueKeysWithValues: cards.map { ($0.tile.id, $0) })
+        let guests = config.tiles.filter { $0.kind != .macAnchor }
+        let ids = Set(guests.map(\.id))
+        removed.formIntersection(ids)
+        for id in existing.keys where !ids.contains(id) { disconnect(id) }
+        if let selected, !ids.contains(selected) { self.selected = nil }
+        if let zoomed, !ids.contains(zoomed) { self.zoomed = nil }
+        cards = guests.map { tile in
+            let card = existing[tile.id] ?? NativeTileCard(tile: tile)
+            let old = connectionProfiles[tile.id]
+            let pending = old.map { WorkspaceProfile(tile: $0).fields.filter { $0.key != "label" } !=
+                WorkspaceProfile(tile: tile).fields.filter { $0.key != "label" } } ?? false
+            card.updateProfile(tile, pendingReconnect: pending)
+            for (button, action) in [(card.primary, #selector(connectCard(_:))), (card.trustButton, #selector(trustDesktop(_:))),
+                                     (card.focusButton, #selector(selectCard(_:))),
+                                     (card.removeButton, #selector(removeCard(_:))), (card.sendClipboard, #selector(sendClipboard(_:)))] {
+                button.target = self
+                button.action = action
+                button.identifier = NSUserInterfaceItemIdentifier(tile.id)
+            }
+            card.video?.onPointer = { [weak self] event in self?.point(at: tile.id, event: event) }
+            return card
+        }
+        layoutGrid()
+        renderRoster()
+    }
+
+    private func applySettings(_ updated: WorkspaceConfig) {
+        clearInput()
+        let changedMesh = updated.cotal.executable != config.cotal.executable || updated.cotal.space != config.cotal.space
+        config = updated
+        if let zoom = NativeKeyboard.shortcut(from: updated.window.zoomHotkey),
+           let mac = NativeKeyboard.shortcut(from: updated.window.macHotkey) {
+            router = NativeInputRouter(zoom: zoom, mac: mac)
+        }
+        if changedMesh {
+            watch?.stop()
+            rosterStream = CotalRosterStream(space: updated.cotal.space)
+            startRoster()
+        }
+        installMenus()
+        reconcileCards()
+        configureClipboard()
+    }
+
+    private func configureClipboard() {
+        let active = cards.filter { !removed.contains($0.tile.id) }.map { connectionProfiles[$0.tile.id] ?? $0.tile }
+        let next = NativeClipboardController(config: config, profiles: active) { [weak self] status in
+            guard let id = status.target else { return }
+            self?.card(id)?.updateClipboard(state: status.state)
+        }
+        if clipboard?.arguments == next?.arguments { return }
+        clipboard?.stop()
+        for card in cards { card.updateClipboard(state: "unavailable") }
+        clipboard = next
+        clipboard?.start()
+        clipboard?.setFocus(router.target?.id)
+    }
+
     private func layoutGrid() {
-        for card in cards { card.removeFromSuperview() }
-        grid?.removeFromSuperview()
-        var rows: [[NSView]] = []
-        if let zoomed {
-            rows = [[cards[zoomed]]]
+        let visible = cards.filter { !removed.contains($0.tile.id) && (zoomed == nil || $0.tile.id == zoomed) }
+        grid.show(visible)
+        empty.stringValue = cards.isEmpty ? "Add a VM to open a desktop." : "Use Add Back to restore a desktop."
+        empty.isHidden = !visible.isEmpty
+    }
+
+    private func card(_ id: String) -> NativeTileCard? { cards.first { $0.tile.id == id } }
+
+    @objc private func removeCard(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        removed.insert(id)
+        disconnect(id)
+        if selected == id { selected = nil }
+        if zoomed == id { zoomed = nil }
+        layoutGrid()
+        renderRoster()
+        configureClipboard()
+    }
+
+    @objc private func addBack(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        removed.remove(id)
+        layoutGrid()
+        renderRoster()
+        configureClipboard()
+    }
+
+    @objc private func toggleZoom() {
+        zoomed = zoomed == nil ? selected ?? cards.first(where: { !removed.contains($0.tile.id) })?.tile.id : nil
+        layoutGrid()
+    }
+
+    @objc private func showSettings() {
+        clearInput()
+        settings.showVMSetup()
+    }
+    @objc private func addVM() {
+        clearInput()
+        settings.showVMSetup(address: sidebar.typedAddress)
+    }
+    @objc private func returnToMac() {
+        guard let window else { return }
+        clearInput()
+        if window.styleMask.contains(.fullScreen) {
+            restoreFullscreen = true
+            minimizeAfterFullscreen = true
+            window.toggleFullScreen(nil)
         } else {
-            for index in stride(from: 0, to: cards.count, by: 2) {
-                let right: NSView = index + 1 < cards.count ? cards[index + 1] : NSView()
-                rows.append([cards[index], right])
-            }
+            window.miniaturize(nil)
         }
-        let grid = NSGridView(views: rows)
-        grid.xPlacement = .fill
-        grid.yPlacement = .fill
-        grid.columnSpacing = 10
-        grid.rowSpacing = 10
-        grid.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(grid)
-        var constraints = [
-            grid.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            grid.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            grid.topAnchor.constraint(equalTo: container.topAnchor),
-            grid.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ]
-        if zoomed == nil, cards.count >= 2 {
-            constraints.append(cards[0].widthAnchor.constraint(equalTo: cards[1].widthAnchor))
+        NSApp.hide(nil)
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        if minimizeAfterFullscreen {
+            minimizeAfterFullscreen = false
+            window?.miniaturize(nil)
         }
-        if zoomed == nil, cards.count > 2 {
-            for index in 2..<cards.count {
-                constraints.append(cards[index].widthAnchor.constraint(equalTo: cards[index % 2].widthAnchor))
-                constraints.append(cards[index].heightAnchor.constraint(equalTo: cards[index % 2].heightAnchor))
-            }
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        if restoreFullscreen {
+            restoreFullscreen = false
+            window?.toggleFullScreen(nil)
         }
-        NSLayoutConstraint.activate(constraints)
-        self.grid = grid
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard let window else { return true }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        return true
     }
 
     private func monitorInput() {
@@ -158,6 +307,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func keyboard(_ event: NSEvent) -> Bool {
         guard let window, window.isKeyWindow, window.attachedSheet == nil, event.window === window else { return false }
+        if window.firstResponder is NSTextView {
+            if router.target != nil { clearInput() }
+            return false
+        }
         let captured = router.target != nil || router.isConsumedKey(event.keyCode)
         let effects: [NativeInputEffect]
         if event.type == .flagsChanged {
@@ -201,16 +354,16 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func clearInput() {
         apply(router.deactivate())
         clipboard?.setFocus(nil)
+        for card in cards where card.selected { card.selected = false }
     }
 
     private func apply(_ effects: [NativeInputEffect]) {
         for effect in effects {
             switch effect {
             case .zoom:
-                zoomed = zoomed == nil ? selected : nil
-                layoutGrid()
+                toggleZoom()
             case .mac:
-                if let mac = config.tiles.firstIndex(where: { $0.kind == .macAnchor }) { select(mac) }
+                returnToMac()
             case let .disconnect(target):
                 disconnect(target.id)
             case let .key(target, code, down, repeatKey):
@@ -223,100 +376,144 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func select(_ index: Int) {
-        let card = cards[index]
-        if card.tile.kind == .macAnchor {
-            selected = nil
-            apply(router.focus(nil))
-            if zoomed != nil {
-                zoomed = nil
-                layoutGrid()
-            }
-        } else {
-            selected = index
-            let session = sessions[card.tile.id]
-            let target = session.flatMap { $0.status == .ready && card.video?.hasFrame == true ? $0.target : nil }
-            let changed = router.target != target
-            apply(router.focus(target))
-            if changed, target != nil {
-                session?.synchronizeKeys(capsLock: NSEvent.modifierFlags.contains(.capsLock))
-            }
-        }
+    private func select(_ id: String) {
+        guard let card = card(id) else { return }
+        selected = id
+        if let zoomed, zoomed != id { self.zoomed = id; layoutGrid() }
+        let session = sessions[id]
+        let target = session.flatMap { $0.status == .ready && card.video?.hasFrame == true ? $0.target : nil }
+        let changed = router.target != target
+        window?.makeFirstResponder(window?.contentView)
+        apply(router.focus(target))
+        if changed, target != nil { session?.synchronizeKeys(capsLock: NSEvent.modifierFlags.contains(.capsLock)) }
         clipboard?.setFocus(router.target?.id)
-        for (position, card) in cards.enumerated() { card.selected = position == selected }
+        for other in cards { other.selected = other === card && target != nil }
     }
 
-    @objc private func selectCard(_ sender: NSButton) { select(sender.tag) }
+    @objc private func selectCard(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        if removed.contains(id) { addBack(sender) }
+        select(id)
+    }
 
     @objc private func sendClipboard(_ sender: NSButton) {
-        let card = cards[sender.tag]
-        guard card.hasLiveDesktop, card.clipboardConnected else { return }
-        clipboard?.sendCurrent(to: card.tile.id)
+        guard let id = sender.identifier?.rawValue, let card = card(id), card.hasLiveDesktop, card.clipboardConnected else { return }
+        clipboard?.sendCurrent(to: id)
     }
 
-    private func point(at index: Int, event: GuestPointerEvent) {
-        if case .button(_, down: true, at: _) = event { select(index) }
-        guard let target = sessions[cards[index].tile.id]?.target else { return }
+    private func point(at id: String, event: GuestPointerEvent) {
+        if case .button(_, down: true, at: _) = event { select(id) }
+        guard let target = sessions[id]?.target else { return }
         apply(router.pointer(target: target, event: event))
     }
 
     @objc private func connectCard(_ sender: NSButton) {
-        let card = cards[sender.tag]
+        guard let id = sender.identifier?.rawValue, let card = card(id) else { return }
         let tile = card.tile
-        if connecting[tile.id] != nil || sessions[tile.id].map({ $0.status == .ready || $0.status == .connecting }) == true {
+        let status = sessions[tile.id]?.status
+        if case .needsCertificateTrust = status {
             disconnect(tile.id)
             return
         }
+        if connecting[tile.id] != nil || status == .ready || status == .connecting {
+            disconnect(tile.id)
+            return
+        }
+        // The transport can finish between the last frame update and a click.
+        let rejectedLogin = status == .signInRequired &&
+            connectionProfiles[tile.id]?.hasSameRDPLogin(as: tile) == true
+        if sessions[tile.id] != nil { disconnect(tile.id) }
+        if rejectedLogin { card.showEnded(.signInRequired) }
         clearInput()
         if tile.kind == .moonlight {
             connectMoonlight(card)
             return
         }
         guard tile.kind == .rdp else { return }
-        let credentials = rdpCredentials(for: tile)
-        guard let credentials else { return }
+        guard let (profile, credentials) = rdpLogin(for: tile, promptForSignIn: card.needsRDPSignIn) else { return }
+        startRDP(profile, in: card, credentials: credentials)
+    }
+
+    private func startRDP(_ tile: WorkspaceConfig.Tile, in card: NativeTileCard,
+                          credentials: (username: String?, password: String?)) {
         generation += 1
         let connection = RDPDesktopSession(
             tile: tile, generation: generation, username: credentials.username, password: credentials.password
         )
+        if connection != nil {
+            connectionProfiles[tile.id] = tile
+            card.showConnecting()
+        } else {
+            card.status.stringValue = "Unable to start connection."
+            card.status.toolTip = card.status.stringValue
+        }
         sessions[tile.id] = connection
-        card.status.stringValue = connection == nil ? "Unable to start connection." : "Connecting…"
+    }
+
+    @objc private func trustDesktop(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, let card = card(id),
+              let session = sessions[id] as? RDPDesktopSession,
+              case let .needsCertificateTrust(fingerprint) = session.status,
+              let original = connectionProfiles[id], let login = session.loginForTrustRetry else { return }
+        disconnect(id)
+        do {
+            let updated = try store.trustRDP(fingerprint, for: original)
+            applySettings(updated)
+            guard let tile = updated.tiles.first(where: { $0.id == id }) else { return }
+            startRDP(tile, in: card, credentials: login)
+        } catch {
+            card.status.stringValue = error.localizedDescription
+            card.status.toolTip = error.localizedDescription
+        }
     }
 
     private func disconnect(_ id: String) {
         if router.target?.id == id { clearInput() }
         connecting.removeValue(forKey: id)?.cancel()
         sessions.removeValue(forKey: id)?.disconnect()
+        connectionProfiles.removeValue(forKey: id)
+        configureClipboard()
         if let card = cards.first(where: { $0.tile.id == id }) {
+            card.hideTrustRequest()
+            card.updateProfile(card.tile, pendingReconnect: false)
             card.video?.clearFrame()
             card.hasLiveDesktop = false
-            card.status.stringValue = "Disconnected."
-            card.primary.title = "Connect"
+            if !card.needsRDPSignIn {
+                card.status.stringValue = "Disconnected."
+                card.primary.title = "Connect"
+            }
         }
     }
 
     private func refreshFrames() {
         for card in cards {
             guard let session = sessions[card.tile.id] else { continue }
-            switch session.status {
+            let status = session.status
+            switch status {
+            case .needsCertificateTrust:
+                if let profile = connectionProfiles[card.tile.id] { card.showTrustRequest(for: profile) }
             case .connecting:
                 card.hasLiveDesktop = false
-                card.status.stringValue = "Connecting…"
-                card.primary.title = "Cancel"
+                card.showConnecting()
             case .ready:
                 if let video = card.video { session.present(in: video) }
                 card.hasLiveDesktop = card.video?.hasFrame == true
                 card.status.stringValue = card.hasLiveDesktop ? "Connected" : "Waiting for desktop image…"
                 card.primary.title = "Disconnect"
-            case .disconnected, .failed:
+            case .disconnected, .failed, .signInRequired:
                 if router.target == session.target { clearInput() }
+                sessions.removeValue(forKey: card.tile.id)
+                let original = connectionProfiles.removeValue(forKey: card.tile.id)
+                if original != nil {
+                    card.updateProfile(card.tile, pendingReconnect: false)
+                    configureClipboard()
+                }
                 card.video?.clearFrame()
                 card.hasLiveDesktop = false
-                card.primary.title = "Reconnect"
-                if case let .failed(message) = session.status {
-                    card.status.stringValue = message
+                if status == .signInRequired && original?.hasSameRDPLogin(as: card.tile) != true {
+                    card.showEnded(.disconnected)
                 } else {
-                    card.status.stringValue = "Disconnected."
+                    card.showEnded(status)
                 }
             }
         }
@@ -360,6 +557,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sessions.removeValue(forKey: tile.id)?.disconnect()
         card.primary.title = "Cancel"
         card.status.stringValue = "Connecting to Sunshine…"
+        connectionProfiles[tile.id] = tile
         connecting[tile.id] = Task { [weak self] in
             do {
                 let pairing: SunshinePairing
@@ -383,15 +581,20 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.connecting[tile.id] = nil
+                self?.connectionProfiles.removeValue(forKey: tile.id)
+                self?.configureClipboard()
+                card.updateProfile(card.tile, pendingReconnect: false)
                 card.primary.title = "Reconnect"
                 card.status.stringValue = error.localizedDescription
             }
         }
     }
 
-    private func rdpCredentials(for tile: WorkspaceConfig.Tile) -> (username: String?, password: String?)? {
-        if let username = tile.username, let password = RDPCredentials.password(for: tile, username: username) {
-            return (username, password)
+    private func rdpLogin(for tile: WorkspaceConfig.Tile, promptForSignIn: Bool)
+        -> (WorkspaceConfig.Tile, (username: String?, password: String?))? {
+        if let login = settings.takeRDPCredentials(for: tile) { return (tile, login) }
+        if !promptForSignIn, let username = tile.username, let password = RDPCredentials.password(for: tile, username: username) {
+            return (tile, (username, password))
         }
         let username = NSTextField(string: tile.username ?? "")
         username.placeholderString = "User name"
@@ -406,20 +609,35 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         password.widthAnchor.constraint(equalTo: fields.widthAnchor).isActive = true
         let alert = NSAlert()
         alert.messageText = "Connect to \(tile.label)"
-        alert.informativeText = "Leave the password empty to sign in on the guest desktop."
+        alert.informativeText = promptForSignIn
+            ? "Enter an account that can use Remote Desktop on this computer. For Windows, use the account password. A Windows Hello PIN only unlocks the PC locally."
+            : "Enter your remote account details. Desktops with their own sign-in screen can accept a blank password here."
         alert.accessoryView = fields
         alert.addButton(withTitle: "Connect")
         alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = username.stringValue.isEmpty ? username : password
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         let login = username.stringValue.isEmpty ? nil : username.stringValue
         let secret = password.stringValue.isEmpty ? nil : password.stringValue
-        if remember.state == .on, let login, let secret, RDPCredentials.save(secret, for: tile, username: login) != errSecSuccess {
-            let failure = NSAlert()
-            failure.messageText = "Could not save the RDP password in Keychain."
-            failure.addButton(withTitle: "Continue")
-            failure.runModal()
+        var profile = tile
+        if remember.state == .on, let login, let secret {
+            do {
+                let updated = try store.saveRDPUsername(login, for: tile)
+                guard let saved = updated.tiles.first(where: { $0.id == tile.id }) else { throw WorkspaceEditError.noProfile }
+                profile = saved
+                applySettings(updated)
+            } catch {
+                NSAlert(error: error).runModal()
+                return nil
+            }
+            if RDPCredentials.save(secret, for: tile, username: login) != errSecSuccess {
+                let failure = NSAlert()
+                failure.messageText = "Could not save the RDP password in Keychain."
+                failure.addButton(withTitle: "Continue")
+                failure.runModal()
+            }
         }
-        return (login, secret)
+        return (profile, (login, secret))
     }
 
     private func startRoster() {
@@ -439,185 +657,71 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func renderRoster() {
-        let roster = rosterStream.roster
-        switch roster.availability {
-        case .loading: rosterStatus.stringValue = "Connecting to Cotal…"
-        case .current: rosterStatus.stringValue = roster.agents.isEmpty ? "Cotal roster is empty." : "Cotal"
-        case .stale: rosterStatus.stringValue = roster.agents.isEmpty ? "Cotal roster unavailable." : "Cotal roster is stale."
+        sidebar.render(config: config, roster: rosterStream.roster, removed: removed) { title, id, restoring in
+            let mac = self.config.tiles.contains { $0.kind == .macAnchor && $0.id == id }
+            let action = restoring ? #selector(self.addBack(_:)) : mac ? #selector(self.returnToMac) : #selector(self.selectCard(_:))
+            let button = NSButton(title: title, target: self, action: action)
+            button.identifier = NSUserInterfaceItemIdentifier(id)
+            return button
         }
+    }
+}
 
-        for (index, group) in CotalRosterCards.groups(config: config, roster: roster).enumerated() {
-            cards[index].renderRoster(group) { agent in
-                let button = NSButton(title: "\(agent.name) · \(agent.status)", target: self, action: #selector(selectCard(_:)))
-                button.tag = index
-                button.isEnabled = roster.availability == .current
-                button.cell?.lineBreakMode = .byTruncatingTail
-                button.toolTip = agent.activity
-                return button
+extension NativeWorkspace {
+    private func installMenus() {
+        let main = NSMenu()
+        func submenu(_ title: String) -> NSMenu {
+            let item = NSMenuItem()
+            main.addItem(item)
+            let menu = NSMenu(title: title)
+            item.submenu = menu
+            return menu
+        }
+        let app = submenu("Sheprdr")
+        app.addItem(withTitle: "About Sheprdr", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: "Quit Sheprdr", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let edit = submenu("Edit")
+        for (label, action, key) in [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"),
+                                      ("Select All", "selectAll:", "a")] {
+            edit.addItem(withTitle: label, action: Selector(action), keyEquivalent: key)
+        }
+        let view = submenu("View")
+        view.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "").target = self
+        let full = view.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        full.target = window
+        full.keyEquivalentModifierMask = [.control, .command]
+        for (label, action, hotkey) in [("Overview / Zoom", #selector(toggleZoom), config.window.zoomHotkey),
+                                       ("Return to Mac", #selector(returnToMac), config.window.macHotkey)] {
+            let named = ["enter": "\r", "escape": "\u{1B}", "space": " ", "tab": "\t", "left": "\u{F702}",
+                         "right": "\u{F703}", "up": "\u{F700}", "down": "\u{F701}", "delete": "\u{F728}", "backspace": "\u{8}"]
+            let item = view.addItem(withTitle: label, action: action, keyEquivalent: named[hotkey.key] ?? hotkey.key)
+            item.target = self
+            let masks: [String: NSEvent.ModifierFlags] = ["cmd": .command, "ctrl": .control, "opt": .option, "shift": .shift]
+            item.keyEquivalentModifierMask = hotkey.modifiers.reduce(into: NSEvent.ModifierFlags()) { result, modifier in
+                if let mask = masks[modifier] { result.insert(mask) }
             }
         }
-    }
-}
-
-@MainActor
-private final class NativeTileCard: NSStackView {
-    let tile: WorkspaceConfig.Tile
-    let video: NativeGuestView?
-    let status = NSTextField(labelWithString: "")
-    let primary = NSButton()
-    let focusButton = NSButton(title: "Focus", target: nil, action: nil)
-    let sendClipboard = NSButton(title: "Send current Mac text", target: nil, action: nil)
-    private let clipboardStatus = NSTextField(labelWithString: "Connecting clipboard…")
-    private(set) var clipboardConnected = false
-    var hasLiveDesktop = false {
-        didSet {
-            focusButton.isEnabled = hasLiveDesktop
-            sendClipboard.isEnabled = hasLiveDesktop && clipboardConnected
-        }
-    }
-    private let roster = NSStackView()
-    private let rosterScroll = NSScrollView()
-    private var rosterHeight: NSLayoutConstraint?
-    private let heading: NSTextField
-
-    var selected = false {
-        didSet { heading.textColor = selected ? .controlAccentColor : .labelColor }
+        let help = submenu("Help")
+        help.addItem(withTitle: "Sheprdr Help", action: #selector(showHelp), keyEquivalent: "").target = self
+        NSApp.mainMenu = main
+        NSApp.helpMenu = help
     }
 
-    init(tile: WorkspaceConfig.Tile) {
-        self.tile = tile
-        video = tile.kind == .macAnchor ? nil : NativeGuestView()
-        heading = NSTextField(labelWithString: tile.label)
-        super.init(frame: .zero)
-        orientation = .vertical
-        alignment = .leading
-        spacing = 5
-        edgeInsets = NSEdgeInsets(top: 5, left: 5, bottom: 5, right: 5)
-        heading.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        focusButton.isEnabled = false
-        focusButton.setAccessibilityLabel("Focus \(tile.label)")
-        let header = NSStackView(views: tile.kind == .macAnchor
-            ? [heading, NSView(), primary] : [heading, NSView(), focusButton, primary])
-        header.orientation = .horizontal
-        addArrangedSubview(header)
-        header.widthAnchor.constraint(equalTo: widthAnchor, constant: -10).isActive = true
-        header.setContentHuggingPriority(.required, for: .vertical)
-        if let video {
-            addArrangedSubview(video)
-            video.heightAnchor.constraint(greaterThanOrEqualToConstant: 110).isActive = true
-            video.widthAnchor.constraint(equalTo: widthAnchor, constant: -10).isActive = true
-        }
-        addArrangedSubview(status)
-        if tile.sshTarget != nil {
-            sendClipboard.isEnabled = false
-            clipboardStatus.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            addArrangedSubview(clipboardStatus)
-            addArrangedSubview(sendClipboard)
-        } else if tile.kind == .macAnchor {
-            clipboardStatus.isHidden = true
-            addArrangedSubview(clipboardStatus)
-        }
-        setUpRoster()
-        switch tile.kind {
-        case .macAnchor:
-            primary.title = "Return to Mac"
-            status.stringValue = "Local workspace"
-        case .rdp:
-            primary.title = "Connect"
-            status.stringValue = "Disconnected."
-        case .moonlight:
-            primary.title = "Connect"
-            status.stringValue = "Disconnected."
-        }
+    @objc private func showHelp() {
+        clearInput()
+        let alert = NSAlert()
+        alert.messageText = "Sheprdr Help"
+        alert.informativeText = """
+        Click a connected guest or its Focus button to send keyboard and pointer input there.
+        Overview / Zoom (\(config.window.zoomHotkey.displayString)) expands the selected desktop.
+        Return to Mac (\(config.window.macHotkey.displayString)) minimizes the workspace. Restore it from the Dock and click Focus to resume typing.
+        Remove detaches a guest for this run. Use Add Back in the sidebar to restore the tile.
+        Open Settings to set up VMs, test a connection, or edit keybindings. Shift–Control–Option–Q detaches a focused Moonlight stream.
+        """
+        alert.runModal()
     }
-
-    required init?(coder: NSCoder) { return nil }
-
-    func updateClipboard(state: String) {
-        switch state {
-        case "connected", "focused":
-            clipboardConnected = true
-            clipboardStatus.stringValue = state == "focused" ? "Clipboard sharing with this desktop" : "Clipboard connected"
-        case "unavailable":
-            clipboardConnected = false
-            clipboardStatus.stringValue = "Clipboard unavailable"
-            clipboardStatus.toolTip = "Check SSH trust and the clipboard owner in the intended graphical login."
-        case "helper_unavailable":
-            clipboardConnected = false
-            clipboardStatus.stringValue = "Mac clipboard helper unavailable"
-        case "clipboard_unavailable":
-            clipboardStatus.stringValue = "Mac pasteboard unavailable"
-            clipboardStatus.isHidden = false
-        case "no_text":
-            clipboardStatus.stringValue = "Mac clipboard has no text within the size limit"
-        case "send_failed", "invalid_clipboard_data":
-            clipboardStatus.stringValue = "Clipboard transfer failed"
-        case "sent":
-            clipboardStatus.stringValue = "Text sent to clipboard helper"
-        default:
-            return
-        }
-        sendClipboard.isEnabled = hasLiveDesktop && clipboardConnected
-    }
-
-    private func setUpRoster() {
-        roster.orientation = .vertical
-        roster.alignment = .leading
-        roster.spacing = 3
-        rosterScroll.hasVerticalScroller = true
-        rosterScroll.autohidesScrollers = true
-        rosterScroll.drawsBackground = false
-        let document = NativeRosterDocument()
-        rosterScroll.documentView = document
-        document.translatesAutoresizingMaskIntoConstraints = false
-        roster.translatesAutoresizingMaskIntoConstraints = false
-        document.addSubview(roster)
-        addArrangedSubview(rosterScroll)
-        let height = rosterScroll.heightAnchor.constraint(equalToConstant: 0)
-        NSLayoutConstraint.activate([
-            height,
-            rosterScroll.widthAnchor.constraint(equalTo: widthAnchor, constant: -10),
-            document.widthAnchor.constraint(equalTo: rosterScroll.contentView.widthAnchor),
-            roster.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            roster.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            roster.topAnchor.constraint(equalTo: document.topAnchor),
-            roster.bottomAnchor.constraint(equalTo: document.bottomAnchor),
-        ])
-        rosterHeight = height
-    }
-
-    func renderRoster(_ group: [CotalRosterCard], buttonFor: (CotalRosterCard) -> NSButton) {
-        for child in roster.arrangedSubviews {
-            roster.removeArrangedSubview(child)
-            child.removeFromSuperview()
-        }
-        for agent in group where !agent.unmapped { addAgent(agent, button: buttonFor(agent)) }
-        let unmapped = group.filter(\.unmapped)
-        if !unmapped.isEmpty {
-            roster.addArrangedSubview(NSTextField(labelWithString: "Unmapped agents"))
-            for agent in unmapped { addAgent(agent, button: buttonFor(agent)) }
-        }
-        let rows = group.reduce(unmapped.isEmpty ? 0 : 16) { $0 + ($1.activity == nil ? 24 : 46) }
-        rosterHeight?.constant = CGFloat(min(rows, 96))
-    }
-
-    private func addAgent(_ agent: CotalRosterCard, button: NSButton) {
-        addRosterRow(button)
-        if let activity = agent.activity {
-            let label = NSTextField(wrappingLabelWithString: activity)
-            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            label.maximumNumberOfLines = 2
-            addRosterRow(label)
-        }
-    }
-
-    private func addRosterRow(_ view: NSView) {
-        roster.addArrangedSubview(view)
-        view.widthAnchor.constraint(lessThanOrEqualTo: roster.widthAnchor).isActive = true
-    }
-}
-
-private final class NativeRosterDocument: NSView {
-    override var isFlipped: Bool { true }
 }
 #endif

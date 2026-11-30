@@ -109,9 +109,13 @@ enum SunshineClient {
         return SunshinePairing(serverID: verified.id, certificate: serverDER, httpsPort: discovery.httpsPort, client: identity)
     }
 
-    static func prepare(tile: WorkspaceConfig.Tile, pairing: SunshinePairing) async throws -> SunshinePreparedStream {
-        guard let host = tile.host, let app = tile.app, let width = tile.width,
-              let height = tile.height, let fps = tile.fps else { throw SunshineControlError.invalidResponse }
+    static func test(host: String, app: String, pairing: SunshinePairing) async throws {
+        let (_, _, applications) = try await pairedApplications(host: host, pairing: pairing)
+        _ = try SunshineServerInfo.applicationID(named: app, list: applications)
+    }
+
+    private static func pairedApplications(host: String, pairing: SunshinePairing) async throws
+        -> (SunshineHTTP, SunshineServerInfo, Data) {
         let client = SunshineHTTP(
             host: host, port: pairing.httpsPort, clientID: pairing.client.id,
             credential: .init(certificate: pairing.certificate, identity: try pairing.client.tlsIdentity())
@@ -120,6 +124,13 @@ enum SunshineClient {
         guard server.id == pairing.serverID else { throw SunshineControlError.changedIdentity }
         guard server.paired else { throw SunshineControlError.notPaired }
         let applications = try await client.request("applist")
+        return (client, server, applications)
+    }
+
+    static func prepare(tile: WorkspaceConfig.Tile, pairing: SunshinePairing) async throws -> SunshinePreparedStream {
+        guard let host = tile.host, let app = tile.app, let width = tile.width,
+              let height = tile.height, let fps = tile.fps else { throw SunshineControlError.invalidResponse }
+        let (client, server, applications) = try await pairedApplications(host: host, pairing: pairing)
         let action = try server.streamAction(appNamed: app, list: applications, expectedHost: pairing.serverID)
         let key = try SunshineCrypto.random(16)
         let firstIVBytes = try SunshineCrypto.random(4)
@@ -166,7 +177,7 @@ enum SunshineClient {
               parts.user == nil, parts.password == nil, parts.fragment == nil else {
             throw SunshineControlError.invalidResponse
         }
-        parts.host = host
+        parts.host = DesktopDiscovery.urlHost(host)
         guard let bound = parts.string else { throw SunshineControlError.invalidResponse }
         return bound
     }
@@ -200,7 +211,7 @@ private final class SunshineHTTP {
         try Task.checkCancellation()
         var parts = URLComponents()
         parts.scheme = authenticated ? "https" : "http"
-        parts.host = host
+        parts.host = DesktopDiscovery.urlHost(host)
         parts.port = Int(port)
         parts.path = "/" + endpoint
         parts.queryItems = [
@@ -248,7 +259,9 @@ private final class SunshineConnectionTrust: NSObject, URLSessionTaskDelegate, @
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
-        guard let credential, space.host.caseInsensitiveCompare(host) == .orderedSame, space.port == Int(port) else {
+        guard let credential, let challengeHost = DesktopDiscovery.normalizedAddress(space.host),
+              let expectedHost = DesktopDiscovery.normalizedAddress(host),
+              challengeHost.caseInsensitiveCompare(expectedHost) == .orderedSame, space.port == Int(port) else {
             return (.cancelAuthenticationChallenge, nil)
         }
         switch space.authenticationMethod {

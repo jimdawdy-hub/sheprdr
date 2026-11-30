@@ -4,6 +4,8 @@ import Foundation
 enum NativeDesktopStatus: Equatable {
     case connecting
     case ready
+    case needsCertificateTrust(String)
+    case signInRequired
     case disconnected
     case failed(String)
 }

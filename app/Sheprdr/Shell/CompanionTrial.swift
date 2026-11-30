@@ -411,8 +411,14 @@ private enum CompanionTrial {
 
         case let .launchNative(path):
             #if canImport(CSheprdrRDP)
-            let data = try CompanionConfigLoader.loadConfigData(path: path, homePath: NSHomeDirectory())
-            shell = try NativeWorkspace(config: WorkspaceConfig.load(data))
+            let url = path.map { URL(fileURLWithPath: CompanionConfigLoader.expand(path: $0, homePath: NSHomeDirectory())) }
+                ?? CompanionConfigLoader.defaultConfigURL(homePath: NSHomeDirectory())
+            do {
+                shell = try NativeWorkspace(store: WorkspaceSettingsStore(url: url, allowMissing: path == nil))
+            } catch {
+                throw NSError(domain: "Sheprdr", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                    "Could not open " + url.path + ". Repair the configuration and reopen Sheprdr. " + error.localizedDescription])
+            }
             #else
             throw CompanionLaunchError.nativeUnavailable
             #endif

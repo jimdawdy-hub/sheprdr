@@ -32,6 +32,14 @@ typedef struct {
     uint32_t protocol_error;
 } SheprdrRDPStatus;
 
+typedef struct {
+    // Set only after verification rejected the certificate and the worker finished.
+    // The fingerprint belongs to the session and is offered only on first use.
+    const char *first_use_sha256;
+    bool certificate_changed;
+    bool certificate_outside_validity;
+} SheprdrRDPCertificateFailure;
+
 // Start copies the options and connects on a transport worker.
 SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options);
 // Stop cancels the worker and waits for teardown. Call it off the UI
@@ -39,6 +47,7 @@ SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options);
 void sheprdr_rdp_stop(SheprdrRDPSession *session);
 void sheprdr_rdp_destroy(SheprdrRDPSession *session);
 SheprdrRDPStatus sheprdr_rdp_status(const SheprdrRDPSession *session);
+SheprdrRDPCertificateFailure sheprdr_rdp_certificate_failure(const SheprdrRDPSession *session);
 SheprdrFrame *sheprdr_rdp_snapshot(SheprdrRDPSession *session, uint64_t after_revision);
 
 bool sheprdr_rdp_key(SheprdrRDPSession *session, uint32_t scan_code, bool down, bool repeat);

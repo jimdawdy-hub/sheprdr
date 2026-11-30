@@ -8,6 +8,7 @@ struct CotalRosterStream {
             struct Connection: Decodable {
                 let connected: Bool
                 let errorReported: Bool?
+                let warningReported: Bool?
             }
 
             let filter: String?
@@ -49,6 +50,7 @@ struct CotalRosterStream {
     mutating func disconnected() {
         pending.removeAll(keepingCapacity: false)
         discarding = false
+        roster.connected = false
         roster.availability = .stale
     }
 
@@ -89,14 +91,16 @@ struct CotalRosterStream {
         switch record.type {
         case "snapshot":
             guard let payload = record.data, payload.filter == "roster" else { return }
+            roster.connected = payload.connection?.connected
             guard payload.connection?.connected == true, payload.connection?.errorReported != true,
                   let agents = payload.agents else {
                 roster.availability = .stale
                 return
             }
             var seen: Set<String> = []
-            roster = CotalRoster(availability: .current, agents: agents.filter { seen.insert($0.id).inserted })
+            roster = CotalRoster(connected: true, warningReported: payload.connection?.warningReported == true, availability: .current, agents: agents.filter { seen.insert($0.id).inserted })
         case "connection":
+            roster.connected = record.data?.connected
             if record.data?.connected != true || record.data?.errorReported == true {
                 roster.availability = .stale
             }
@@ -107,6 +111,7 @@ struct CotalRosterStream {
                 roster.availability = .stale
             }
         case "error", "end":
+            roster.connected = false
             roster.availability = .stale
         default:
             break

@@ -23,7 +23,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Sheprdr connects to the desktops configured in your workspace.</string>
+    <string>Sheprdr finds desktop services when you choose Scan and connects to the guests you select.</string>
     <key>SheprdrDefaultNative</key>
     <true/>
 </dict>

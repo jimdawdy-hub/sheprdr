@@ -5,6 +5,7 @@
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -76,7 +77,43 @@ static void test_invalid_connection_options_are_rejected(void) {
     CHECK(sheprdr_rdp_start(&invalid) == NULL);
 }
 
-int main(void) {
+// The loopback TLS fixture stops after the first application message.
+static void check_certificate(int port, const char *expected, const char *mode) {
+    const bool first = strcmp(mode, "first") == 0;
+    const bool changed = strcmp(mode, "changed") == 0;
+    const SheprdrRDPOptions options = {
+        .host = "127.0.0.1", .port = (uint16_t)port, .width = 800, .height = 600, .generation = 1,
+        .certificate_sha256 = first ? NULL : changed ?
+            "0000000000000000000000000000000000000000000000000000000000000000" : expected,
+    };
+    SheprdrRDPSession *session = sheprdr_rdp_start(&options);
+    CHECK(session != NULL);
+    if (strcmp(mode, "trusted") == 0) {
+        CHECK(getchar() == 'Y'); // The TLS peer received encrypted RDP application data.
+        sheprdr_rdp_destroy(session);
+        return;
+    }
+    const double limit = monotonic_seconds() + 5;
+    const struct timespec interval = { .tv_nsec = 10000000 };
+    while (sheprdr_rdp_status(session).phase == SHEPRDR_RDP_CONNECTING && monotonic_seconds() < limit)
+        nanosleep(&interval, NULL);
+    CHECK(sheprdr_rdp_status(session).phase == SHEPRDR_RDP_FAILED);
+    const SheprdrRDPCertificateFailure failure = sheprdr_rdp_certificate_failure(session);
+    CHECK(failure.certificate_changed == changed);
+    CHECK(!failure.certificate_outside_validity);
+    if (first) {
+        CHECK(failure.first_use_sha256 && strcmp(failure.first_use_sha256, expected) == 0);
+    } else {
+        CHECK(failure.first_use_sha256 == NULL);
+    }
+    sheprdr_rdp_destroy(session);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 4) {
+        check_certificate(atoi(argv[1]), argv[2], argv[3]);
+        return 0;
+    }
     test_connect_can_be_canceled_before_handshake();
     test_invalid_connection_options_are_rejected();
     return 0;
