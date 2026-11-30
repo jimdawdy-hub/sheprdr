@@ -50,6 +50,38 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func titlebarButtonHidesAndRestoresSidebar() async throws {
+        try await withWorkspace { window in
+            let content = try #require(window.contentView)
+            let sidebar = try #require(content.subviews.compactMap { $0 as? WorkspaceSidebar }.first)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let toggle = try #require(window.titlebarAccessoryViewControllers.compactMap { $0.view as? NSButton }
+                .first { $0.accessibilityLabel() == "Hide Sidebar" })
+            window.setContentSize(CGSize(width: 760, height: 530))
+            content.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            let initial = grid.frame
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let initialRightEdge = try #require(cards.map { $0.frame.maxX }.max())
+
+            toggle.performClick(nil)
+            content.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            #expect(sidebar.isHidden)
+            #expect(!toggle.isHiddenOrHasHiddenAncestor)
+            #expect(toggle.accessibilityLabel() == "Show Sidebar")
+            #expect(grid.frame.width >= initial.width + sidebar.frame.width)
+            #expect(cards.contains { $0.frame.maxX > initialRightEdge })
+
+            toggle.performClick(nil)
+            content.layoutSubtreeIfNeeded()
+            #expect(!sidebar.isHidden)
+            #expect(toggle.accessibilityLabel() == "Hide Sidebar")
+            #expect(grid.frame == initial)
+            #expect(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard } == cards)
+        }
+    }
+
     @Test func sidebarAndTemporaryTileRemoval() async throws {
         try await withWorkspace { window in
             for size in [CGSize(width: 1080, height: 720), CGSize(width: 760, height: 530)] {

@@ -8,6 +8,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var config: WorkspaceConfig
     private let grid = NativeGuestGrid()
     private let sidebar = WorkspaceSidebar()
+    private let divider = NSBox()
+    private let sidebarToggle = NSButton()
+    private var gridLeading: NSLayoutConstraint?
     private let empty = NSTextField(labelWithString: "Add a VM to open a desktop.")
     private var removed = Set<String>()
     private var connectionProfiles: [String: WorkspaceConfig.Tile] = [:]
@@ -63,7 +66,6 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.collectionBehavior.insert(.fullScreenPrimary)
         let content = NSView()
         window.contentView = content
-        let divider = NSBox()
         divider.boxType = .separator
         for view in [sidebar, divider, grid, empty] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -78,13 +80,23 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             divider.topAnchor.constraint(equalTo: content.topAnchor),
             divider.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             divider.widthAnchor.constraint(equalToConstant: 1),
-            grid.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: 8),
             grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
             grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
             grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
             empty.centerXAnchor.constraint(equalTo: grid.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: grid.centerYAnchor)
         ])
+        sidebarToggle.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
+        sidebarToggle.imagePosition = .imageOnly
+        sidebarToggle.bezelStyle = .accessoryBarAction
+        sidebarToggle.frame.size = NSSize(width: 34, height: 24)
+        sidebarToggle.target = self
+        sidebarToggle.action = #selector(toggleSidebar)
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .leading
+        accessory.view = sidebarToggle
+        window.addTitlebarAccessoryViewController(accessory)
+        updateSidebarLayout()
         sidebar.onBeginAddressEditing = { [weak self] in self?.clearInput() }
         sidebar.wireAddress(target: self, action: #selector(addVM))
         sidebar.returnToMac.target = self
@@ -124,6 +136,26 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidBecomeActive(_ notification: Notification) { sidebar.refreshIdentity() }
     func windowDidResignKey(_ notification: Notification) { clearInput() }
     func applicationDidResignActive(_ notification: Notification) { clearInput() }
+
+    @objc private func toggleSidebar() {
+        if !sidebar.isHidden, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: sidebar) {
+            window?.makeFirstResponder(nil)
+        }
+        sidebar.isHidden.toggle()
+        updateSidebarLayout()
+    }
+
+    private func updateSidebarLayout() {
+        guard let content = window?.contentView else { return }
+        divider.isHidden = sidebar.isHidden
+        gridLeading?.isActive = false
+        let leading = sidebar.isHidden ? content.leadingAnchor : divider.trailingAnchor
+        gridLeading = grid.leadingAnchor.constraint(equalTo: leading, constant: 8)
+        gridLeading?.isActive = true
+        let label = sidebar.isHidden ? "Show Sidebar" : "Hide Sidebar"
+        sidebarToggle.toolTip = label
+        sidebarToggle.setAccessibilityLabel(label)
+    }
 
     private func reconcileCards() {
         let existing = Dictionary(uniqueKeysWithValues: cards.map { ($0.tile.id, $0) })
@@ -657,6 +689,7 @@ extension NativeWorkspace {
             edit.addItem(withTitle: label, action: Selector(action), keyEquivalent: key)
         }
         let view = submenu("View")
+        view.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "").target = self
         let full = view.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         full.target = window
         full.keyEquivalentModifierMask = [.control, .command]
