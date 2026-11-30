@@ -25,9 +25,11 @@ static void test_interrupted_connection_has_no_frames_or_input(void) {
     SheprdrMoonlightSession *stream = sheprdr_moonlight_start(&options);
     CHECK(stream != NULL);
     CHECK(!sheprdr_moonlight_key(stream, 0x41, true, 0));
+    CHECK(!sheprdr_moonlight_text(stream, "test", 4));
     CHECK(sheprdr_moonlight_take_frame(stream) == NULL);
     sheprdr_moonlight_stop(stream);
     CHECK(sheprdr_moonlight_status(stream).phase == SHEPRDR_MOONLIGHT_STOPPED);
+    CHECK(!sheprdr_moonlight_text(stream, "text", 4));
     CHECK(sheprdr_moonlight_take_frame(stream) == NULL);
     sheprdr_moonlight_destroy(stream);
 

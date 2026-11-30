@@ -58,6 +58,7 @@ uint32_t sheprdr_moonlight_frame_sequence(const SheprdrMoonlightFrame *frame);
 void sheprdr_moonlight_request_keyframe(SheprdrMoonlightSession *session);
 
 bool sheprdr_moonlight_key(SheprdrMoonlightSession *session, uint16_t key, bool down, uint8_t modifiers);
+bool sheprdr_moonlight_text(SheprdrMoonlightSession *session, const char *utf8, size_t length);
 bool sheprdr_moonlight_pointer(SheprdrMoonlightSession *session, uint16_t x, uint16_t y);
 bool sheprdr_moonlight_button(SheprdrMoonlightSession *session, uint8_t button, bool down);
 bool sheprdr_moonlight_scroll(SheprdrMoonlightSession *session, int16_t vertical, int16_t horizontal);

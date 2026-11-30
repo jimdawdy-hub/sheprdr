@@ -128,6 +128,13 @@ final class MoonlightDesktopSession: NativeDesktopSession {
 
     func synchronizeKeys(capsLock: Bool) {}
 
+    func paste(_ text: GuestPasteText, terminal: Bool) async throws {
+        try Task.checkCancellation()
+        guard let handle, text.text.withCString({ sheprdr_moonlight_text(handle.pointer, $0, text.text.utf8.count) }) else {
+            throw GuestPasteError.unavailable
+        }
+    }
+
     func disconnect() {
         handle = nil
         modifiers.removeAll()

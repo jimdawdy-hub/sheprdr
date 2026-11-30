@@ -36,6 +36,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var rosterStream: CotalRosterStream
     private var watch: CotalWatch?
     private var clipboard: NativeClipboardController?
+    private var pendingPaste: Task<Void, Never>?
 
     init(store: WorkspaceSettingsStore) throws {
         self.store = store
@@ -64,7 +65,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.fullScreenPrimary)
-        let content = NSView()
+        let content = WorkspaceContentView()
+        content.focusedGuest = { [weak self] in self?.router.target }
+        content.onPaste = { [weak self] in self?.pasteToGuest($0, terminal: false) }
         window.contentView = content
         divider.boxType = .separator
         for view in [sidebar, divider, grid, empty] as [NSView] {
@@ -327,7 +330,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             effects = router.modifier(code: event.keyCode, down: modifierIsDown(event, family: family))
         } else {
             let keyDown = event.type == .keyDown
-            effects = router.key(code: event.keyCode, down: keyDown, repeat: keyDown && event.isARepeat)
+            effects = router.key(code: event.keyCode, down: keyDown, repeat: keyDown && event.isARepeat,
+                                 pasteKey: event.characters(byApplyingModifiers: .command)?.lowercased() == "v")
         }
         apply(effects)
         return captured || !effects.isEmpty
@@ -352,6 +356,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func clearInput() {
+        cancelPaste()
         apply(router.deactivate())
         clipboard?.setFocus(nil)
         for card in cards where card.selected { card.selected = false }
@@ -360,6 +365,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func apply(_ effects: [NativeInputEffect]) {
         for effect in effects {
             switch effect {
+            case let .paste(target, terminal):
+                pasteToGuest(target, terminal: terminal)
             case .zoom:
                 toggleZoom()
             case .mac:
@@ -376,6 +383,34 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private func cancelPaste() {
+        pendingPaste?.cancel()
+        pendingPaste = nil
+    }
+
+    private func pasteToGuest(_ target: DesktopInputTarget, terminal: Bool) {
+        guard target == router.target, let session = sessions[target.id], session.target == target,
+              session.status == .ready, let card = card(target.id) else { return }
+        guard pendingPaste == nil else {
+            card.showPasteError("A paste is already in progress.")
+            return
+        }
+        do {
+            let text = try GuestPasteText(NSPasteboard.general.string(forType: .string), limit: config.clipboard.maxBytes)
+            card.showPasteError(nil)
+            pendingPaste = Task {
+                do {
+                    try Task.checkCancellation()
+                    try await session.paste(text, terminal: terminal)
+                    if !Task.isCancelled { card.showPasteError(nil) }
+                } catch {
+                    if !Task.isCancelled { card.showPasteError(error.localizedDescription) }
+                }
+                if !Task.isCancelled { self.pendingPaste = nil }
+            }
+        } catch { card.showPasteError(error.localizedDescription) }
+    }
+
     private func select(_ id: String) {
         guard let card = card(id) else { return }
         selected = id
@@ -383,6 +418,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let session = sessions[id]
         let target = session.flatMap { $0.status == .ready && card.video?.hasFrame == true ? $0.target : nil }
         let changed = router.target != target
+        if changed { cancelPaste() }
         window?.makeFirstResponder(window?.contentView)
         apply(router.focus(target))
         if changed, target != nil { session?.synchronizeKeys(capsLock: NSEvent.modifierFlags.contains(.capsLock)) }
@@ -664,6 +700,21 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.identifier = NSUserInterfaceItemIdentifier(id)
             return button
         }
+    }
+}
+
+/// Keep Edit → Paste on the normal responder chain so local text fields own their edits.
+final class WorkspaceContentView: NSView, NSUserInterfaceValidations {
+    var focusedGuest: (() -> DesktopInputTarget?)?
+    var onPaste: ((DesktopInputTarget) -> Void)?
+    override var acceptsFirstResponder: Bool { true }
+
+    @objc func paste(_ sender: Any?) {
+        if let target = focusedGuest?() { onPaste?(target) }
+    }
+
+    func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        item.action == #selector(paste(_:)) && focusedGuest?() != nil
     }
 }
 

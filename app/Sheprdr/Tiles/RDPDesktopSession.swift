@@ -26,6 +26,7 @@ final class RDPDesktopSession: NativeDesktopSession {
     private(set) var loginForTrustRetry: (username: String?, password: String?)?
     private var handle: Handle?
     private var lastRevision: UInt64 = 0
+    private var pasteInProgress = false
 
     init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?) {
         guard tile.kind == .rdp, let host = tile.host, let port = tile.port,
@@ -86,6 +87,47 @@ final class RDPDesktopSession: NativeDesktopSession {
 
     func present(in view: NativeGuestView) {
         if let image = takeFrame() { view.presentRDP(image, revision: lastRevision) }
+    }
+
+    func paste(_ text: GuestPasteText, terminal: Bool) async throws {
+        try Task.checkCancellation()
+        guard let handle, !pasteInProgress else { throw GuestPasteError.unavailable }
+        pasteInProgress = true
+        defer { pasteInProgress = false }
+        // xrdp can show the desktop before its clipboard service finishes connecting.
+        let readyDeadline = ContinuousClock.now + .seconds(5)
+        while !sheprdr_rdp_clipboard_ready(handle.pointer) {
+            guard self.handle === handle, status == .ready, ContinuousClock.now < readyDeadline else { throw GuestPasteError.unavailable }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try Task.checkCancellation()
+        let offered = text.rdpData.withUnsafeBytes { buffer in
+            sheprdr_rdp_offer_text(handle.pointer, buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count)
+        }
+        guard offered else { throw GuestPasteError.unavailable }
+        var sentKeys = false
+        do {
+            let deadline = ContinuousClock.now + .seconds(4)
+            while sheprdr_rdp_paste_result(handle.pointer) == SHEPRDR_PASTE_WAITING {
+                guard ContinuousClock.now < deadline else { throw GuestPasteError.timeout }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try Task.checkCancellation()
+            guard self.handle === handle, sheprdr_rdp_paste_result(handle.pointer) == SHEPRDR_PASTE_ACCEPTED,
+                  sheprdr_rdp_paste_keys(handle.pointer, terminal) else { throw GuestPasteError.unavailable }
+            sentKeys = true
+            // A second paste must not replace the text while the guest is fetching the first one.
+            let deliveryDeadline = ContinuousClock.now + .seconds(4)
+            while !sheprdr_rdp_paste_data_sent(handle.pointer) {
+                guard sheprdr_rdp_paste_result(handle.pointer) == SHEPRDR_PASTE_ACCEPTED else { throw GuestPasteError.unavailable }
+                guard ContinuousClock.now < deliveryDeadline else { throw GuestPasteError.notRequested }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        } catch {
+            // After key delivery, a focus change must let the original guest finish its request.
+            if !sentKeys || !Task.isCancelled { sheprdr_rdp_cancel_paste(handle.pointer) }
+            throw error
+        }
     }
 
     private func takeFrame() -> CGImage? {

@@ -5,6 +5,35 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct NativeWorkspaceShellTests {
+    @Test func guestPasteChecksUtf8LimitAndEncodesRDPUnicodeText() throws {
+        let sample = "é\r\n🖥\rB\n"
+        let value = try GuestPasteText(sample, limit: sample.utf8.count)
+        #expect(value.text == sample)
+        #expect(String(data: value.rdpData, encoding: .utf16LittleEndian) == "é\r\n🖥\r\nB\r\n\0")
+        #expect(throws: GuestPasteError.tooLarge) { try GuestPasteText(sample, limit: sample.utf8.count - 1) }
+        #expect(throws: GuestPasteError.noText) { try GuestPasteText(nil, limit: 1024) }
+        #expect(throws: GuestPasteError.unsupportedText) { try GuestPasteText("a\0b", limit: 1024) }
+    }
+
+    @Test func editMenuPastesOnlyWhenTheWorkspaceHasAGuestTarget() async throws {
+        try await withWorkspace { window in
+            let content = try #require(window.contentView as? WorkspaceContentView)
+            let edit = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Edit" })
+            let item = try #require(edit.item(withTitle: "Paste"))
+            let action = try #require(item.action)
+            #expect(item.target == nil)
+            #expect(!content.validateUserInterfaceItem(item))
+            var received: [DesktopInputTarget] = []
+            content.onPaste = { received.append($0) }
+            let target = DesktopInputTarget(id: "test", generation: 42, transport: .rdp)
+            content.focusedGuest = { target }
+            #expect(content.validateUserInterfaceItem(item))
+            #expect(content.tryToPerform(action, with: item))
+            content.focusedGuest = { nil }
+            _ = content.tryToPerform(action, with: item)
+            #expect(received == [target])
+        }
+    }
     private func withWorkspace(_ run: @MainActor (NSWindow) async throws -> Void) async throws {
         let app = NSApplication.shared
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

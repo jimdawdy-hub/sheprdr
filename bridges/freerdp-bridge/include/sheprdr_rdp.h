@@ -56,6 +56,14 @@ bool sheprdr_rdp_virtual_key(SheprdrRDPSession *session, uint32_t key, bool exte
 bool sheprdr_rdp_pointer(SheprdrRDPSession *session, uint16_t flags, uint16_t x, uint16_t y);
 bool sheprdr_rdp_sync_keys(SheprdrRDPSession *session, uint32_t toggles);
 
+typedef enum { SHEPRDR_PASTE_FAILED, SHEPRDR_PASTE_WAITING, SHEPRDR_PASTE_ACCEPTED } SheprdrPasteResult;
+bool sheprdr_rdp_clipboard_ready(SheprdrRDPSession *session);
+bool sheprdr_rdp_offer_text(SheprdrRDPSession *session, const uint8_t *utf16le, size_t size);
+SheprdrPasteResult sheprdr_rdp_paste_result(SheprdrRDPSession *session);
+void sheprdr_rdp_cancel_paste(SheprdrRDPSession *session);
+bool sheprdr_rdp_paste_keys(SheprdrRDPSession *session, bool shift);
+bool sheprdr_rdp_paste_data_sent(SheprdrRDPSession *session);
+
 #ifdef __cplusplus
 }
 #endif
