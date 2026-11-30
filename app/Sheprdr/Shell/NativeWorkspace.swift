@@ -378,25 +378,28 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func connectCard(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let card = card(id) else { return }
         let tile = card.tile
-        if case .needsCertificateTrust = sessions[tile.id]?.status {
+        let status = sessions[tile.id]?.status
+        if case .needsCertificateTrust = status {
             disconnect(tile.id)
             return
         }
-        if connecting[tile.id] != nil || sessions[tile.id].map({ $0.status == .ready || $0.status == .connecting }) == true {
+        if connecting[tile.id] != nil || status == .ready || status == .connecting {
             disconnect(tile.id)
             return
         }
         // The transport can finish between the last frame update and a click.
+        let rejectedLogin = status == .signInRequired &&
+            connectionProfiles[tile.id]?.hasSameRDPLogin(as: tile) == true
         if sessions[tile.id] != nil { disconnect(tile.id) }
+        if rejectedLogin { card.showEnded(.signInRequired) }
         clearInput()
         if tile.kind == .moonlight {
             connectMoonlight(card)
             return
         }
         guard tile.kind == .rdp else { return }
-        let credentials = rdpCredentials(for: tile)
-        guard let credentials else { return }
-        startRDP(tile, in: card, credentials: credentials)
+        guard let (profile, credentials) = rdpLogin(for: tile, promptForSignIn: card.needsRDPSignIn) else { return }
+        startRDP(profile, in: card, credentials: credentials)
     }
 
     private func startRDP(_ tile: WorkspaceConfig.Tile, in card: NativeTileCard,
@@ -405,10 +408,14 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let connection = RDPDesktopSession(
             tile: tile, generation: generation, username: credentials.username, password: credentials.password
         )
-        if connection != nil { connectionProfiles[tile.id] = tile }
+        if connection != nil {
+            connectionProfiles[tile.id] = tile
+            card.showConnecting()
+        } else {
+            card.status.stringValue = "Unable to start connection."
+            card.status.toolTip = card.status.stringValue
+        }
         sessions[tile.id] = connection
-        card.status.toolTip = nil
-        card.status.stringValue = connection == nil ? "Unable to start connection." : "Connecting…"
     }
 
     @objc private func trustDesktop(_ sender: NSButton) {
@@ -439,8 +446,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             card.updateProfile(card.tile, pendingReconnect: false)
             card.video?.clearFrame()
             card.hasLiveDesktop = false
-            card.status.stringValue = "Disconnected."
-            card.primary.title = "Connect"
+            if !card.needsRDPSignIn {
+                card.status.stringValue = "Disconnected."
+                card.primary.title = "Connect"
+            }
         }
     }
 
@@ -453,28 +462,26 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if let profile = connectionProfiles[card.tile.id] { card.showTrustRequest(for: profile) }
             case .connecting:
                 card.hasLiveDesktop = false
-                card.status.stringValue = "Connecting…"
-                card.primary.title = "Cancel"
+                card.showConnecting()
             case .ready:
                 if let video = card.video { session.present(in: video) }
                 card.hasLiveDesktop = card.video?.hasFrame == true
                 card.status.stringValue = card.hasLiveDesktop ? "Connected" : "Waiting for desktop image…"
                 card.primary.title = "Disconnect"
-            case .disconnected, .failed:
+            case .disconnected, .failed, .signInRequired:
                 if router.target == session.target { clearInput() }
                 sessions.removeValue(forKey: card.tile.id)
-                if connectionProfiles.removeValue(forKey: card.tile.id) != nil {
+                let original = connectionProfiles.removeValue(forKey: card.tile.id)
+                if original != nil {
                     card.updateProfile(card.tile, pendingReconnect: false)
                     configureClipboard()
                 }
                 card.video?.clearFrame()
                 card.hasLiveDesktop = false
-                card.primary.title = "Reconnect"
-                if case let .failed(message) = status {
-                    card.status.stringValue = message
-                    card.status.toolTip = message
+                if status == .signInRequired && original?.hasSameRDPLogin(as: card.tile) != true {
+                    card.showEnded(.disconnected)
                 } else {
-                    card.status.stringValue = "Disconnected."
+                    card.showEnded(status)
                 }
             }
         }
@@ -551,10 +558,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func rdpCredentials(for tile: WorkspaceConfig.Tile) -> (username: String?, password: String?)? {
-        if let login = settings.takeRDPCredentials(for: tile) { return login }
-        if let username = tile.username, let password = RDPCredentials.password(for: tile, username: username) {
-            return (username, password)
+    private func rdpLogin(for tile: WorkspaceConfig.Tile, promptForSignIn: Bool)
+        -> (WorkspaceConfig.Tile, (username: String?, password: String?))? {
+        if let login = settings.takeRDPCredentials(for: tile) { return (tile, login) }
+        if !promptForSignIn, let username = tile.username, let password = RDPCredentials.password(for: tile, username: username) {
+            return (tile, (username, password))
         }
         let username = NSTextField(string: tile.username ?? "")
         username.placeholderString = "User name"
@@ -569,20 +577,35 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         password.widthAnchor.constraint(equalTo: fields.widthAnchor).isActive = true
         let alert = NSAlert()
         alert.messageText = "Connect to \(tile.label)"
-        alert.informativeText = "Leave the password empty to sign in on the guest desktop."
+        alert.informativeText = promptForSignIn
+            ? "Enter an account that can use Remote Desktop on this computer. For Windows, use the account password. A Windows Hello PIN only unlocks the PC locally."
+            : "Enter your remote account details. Desktops with their own sign-in screen can accept a blank password here."
         alert.accessoryView = fields
         alert.addButton(withTitle: "Connect")
         alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = username.stringValue.isEmpty ? username : password
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         let login = username.stringValue.isEmpty ? nil : username.stringValue
         let secret = password.stringValue.isEmpty ? nil : password.stringValue
-        if remember.state == .on, let login, let secret, RDPCredentials.save(secret, for: tile, username: login) != errSecSuccess {
-            let failure = NSAlert()
-            failure.messageText = "Could not save the RDP password in Keychain."
-            failure.addButton(withTitle: "Continue")
-            failure.runModal()
+        var profile = tile
+        if remember.state == .on, let login, let secret {
+            do {
+                let updated = try store.saveRDPUsername(login, for: tile)
+                guard let saved = updated.tiles.first(where: { $0.id == tile.id }) else { throw WorkspaceEditError.noProfile }
+                profile = saved
+                applySettings(updated)
+            } catch {
+                NSAlert(error: error).runModal()
+                return nil
+            }
+            if RDPCredentials.save(secret, for: tile, username: login) != errSecSuccess {
+                let failure = NSAlert()
+                failure.messageText = "Could not save the RDP password in Keychain."
+                failure.addButton(withTitle: "Continue")
+                failure.runModal()
+            }
         }
-        return (login, secret)
+        return (profile, (login, secret))
     }
 
     private func startRoster() {

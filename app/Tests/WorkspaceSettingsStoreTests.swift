@@ -3,6 +3,24 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsStoreTests {
+    @Test func rememberingCorrectedLoginKeepsTheAccountBoundToItsDesktop() throws {
+        try withConfig { url in
+            let store = try WorkspaceSettingsStore(url: url)
+            let initial = try store.save(profile: WorkspaceProfile(host: "desktop.example"))
+            let original = try #require(initial.tiles.last)
+            let login = #"DESKTOP\guest"#
+            _ = try store.saveRDPUsername(login, for: original)
+            let other = try WorkspaceSettingsStore(url: url)
+            let saved = try #require(other.config.tiles.last)
+            #expect(saved.username == login)
+            var edited = WorkspaceProfile(tile: saved)
+            edited.host = "replacement.example"
+            _ = try other.save(profile: edited)
+            #expect(throws: (any Error).self) { try store.saveRDPUsername("another", for: saved) }
+            #expect(try WorkspaceSettingsStore(url: url).config.tiles.last?.username == login)
+        }
+    }
+
     @Test func trustingAnRDPGuestRemembersOnlyTheApprovedEndpoint() throws {
         try withConfig { url in
             let store = try WorkspaceSettingsStore(url: url)

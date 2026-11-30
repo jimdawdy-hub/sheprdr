@@ -14,6 +14,7 @@ final class NativeTileCard: NSStackView {
     let sendClipboard = NSButton(title: "Send current Mac text", target: nil, action: nil)
     private let clipboardStatus = NSTextField(labelWithString: "Connecting clipboard…")
     private(set) var clipboardConnected = false
+    private(set) var needsRDPSignIn = false
     var hasLiveDesktop = false {
         didSet {
             focusButton.isEnabled = hasLiveDesktop
@@ -25,6 +26,7 @@ final class NativeTileCard: NSStackView {
     private let heading: NSTextField
 
     func updateProfile(_ profile: WorkspaceConfig.Tile, pendingReconnect: Bool) {
+        if needsRDPSignIn && !tile.hasSameRDPLogin(as: profile) { showEnded(.disconnected) }
         tile = profile
         heading.stringValue = profile.label
         pending.isHidden = !pendingReconnect
@@ -100,6 +102,26 @@ final class NativeTileCard: NSStackView {
     }
 
     func hideTrustRequest() { trustPanel.isHidden = true }
+
+    func showConnecting() {
+        needsRDPSignIn = false
+        status.stringValue = "Connecting…"
+        status.toolTip = nil
+        primary.title = "Cancel"
+    }
+
+    func showEnded(_ result: NativeDesktopStatus) {
+        needsRDPSignIn = result == .signInRequired
+        primary.title = needsRDPSignIn ? "Sign In…" : "Reconnect"
+        if needsRDPSignIn {
+            status.stringValue = "RDP sign-in failed."
+        } else if case let .failed(message) = result {
+            status.stringValue = message
+        } else {
+            status.stringValue = "Disconnected."
+        }
+        status.toolTip = status.stringValue
+    }
 
     func updateClipboard(state: String) {
         switch state {

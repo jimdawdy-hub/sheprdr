@@ -70,8 +70,17 @@ final class RDPDesktopSession: NativeDesktopSession {
             if let fingerprint = certificate.first_use_sha256 {
                 return .needsCertificateTrust(String(cString: fingerprint))
             }
-            return status.protocol_error == 0 ? .disconnected : .failed(String(format: "RDP connection ended (0x%08X).", status.protocol_error))
+            return Self.connectionFailure(status.protocol_error)
         default: return .disconnected
+        }
+    }
+
+    static func connectionFailure(_ code: UInt32) -> NativeDesktopStatus {
+        switch code {
+        case 0: return .disconnected
+        // FreeRDP CONNECT_LOGON_FAILURE and CONNECT_NO_OR_MISSING_CREDENTIALS.
+        case 0x00020014, 0x0002001B: return .signInRequired
+        default: return .failed(String(format: "RDP connection ended (0x%08X).", code))
         }
     }
 

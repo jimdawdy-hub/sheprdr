@@ -100,6 +100,11 @@ struct WorkspaceConfig: Decodable {
             certificateSHA256?.replacingOccurrences(of: ":", with: "").lowercased()
         }
 
+        func hasSameRDPLogin(as other: Self) -> Bool {
+            kind == .rdp && other.kind == .rdp && id == other.id && host == other.host &&
+                port == other.port && username == other.username && normalizedCertificateSHA256 == other.normalizedCertificateSHA256
+        }
+
         enum CodingKeys: String, CodingKey {
             case id, label, kind, host, port, width, height, app, codec, fps, username
             case sessionType = "session_type"

@@ -5,6 +5,7 @@
 #include <freerdp/channels/rdpgfx.h>
 #include <freerdp/client.h>
 #include <freerdp/client/channels.h>
+#include <freerdp/client/cmdline.h>
 #include <freerdp/codec/color.h>
 #include <freerdp/error.h>
 #include <freerdp/gdi/gdi.h>
@@ -231,6 +232,17 @@ static void post_disconnect(freerdp *instance) {
     gdi_free(instance);
 }
 
+static bool configure_account(rdpSettings *settings, const char *account) {
+    if (!account) return true;
+    char *user = NULL, *domain = NULL;
+    if (!freerdp_parse_username(account, &user, &domain)) return false;
+    const bool ok = freerdp_settings_set_string(settings, FreeRDP_Username, user) &&
+                    freerdp_settings_set_string(settings, FreeRDP_Domain, domain ? domain : "");
+    free(user);
+    free(domain);
+    return ok;
+}
+
 static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
     rdpSettings *settings = instance->context->settings;
     return freerdp_settings_set_string(settings, FreeRDP_ServerHostname, options->host) &&
@@ -251,7 +263,7 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
         freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE) &&
         freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE) &&
         freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, FALSE) &&
-        (options->username == NULL || freerdp_settings_set_string(settings, FreeRDP_Username, options->username)) &&
+        configure_account(settings, options->username) &&
         (options->password == NULL || freerdp_settings_set_string(settings, FreeRDP_Password, options->password));
 }
 

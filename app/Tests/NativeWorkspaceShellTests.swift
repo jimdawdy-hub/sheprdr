@@ -32,6 +32,24 @@ struct NativeWorkspaceShellTests {
         return descendants(root).compactMap { $0 as? NSButton }.filter { $0.title == title }
     }
 
+    @Test func rejectedRDPLoginOffersFreshSignIn() async throws {
+        try await withWorkspace { window in
+            let content = try #require(window.contentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .rdp })
+            for code: UInt32 in [0x00020014, 0x0002001B] {
+                card.showEnded(RDPDesktopSession.connectionFailure(code))
+                #expect(card.needsRDPSignIn)
+                #expect(card.primary.title == "Sign In…")
+                #expect(card.status.stringValue == "RDP sign-in failed.")
+            }
+            card.showEnded(RDPDesktopSession.connectionFailure(0x00020006))
+            #expect(!card.needsRDPSignIn)
+            #expect(card.primary.title == "Reconnect")
+        }
+    }
+
     @Test func sidebarAndTemporaryTileRemoval() async throws {
         try await withWorkspace { window in
             for size in [CGSize(width: 1080, height: 720), CGSize(width: 760, height: 530)] {

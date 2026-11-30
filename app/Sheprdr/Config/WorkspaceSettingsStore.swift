@@ -29,6 +29,18 @@ final class WorkspaceSettingsStore {
         try write { try Self.edit(profile, in: $0) }
     }
 
+    func saveRDPUsername(_ username: String, for original: WorkspaceConfig.Tile) throws -> WorkspaceConfig {
+        try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8))
+            guard let tile = current.tiles.first(where: { $0.id == original.id }), tile.hasSameRDPLogin(as: original) else {
+                throw WorkspaceEditError.changed("RDP connection settings")
+            }
+            var profile = WorkspaceProfile(tile: tile)
+            profile.username = username
+            return try Self.edit(profile, in: source)
+        }
+    }
+
     /// Enroll the identity seen by this connection, checking the destination again under the file lock.
     func trustRDP(_ fingerprint: String, for original: WorkspaceConfig.Tile) throws -> WorkspaceConfig {
         try write { source in
