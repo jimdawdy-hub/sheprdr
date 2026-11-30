@@ -1,6 +1,6 @@
 # Example desktop profiles. First-run Setup creates a workspace for your own machines.
 # The video host is a DNS name. ssh_target uses the Mac user's SSH configuration.
-# Passwords, pairing keys, and certificate trust belong in the user's credential store.
+# Passwords and pairing keys belong in Keychain. Approved RDP certificate fingerprints are saved in the profile.
 # The focus companion selects remote tiles by window_title. Set each one to the
 # exact title app/.build/companion/SheprdrCompanion --list-windows reports while
 # that session is open, then verify with --check-config.
@@ -44,7 +44,7 @@ ssh_target = "vm100"
 # session_type = "x11"  # Optional clipboard backend: x11 or wayland
 # clipboard_session = "c3"  # XDG_SESSION_ID from the intended xrdp login
 # username = "jim"
-# certificate_sha256 = "<verify the xrdp server certificate before adding its SHA-256 fingerprint>"
+# Sheprdr adds certificate_sha256 when you trust this desktop on first connection.
 
 [[tiles]]
 id = "vm104"
@@ -57,7 +57,7 @@ height = 800
 ssh_target = "vm104"
 # clipboard_session = "c4"  # XDG_SESSION_ID from the intended xrdp login
 # username = "jim"
-# certificate_sha256 = "<verify the xrdp server certificate before adding its SHA-256 fingerprint>"
+# Sheprdr adds certificate_sha256 when you trust this desktop on first connection.
 
 [[tiles]]
 id = "omarchy"

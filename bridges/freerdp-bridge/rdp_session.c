@@ -37,6 +37,9 @@ struct SheprdrRDPSession {
     uint64_t generation;
     unsigned char pin[pin_size];
     bool has_pin;
+    char first_use_sha256[pin_size * 2 + 1];
+    bool certificate_changed;
+    bool certificate_outside_validity;
     pthread_t worker;
     bool worker_created;
     pthread_mutex_t input_lock;
@@ -84,10 +87,11 @@ static bool parse_pin(const char *hex, unsigned char *pin) {
 
 static int verify_certificate(freerdp *instance, const BYTE *data, size_t length,
                               const char *host, UINT16 port, DWORD flags) {
-    (void)flags;
     const SessionContext *context = (const SessionContext *)instance->context;
+    SheprdrRDPSession *session = context->owner;
     const rdpSettings *settings = context->base.settings;
-    if (!context->owner->has_pin || length == 0 || length > max_certificate_chain ||
+    if ((flags & (VERIFY_CERT_FLAG_GATEWAY | VERIFY_CERT_FLAG_REDIRECT)) != 0 ||
+        length == 0 || length > max_certificate_chain ||
         host == NULL || strcasecmp(host, freerdp_settings_get_string(settings, FreeRDP_ServerHostname)) != 0 ||
         port != freerdp_settings_get_uint32(settings, FreeRDP_ServerPort)) {
         return 0;
@@ -99,12 +103,28 @@ static int verify_certificate(freerdp *instance, const BYTE *data, size_t length
     if (leaf == NULL) return 0;
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int digest_length = 0;
-    const bool matches = X509_digest(leaf, EVP_sha256(), digest, &digest_length) == 1 &&
-        digest_length == pin_size && CRYPTO_memcmp(digest, context->owner->pin, pin_size) == 0 &&
-        X509_cmp_current_time(X509_get0_notBefore(leaf)) < 0 &&
+    const bool hashed = X509_digest(leaf, EVP_sha256(), digest, &digest_length) == 1 &&
+        digest_length == pin_size;
+    const bool current = X509_cmp_current_time(X509_get0_notBefore(leaf)) < 0 &&
         X509_cmp_current_time(X509_get0_notAfter(leaf)) > 0;
     X509_free(leaf);
-    return matches ? 2 : 0;
+    if (!hashed) return 0;
+    if (!current) {
+        session->certificate_outside_validity = true;
+        return 0;
+    }
+    if (session->has_pin && CRYPTO_memcmp(digest, session->pin, pin_size) == 0) return 2;
+    if (session->has_pin || (flags & VERIFY_CERT_FLAG_CHANGED) != 0) {
+        session->certificate_changed = true;
+        return 0;
+    }
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < pin_size; i++) {
+        session->first_use_sha256[i * 2] = hex[digest[i] >> 4];
+        session->first_use_sha256[i * 2 + 1] = hex[digest[i] & 15];
+    }
+    // End this handshake before authentication. Approval starts a fresh pinned connection.
+    return 0;
 }
 
 static BOOL authenticate(freerdp *instance, char **username, char **password,
@@ -363,6 +383,17 @@ SheprdrRDPStatus sheprdr_rdp_status(const SheprdrRDPSession *session) {
     return (SheprdrRDPStatus){
         .phase = (SheprdrRDPPhase)atomic_load(&session->phase),
         .protocol_error = atomic_load(&session->protocol_error),
+    };
+}
+
+SheprdrRDPCertificateFailure sheprdr_rdp_certificate_failure(const SheprdrRDPSession *session) {
+    if (atomic_load(&session->phase) != SHEPRDR_RDP_FAILED ||
+        atomic_load(&session->protocol_error) != FREERDP_ERROR_TLS_CONNECT_FAILED)
+        return (SheprdrRDPCertificateFailure){0};
+    return (SheprdrRDPCertificateFailure){
+        .first_use_sha256 = session->first_use_sha256[0] != '\0' ? session->first_use_sha256 : NULL,
+        .certificate_changed = session->certificate_changed,
+        .certificate_outside_validity = session->certificate_outside_validity,
     };
 }
 

@@ -7,6 +7,9 @@ final class NativeTileCard: NSStackView {
     let video: NativeGuestView?
     let status = NSTextField(labelWithString: "")
     let primary = NSButton()
+    let trustButton = NSButton(title: "Trust & Connect", target: nil, action: nil)
+    private let trustText = NSTextField(wrappingLabelWithString: "")
+    private let trustPanel = NSStackView()
     let focusButton = NSButton(title: "Focus", target: nil, action: nil)
     let sendClipboard = NSButton(title: "Send current Mac text", target: nil, action: nil)
     private let clipboardStatus = NSTextField(labelWithString: "Connecting clipboard…")
@@ -55,6 +58,19 @@ final class NativeTileCard: NSStackView {
         if let video {
             addArrangedSubview(video)
             video.widthAnchor.constraint(equalTo: widthAnchor, constant: -10).isActive = true
+            trustText.alignment = .center
+            trustPanel.orientation = .vertical
+            trustPanel.addArrangedSubview(trustText)
+            trustPanel.addArrangedSubview(trustButton)
+            trustPanel.translatesAutoresizingMaskIntoConstraints = false
+            video.addSubview(trustPanel)
+            NSLayoutConstraint.activate([
+                trustPanel.centerXAnchor.constraint(equalTo: video.centerXAnchor),
+                trustPanel.centerYAnchor.constraint(equalTo: video.centerYAnchor),
+                trustPanel.widthAnchor.constraint(equalTo: video.widthAnchor, constant: -16),
+                trustText.widthAnchor.constraint(equalTo: trustPanel.widthAnchor)
+            ])
+            trustPanel.isHidden = true
         }
         primary.title = "Connect"
         status.stringValue = "Disconnected"
@@ -74,6 +90,16 @@ final class NativeTileCard: NSStackView {
     }
 
     required init?(coder: NSCoder) { return nil }
+
+    func showTrustRequest(for profile: WorkspaceConfig.Tile) {
+        guard trustPanel.isHidden else { return }
+        trustText.stringValue = "Trust the desktop at \(profile.host ?? ""):\(profile.port ?? 3389)? Sheprdr will remember it for future connections."
+        trustPanel.isHidden = false
+        status.stringValue = "First connection"
+        primary.title = "Cancel"
+    }
+
+    func hideTrustRequest() { trustPanel.isHidden = true }
 
     func updateClipboard(state: String) {
         switch state {

@@ -139,7 +139,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let pending = old.map { WorkspaceProfile(tile: $0).fields.filter { $0.key != "label" } !=
                 WorkspaceProfile(tile: tile).fields.filter { $0.key != "label" } } ?? false
             card.updateProfile(tile, pendingReconnect: pending)
-            for (button, action) in [(card.primary, #selector(connectCard(_:))), (card.focusButton, #selector(selectCard(_:))),
+            for (button, action) in [(card.primary, #selector(connectCard(_:))), (card.trustButton, #selector(trustDesktop(_:))),
+                                     (card.focusButton, #selector(selectCard(_:))),
                                      (card.removeButton, #selector(removeCard(_:))), (card.sendClipboard, #selector(sendClipboard(_:)))] {
                 button.target = self
                 button.action = action
@@ -377,6 +378,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func connectCard(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let card = card(id) else { return }
         let tile = card.tile
+        if case .needsCertificateTrust = sessions[tile.id]?.status {
+            disconnect(tile.id)
+            return
+        }
         if connecting[tile.id] != nil || sessions[tile.id].map({ $0.status == .ready || $0.status == .connecting }) == true {
             disconnect(tile.id)
             return
@@ -391,13 +396,36 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard tile.kind == .rdp else { return }
         let credentials = rdpCredentials(for: tile)
         guard let credentials else { return }
+        startRDP(tile, in: card, credentials: credentials)
+    }
+
+    private func startRDP(_ tile: WorkspaceConfig.Tile, in card: NativeTileCard,
+                          credentials: (username: String?, password: String?)) {
         generation += 1
         let connection = RDPDesktopSession(
             tile: tile, generation: generation, username: credentials.username, password: credentials.password
         )
         if connection != nil { connectionProfiles[tile.id] = tile }
         sessions[tile.id] = connection
+        card.status.toolTip = nil
         card.status.stringValue = connection == nil ? "Unable to start connection." : "Connecting…"
+    }
+
+    @objc private func trustDesktop(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, let card = card(id),
+              let session = sessions[id] as? RDPDesktopSession,
+              case let .needsCertificateTrust(fingerprint) = session.status,
+              let original = connectionProfiles[id], let login = session.loginForTrustRetry else { return }
+        disconnect(id)
+        do {
+            let updated = try store.trustRDP(fingerprint, for: original)
+            applySettings(updated)
+            guard let tile = updated.tiles.first(where: { $0.id == id }) else { return }
+            startRDP(tile, in: card, credentials: login)
+        } catch {
+            card.status.stringValue = error.localizedDescription
+            card.status.toolTip = error.localizedDescription
+        }
     }
 
     private func disconnect(_ id: String) {
@@ -407,6 +435,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         connectionProfiles.removeValue(forKey: id)
         configureClipboard()
         if let card = cards.first(where: { $0.tile.id == id }) {
+            card.hideTrustRequest()
             card.updateProfile(card.tile, pendingReconnect: false)
             card.video?.clearFrame()
             card.hasLiveDesktop = false
@@ -420,6 +449,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let session = sessions[card.tile.id] else { continue }
             let status = session.status
             switch status {
+            case .needsCertificateTrust:
+                if let profile = connectionProfiles[card.tile.id] { card.showTrustRequest(for: profile) }
             case .connecting:
                 card.hasLiveDesktop = false
                 card.status.stringValue = "Connecting…"
@@ -441,6 +472,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 card.primary.title = "Reconnect"
                 if case let .failed(message) = status {
                     card.status.stringValue = message
+                    card.status.toolTip = message
                 } else {
                     card.status.stringValue = "Disconnected."
                 }

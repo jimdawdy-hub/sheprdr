@@ -23,6 +23,7 @@ final class RDPDesktopSession: NativeDesktopSession {
     }
 
     let target: DesktopInputTarget
+    private(set) var loginForTrustRetry: (username: String?, password: String?)?
     private var handle: Handle?
     private var lastRevision: UInt64 = 0
 
@@ -47,6 +48,7 @@ final class RDPDesktopSession: NativeDesktopSession {
         guard let pointer else { return nil }
         self.target = DesktopInputTarget(id: tile.id, generation: generation, transport: .rdp)
         self.handle = Handle(pointer)
+        if tile.certificateSHA256 == nil { loginForTrustRetry = (username, password) }
     }
 
     var status: NativeDesktopStatus {
@@ -54,8 +56,20 @@ final class RDPDesktopSession: NativeDesktopSession {
         let status = sheprdr_rdp_status(pointer)
         switch status.phase {
         case SHEPRDR_RDP_CONNECTING: return .connecting
-        case SHEPRDR_RDP_READY: return .ready
+        case SHEPRDR_RDP_READY:
+            loginForTrustRetry = nil
+            return .ready
         case SHEPRDR_RDP_FAILED:
+            let certificate = sheprdr_rdp_certificate_failure(pointer)
+            if certificate.certificate_changed {
+                return .failed("RDP certificate changed. Verify the change before resetting trust in VM Setup.")
+            }
+            if certificate.certificate_outside_validity {
+                return .failed("RDP certificate expired or not yet valid.")
+            }
+            if let fingerprint = certificate.first_use_sha256 {
+                return .needsCertificateTrust(String(cString: fingerprint))
+            }
             return status.protocol_error == 0 ? .disconnected : .failed(String(format: "RDP connection ended (0x%08X).", status.protocol_error))
         default: return .disconnected
         }
@@ -127,7 +141,10 @@ final class RDPDesktopSession: NativeDesktopSession {
         _ = sheprdr_rdp_sync_keys(pointer, capsLock ? 4 : 0)
     }
 
-    func disconnect() { handle = nil }
+    func disconnect() {
+        loginForTrustRetry = nil
+        handle = nil
+    }
 
     private func sendPointer(_ pointer: OpaquePointer, flags: UInt16, pixel: GuestPixel) {
         guard let x = UInt16(exactly: pixel.x), let y = UInt16(exactly: pixel.y) else { return }

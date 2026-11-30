@@ -25,7 +25,7 @@ On first launch, **VM Setup** opens with an empty workspace and portable default
 
 The first save creates `~/.config/sheprdr/config.toml`. For manual setup, copy the [portable starter](app/Sheprdr/Config/starter.toml) to that path and edit it. The [example configuration](config.example.toml) shows named RDP and Sunshine profiles, clipboard settings, and agent mappings. If you skip Setup, use **Add VM** or **Settings** in the sidebar at any time.
 
-For xrdp with a self-signed certificate, obtain the SHA-256 fingerprint through a trusted guest session before entering it in Setup. RDP passwords can be saved in macOS Keychain. Sunshine uses PIN pairing.
+On the first connection to a self-signed RDP desktop, click **Trust & Connect** if you recognize the address. Sheprdr remembers its certificate in the profile and reconnects automatically. If that certificate changes, Sheprdr blocks the connection. After confirming the guest was reinstalled or its certificate was replaced, use **Forget Certificate** in VM Setup, save, and reconnect. RDP passwords can be saved in macOS Keychain. Sunshine uses PIN pairing.
 
 To validate an existing file, run:
 

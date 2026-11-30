@@ -29,6 +29,22 @@ final class WorkspaceSettingsStore {
         try write { try Self.edit(profile, in: $0) }
     }
 
+    /// Enroll the identity seen by this connection, checking the destination again under the file lock.
+    func trustRDP(_ fingerprint: String, for original: WorkspaceConfig.Tile) throws -> WorkspaceConfig {
+        try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8))
+            guard original.kind == .rdp, original.certificateSHA256 == nil,
+                  let tile = current.tiles.first(where: { $0.id == original.id }), tile.kind == .rdp,
+                  tile.host == original.host, tile.port == original.port, tile.username == original.username,
+                  tile.certificateSHA256 == nil || tile.normalizedCertificateSHA256 == fingerprint else {
+                throw WorkspaceEditError.changed("RDP connection settings")
+            }
+            var profile = WorkspaceProfile(tile: tile)
+            profile.certificateSHA256 = fingerprint
+            return try Self.edit(profile, in: source)
+        }
+    }
+
     @discardableResult
     func save(zoomHotkey: String, macHotkey: String) throws -> WorkspaceConfig {
         let original = config.window

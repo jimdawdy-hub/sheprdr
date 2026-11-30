@@ -14,7 +14,8 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
     private let username = NSTextField()
     private let password = NSSecureTextField()
     private let remember = NSButton(checkboxWithTitle: "Save password in Keychain", target: nil, action: nil)
-    private let pin = NSTextField()
+    private let trustLabel = NSTextField(labelWithString: "")
+    private let forgetCertificate = NSButton()
     private let application = NSTextField()
     private let width = NSTextField()
     private let height = NSTextField()
@@ -67,12 +68,14 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         password.identifier = .init("vm.password")
         username.placeholderString = "Optional"
         password.placeholderString = "Optional, or enter when connecting"
-        pin.placeholderString = "Optional verified SHA-256 fingerprint"
-        pin.toolTip = "Compare this fingerprint with the certificate on the guest before saving it."
+        forgetCertificate.title = "Forget Certificate"
+        forgetCertificate.target = self
+        forgetCertificate.action = #selector(forgetTrust)
+        forgetCertificate.identifier = .init("vm.forgetCertificate")
         rdpRows = [
             form.row("RDP port", port), form.row("User name", username),
             form.row("Password", password), form.row("", remember),
-            form.row("Certificate pin", pin),
+            form.row("Server identity", NSStackView(views: [trustLabel, forgetCertificate])),
         ]
         pair.title = "Pair with Sunshine…"
         pair.target = self
@@ -101,7 +104,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         form.addArrangedSubview(actions)
         form.note("You may need additional credentials on the guest, or a Sunshine pairing PIN, when you connect.")
         form.full(status)
-        for field in [host, name, port, username, pin, application, width, height, fps, ssh, loginID, password] {
+        for field in [host, name, port, username, application, width, height, fps, ssh, loginID, password] {
             field.delegate = self
         }
     }
@@ -128,7 +131,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         username.stringValue = profile.username
         password.stringValue = ""
         remember.state = .off
-        pin.stringValue = profile.certificateSHA256
+        displayTrust()
         application.stringValue = profile.app
         width.stringValue = String(profile.width)
         height.stringValue = String(profile.height)
@@ -139,6 +142,21 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         sessionType.selectItem(at: typeIndex)
         service.selectItem(at: profile.kind == .moonlight ? 1 : 0)
         adjustProtocolRows()
+    }
+
+    private func displayTrust() {
+        let saved = !profile.certificateSHA256.isEmpty
+        trustLabel.stringValue = saved ? "Remembered" : "Checked when you connect"
+        trustLabel.toolTip = saved ? profile.certificateSHA256 : nil
+        forgetCertificate.isHidden = !saved
+    }
+
+    @objc private func forgetTrust() {
+        cancelTest()
+        lastCheck = nil
+        profile.certificateSHA256 = ""
+        displayTrust()
+        status.stringValue = "Save the profile to forget its certificate. Reconnect to trust the replacement."
     }
 
     private func adjustProtocolRows() {
@@ -198,7 +216,6 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         if value.kind == .rdp {
             value.port = try integer(port, name: "port", range: 1...65_535)
             value.username = username.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            value.certificateSHA256 = pin.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !password.stringValue.isEmpty && value.username.isEmpty {
                 throw SetupInputError(message: "Enter the user name for this password.")
             }

@@ -4,6 +4,24 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsTests {
+    @Test @MainActor func forgettingAnRDPCertificateRequiresSavingTheProfile() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try WorkspaceSettingsStore(url: url)
+        var profile = WorkspaceProfile(host: "guest.example")
+        profile.certificateSHA256 = String(repeating: "ab", count: 32)
+        _ = try store.save(profile: profile)
+        let settings = WorkspaceSettingsController(store: store) { _ in }
+        settings.showVMSetup(profileID: profile.id)
+        defer { settings.window.close() }
+        let root = try #require(settings.window.contentView)
+        let forget = try #require(root.findSettingsView("vm.forgetCertificate", type: NSButton.self))
+        forget.performClick(nil)
+        #expect(store.config.tiles.last?.certificateSHA256 == profile.certificateSHA256)
+        let save = try #require(root.findSettingsView("vm.save", type: NSButton.self))
+        save.performClick(nil)
+        #expect(try WorkspaceSettingsStore(url: url).config.tiles.last?.certificateSHA256 == nil)
+    }
     private func tile(_ hostname: String = "rdp.test") throws -> WorkspaceConfig.Tile {
         let json = ["id": "target", "kind": "rdp", "host": hostname, "port": 3389, "label": "Guest", "username": "user"] as [String: Any]
         return try JSONDecoder().decode(WorkspaceConfig.Tile.self, from: JSONSerialization.data(withJSONObject: json))

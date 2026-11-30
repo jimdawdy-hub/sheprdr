@@ -3,6 +3,23 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsStoreTests {
+    @Test func trustingAnRDPGuestRemembersOnlyTheApprovedEndpoint() throws {
+        try withConfig { url in
+            let store = try WorkspaceSettingsStore(url: url)
+            let initial = try store.save(profile: WorkspaceProfile(host: "first.example"))
+            let tile = try #require(initial.tiles.last)
+            let fingerprint = String(repeating: "ab", count: 32)
+            var edited = WorkspaceProfile(tile: tile)
+            edited.host = "second.example"
+            let other = try WorkspaceSettingsStore(url: url)
+            _ = try other.save(profile: edited)
+            #expect(throws: (any Error).self) { try store.trustRDP(fingerprint, for: tile) }
+            let second = try #require(other.config.tiles.last)
+            _ = try store.trustRDP(fingerprint, for: second)
+            #expect(try WorkspaceSettingsStore(url: url).config.tiles.last?.normalizedCertificateSHA256 == fingerprint)
+            #expect(throws: (any Error).self) { try other.trustRDP(String(repeating: "cd", count: 32), for: second) }
+        }
+    }
     private func withConfig(_ body: (URL) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -30,6 +30,11 @@ if(BUILD_TESTING)
     target_link_libraries(sheprdr_rdp_test PRIVATE sheprdr_rdp)
     add_test(NAME sheprdr_rdp_test COMMAND sheprdr_rdp_test)
     set_tests_properties(sheprdr_rdp_test PROPERTIES TIMEOUT 10)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    find_program(OPENSSL_TOOL openssl REQUIRED)
+    add_test(NAME sheprdr_rdp_certificate_test COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/certificate_peer.py" $<TARGET_FILE:sheprdr_rdp_test> "${OPENSSL_TOOL}")
+    set_tests_properties(sheprdr_rdp_certificate_test PROPERTIES TIMEOUT 20)
 
     add_executable(sheprdr_rdp_keyboard_test tests/keyboard_test.c)
     target_link_libraries(sheprdr_rdp_keyboard_test PRIVATE sheprdr_rdp winpr)
