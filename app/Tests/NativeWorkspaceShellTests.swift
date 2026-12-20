@@ -5,37 +5,64 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct NativeWorkspaceShellTests {
+    private final class ReadySession: NativeDesktopSession {
+        let target = DesktopInputTarget(id: "test", generation: 1, transport: .rdp)
+        let status = NativeDesktopStatus.ready
+        var presentations = 0
+        func present(in view: NativeGuestView) { presentations += 1 }
+        func paste(_ text: GuestPasteText, terminal: Bool) async throws {}
+        func key(_ code: UInt16, down: Bool, repeated: Bool) {}
+        func pointer(_ event: GuestPointerEvent) {}
+        func synchronizeKeys(capsLock: Bool) {}
+        func disconnect() {}
+    }
+
     @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
     func guestFramesFollowVisibility() async throws {
         try await withWorkspace { window in
             window.level = .floating
             window.orderFrontRegardless()
-            let clip = NSClipView(frame: NSRect(x: 0, y: 0, width: 80, height: 80))
-            window.contentView?.addSubview(clip)
-            let canvas = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
+            let content = try #require(window.contentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .rdp })
+            let clip = NSClipView(frame: NSRect(x: 0, y: 0, width: 350, height: 350))
+            content.addSubview(clip)
+            let canvas = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 350))
             clip.documentView = canvas
-            let view = NativeGuestView(frame: clip.bounds)
-            canvas.addSubview(view)
+            let tile = NativeTileCard(tile: card.tile)
+            tile.frame = clip.bounds
+            canvas.addSubview(tile)
+            tile.layoutSubtreeIfNeeded()
+            let video = try #require(tile.video)
             let context = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
                 bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-            view.presentRDP(try #require(context.makeImage()), revision: 1)
+            video.presentRDP(try #require(context.makeImage()), revision: 1)
             for _ in 0..<100 where !window.occlusionState.contains(.visible) {
                 try await Task.sleep(for: .milliseconds(20))
             }
             try #require(window.occlusionState.contains(.visible))
-            view.display()
-            let target = DesktopInputTarget(id: "test", generation: 1, transport: .rdp)
-            try #require(await view.frameSample(for: target) != nil)
-            clip.scroll(to: NSPoint(x: 100, y: 0))
-            try #require(!view.visibleRect.intersects(view.bounds))
-            #expect(await view.frameSample(for: target) == nil)
+            video.display()
+            let session = ReadySession()
+            try #require(await video.frameSample(for: session.target) != nil)
+            clip.scroll(to: NSPoint(x: 350, y: 0))
+            try #require(!video.visibleRect.intersects(video.bounds))
+            tile.showConnecting()
+            for _ in 0..<30 { tile.showReady(session) }
+            #expect(session.presentations == 0)
+            #expect(tile.primary.title == "Disconnect")
+            #expect(await video.frameSample(for: session.target) == nil)
             clip.scroll(to: .zero)
-            #expect(await view.frameSample(for: target) != nil)
+            tile.showReady(session)
+            #expect(session.presentations == 1)
+            #expect(await video.frameSample(for: session.target) != nil)
             canvas.isHidden = true
-            #expect(await view.frameSample(for: target) == nil)
+            tile.showReady(session)
+            #expect(session.presentations == 1)
             canvas.isHidden = false
-            view.removeFromSuperview()
-            #expect(await view.frameSample(for: target) == nil)
+            tile.removeFromSuperview()
+            tile.showReady(session)
+            #expect(session.presentations == 1)
         }
     }
 

@@ -67,6 +67,11 @@ final class MoonlightDesktopSession: NativeDesktopSession {
         }
     }
 
+    func setVideoPaused(_ paused: Bool) {
+        guard let pointer = handle?.pointer else { return }
+        sheprdr_moonlight_set_video_paused(pointer, paused)
+    }
+
     func present(in view: NativeGuestView) {
         guard let pointer = handle?.pointer else { return }
         let status = sheprdr_moonlight_status(pointer)

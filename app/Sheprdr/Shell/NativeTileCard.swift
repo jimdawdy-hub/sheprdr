@@ -119,6 +119,20 @@ final class NativeTileCard: NSStackView {
         primary.title = "Cancel"
     }
 
+    func showReady(_ session: any NativeDesktopSession) {
+        if let video {
+            let visible = video.isVisibleForPresentation
+            (session as? MoonlightDesktopSession)?.setVideoPaused(!visible)
+            if visible {
+                session.present(in: video)
+                hasLiveDesktop = video.hasFrame
+            }
+        }
+        let message = hasLiveDesktop ? "Connected" : "Waiting for desktop image…"
+        if status.stringValue != message { status.stringValue = message }
+        if primary.title != "Disconnect" { primary.title = "Disconnect" }
+    }
+
     func showEnded(_ result: NativeDesktopStatus) {
         needsRDPSignIn = result == .signInRequired
         primary.title = needsRDPSignIn ? "Sign In…" : "Reconnect"

@@ -25,7 +25,7 @@ struct SheprdrMoonlightSession {
     pthread_mutex_t lock;
     pthread_cond_t changed;
     pthread_t worker;
-    bool worker_created, stopping, finished, terminated, needs_keyframe;
+    bool worker_created, stopping, finished, terminated, needs_keyframe, video_paused;
     uint64_t generation;
     SERVER_INFORMATION server;
     STREAM_CONFIGURATION config;
@@ -91,14 +91,13 @@ static SheprdrMoonlightFrame *copy_decode_unit(PDECODE_UNIT unit, uint64_t gener
 static int video_frame(PDECODE_UNIT unit) {
     SheprdrMoonlightSession *stream = atomic_load(&active_stream);
     if (stream == NULL) return DR_OK;
-    const bool keyframe = unit->frameType == FRAME_TYPE_IDR;
-    SheprdrMoonlightFrame *frame = copy_decode_unit(unit, stream->generation);
     pthread_mutex_lock(&stream->lock);
-    if (stream->stopping || stream->terminated) {
+    if (stream->stopping || stream->terminated || stream->video_paused) {
         pthread_mutex_unlock(&stream->lock);
-        free(frame);
         return DR_OK;
     }
+    const bool keyframe = unit->frameType == FRAME_TYPE_IDR;
+    SheprdrMoonlightFrame *frame = copy_decode_unit(unit, stream->generation);
     if (frame == NULL || stream->frames_count >= frames_capacity ||
         frame->length > max_queue_bytes - stream->queued_bytes) {
         discard_frames(stream);
@@ -297,6 +296,16 @@ uint32_t sheprdr_moonlight_frame_sequence(const SheprdrMoonlightFrame *frame) { 
 
 static bool can_send(SheprdrMoonlightSession *stream) {
     return stream->status.phase == SHEPRDR_MOONLIGHT_READY && !stream->stopping && !stream->terminated;
+}
+
+void sheprdr_moonlight_set_video_paused(SheprdrMoonlightSession *stream, bool paused) {
+    pthread_mutex_lock(&stream->lock);
+    if (can_send(stream) && stream->video_paused != paused) {
+        stream->video_paused = paused;
+        if (paused) discard_frames(stream);
+        else LiRequestIdrFrame();
+    }
+    pthread_mutex_unlock(&stream->lock);
 }
 
 void sheprdr_moonlight_request_keyframe(SheprdrMoonlightSession *stream) {
