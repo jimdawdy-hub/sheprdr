@@ -85,6 +85,7 @@ enum NativeInputEffect: Equatable {
 struct NativeInputRouter {
     let zoom: NativeShortcut
     let mac: NativeShortcut
+    let clipboardMode: WorkspaceConfig.Clipboard.Mode
 
     static let moonlightDisconnect = NativeShortcut(modifiers: [.shift, .control, .option], key: 0x0c)
 
@@ -96,9 +97,10 @@ struct NativeInputRouter {
     private var sentButtons: Set<GuestButton> = []
     private var lastPixel: GuestPixel?
 
-    init(zoom: NativeShortcut, mac: NativeShortcut) {
+    init(zoom: NativeShortcut, mac: NativeShortcut, clipboardMode: WorkspaceConfig.Clipboard.Mode = .shared) {
         self.zoom = zoom
         self.mac = mac
+        self.clipboardMode = clipboardMode
     }
 
     mutating func focus(_ target: DesktopInputTarget?) -> [NativeInputEffect] {
@@ -211,7 +213,7 @@ struct NativeInputRouter {
         }
         if shortcut == zoom { return .zoom }
         if shortcut == mac { return .mac }
-        if let target, pasteKey {
+        if let target, pasteKey, clipboardMode != .disabled {
             if shortcut.modifiers == [.command] { return .paste(target) }
             if shortcut.modifiers == [.command, .shift] { return .paste(target, terminal: true) }
         }

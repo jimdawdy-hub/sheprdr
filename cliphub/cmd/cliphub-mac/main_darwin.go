@@ -41,7 +41,7 @@ func main() {
 func run(ctx context.Context, args []string, input io.Reader, output io.Writer) error {
 	flags := flag.NewFlagSet("cliphub-mac", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	mode := flags.String("mode", "focused", "")
+	mode := flags.String("mode", string(clipboard.Focused), "")
 	maxBytes := flags.Int("max-bytes", 1<<20, "")
 	local := flags.String("local", "", "")
 	var peers []peer
@@ -54,7 +54,7 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 		return nil
 	})
 	if flags.Parse(args) != nil || flags.NArg() != 0 || !clipboard.ValidOrigin(*local) ||
-		(*mode != string(clipboard.Focused) && *mode != string(clipboard.Shared)) ||
+		!clipboard.Mode(*mode).Valid() ||
 		len(peers) == 0 || len(peers) > 32 {
 		return errors.New("invalid clipboard helper configuration")
 	}

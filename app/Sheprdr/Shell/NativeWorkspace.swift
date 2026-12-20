@@ -46,7 +46,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             throw CompanionLaunchError.invalidConfig
         }
         self.config = config
-        self.router = NativeInputRouter(zoom: zoom, mac: mac)
+        self.router = NativeInputRouter(zoom: zoom, mac: mac, clipboardMode: config.clipboard.mode)
         self.rosterStream = CotalRosterStream(space: config.cotal.space)
         super.init()
     }
@@ -66,7 +66,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.fullScreenPrimary)
         let content = WorkspaceContentView()
-        content.focusedGuest = { [weak self] in self?.router.target }
+        content.focusedGuest = { [weak self] in self?.pasteTarget }
         content.onPaste = { [weak self] in self?.pasteToGuest($0, terminal: false) }
         window.contentView = content
         divider.boxType = .separator
@@ -190,11 +190,15 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func applySettings(_ updated: WorkspaceConfig) {
         clearInput()
+        if updated.clipboard.mode == .disabled && config.clipboard.mode != .disabled {
+            for session in sessions.values { session.revokeClipboardOffer() }
+            for card in cards { card.showPasteError(nil) }
+        }
         let changedMesh = updated.cotal.executable != config.cotal.executable || updated.cotal.space != config.cotal.space
         config = updated
         if let zoom = NativeKeyboard.shortcut(from: updated.window.zoomHotkey),
            let mac = NativeKeyboard.shortcut(from: updated.window.macHotkey) {
-            router = NativeInputRouter(zoom: zoom, mac: mac)
+            router = NativeInputRouter(zoom: zoom, mac: mac, clipboardMode: updated.clipboard.mode)
         }
         if changedMesh {
             watch?.stop()
@@ -208,6 +212,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func configureClipboard() {
         let active = cards.filter { !removed.contains($0.tile.id) }.map { connectionProfiles[$0.tile.id] ?? $0.tile }
+        for card in cards {
+            let profile = connectionProfiles[card.tile.id] ?? card.tile
+            card.showClipboardControls(config.clipboard.mode != .disabled && profile.sshTarget != nil)
+        }
         let next = NativeClipboardController(config: config, profiles: active) { [weak self] status in
             guard let id = status.target else { return }
             self?.card(id)?.updateClipboard(state: status.state)
@@ -388,8 +396,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pendingPaste = nil
     }
 
+    private var pasteTarget: DesktopInputTarget? {
+        config.clipboard.mode == .disabled ? nil : router.target
+    }
+
     private func pasteToGuest(_ target: DesktopInputTarget, terminal: Bool) {
-        guard target == router.target, let session = sessions[target.id], session.target == target,
+        guard target == pasteTarget, let session = sessions[target.id], session.target == target,
               session.status == .ready, let card = card(target.id) else { return }
         guard pendingPaste == nil else {
             card.showPasteError("A paste is already in progress.")
@@ -754,8 +766,14 @@ extension NativeWorkspace {
         }
         let help = submenu("Help")
         help.addItem(withTitle: "Sheprdr Help", action: #selector(showHelp), keyEquivalent: "").target = self
+        help.addItem(withTitle: "Clipboard Help", action: #selector(showClipboardHelp), keyEquivalent: "").target = self
         NSApp.mainMenu = main
         NSApp.helpMenu = help
+    }
+
+    @objc private func showClipboardHelp() {
+        clearInput()
+        settings.showClipboardHelp()
     }
 
     @objc private func showHelp() {
@@ -767,7 +785,8 @@ extension NativeWorkspace {
         Overview / Zoom (\(config.window.zoomHotkey.displayString)) expands the selected desktop.
         Return to Mac (\(config.window.macHotkey.displayString)) minimizes the workspace. Restore it from the Dock and click Focus to resume typing.
         Remove detaches a guest for this run. Use Add Back in the sidebar to restore the tile.
-        Open Settings to set up VMs, test a connection, or edit keybindings. Shift–Control–Option–Q detaches a focused Moonlight stream.
+        Open Settings to set up VMs, edit keybindings, or choose a clipboard mode. See Help → Clipboard Help for copy and paste shortcuts and guest-to-guest sharing.
+        Shift–Control–Option–Q detaches a focused Moonlight stream.
         """
         alert.runModal()
     }

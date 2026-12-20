@@ -35,6 +35,9 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     private let zoom = NSTextField()
     private let toMac = NSTextField()
     private let keyStatus = NSTextField(wrappingLabelWithString: "")
+    private let clipboardStatus = NSTextField(wrappingLabelWithString: "")
+    private var clipboardButtons: [(mode: WorkspaceConfig.Clipboard.Mode, button: NSButton)] = []
+    private lazy var clipboardHelp = ClipboardHelp.makeWindow()
     private var editor: WorkspaceSettingsProfileEditor?
     private var transient = PendingRDPLogins()
 
@@ -86,9 +89,63 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         present(tab: 1, title: "Keybindings", body: form)
     }
 
+    func showClipboard() {
+        editor?.stop()
+        editor = nil
+        let form = SettingsForm()
+        let choices: [(WorkspaceConfig.Clipboard.Mode, String, String)] = [
+            (.shared, "Shared", "Share new text between the Mac and all guests with a connected clipboard helper, including guest to guest."),
+            (.macToGuest, "Mac → Guest", "Send new Mac text to guests with a connected helper. Text copied in a guest stays there."),
+            (.disabled, "None (disabled)", "Keep each clipboard separate. Copy and paste still work within each desktop."),
+        ]
+        clipboardButtons = choices.map { mode, title, detail in
+            let button = NSButton(radioButtonWithTitle: title, target: self, action: #selector(changeClipboardMode(_:)))
+            button.identifier = .init("clipboard." + mode.rawValue)
+            button.setAccessibilityHelp(detail)
+            form.addArrangedSubview(button)
+            form.note(detail)
+            return (mode, button)
+        }
+        refreshClipboardSelection()
+        form.full(clipboardStatus)
+        if !store.config.tiles.contains(where: { $0.sshTarget != nil }) {
+            form.note("No guest has Clipboard SSH configured. You can still paste Mac text directly into a focused guest in Shared or Mac → Guest mode.")
+        }
+        form.addArrangedSubview(NSButton(title: "Clipboard Help", target: self, action: #selector(showClipboardHelp)))
+        form.note("Many Linux terminals use Ctrl–Shift–C to copy and Ctrl–Shift–V to paste. Use ⌘–Shift–C or ⌘–Shift–V where your app lists them. To paste Mac text into a guest, press ⌘–V, or ⌘–Shift–V for an RDP terminal.")
+        present(tab: 2, title: "Clipboard", body: form)
+    }
+
+    private func refreshClipboardSelection() {
+        let mode = store.config.clipboard.mode
+        for choice in clipboardButtons {
+            choice.button.state = choice.mode == mode ? .on : .off
+        }
+        clipboardStatus.stringValue = mode == .focused
+            ? "Your existing profile shares only with the focused guest. Choose a mode above to change it."
+            : ""
+        clipboardStatus.isHidden = clipboardStatus.stringValue.isEmpty
+    }
+
+    @objc private func changeClipboardMode(_ sender: NSButton) {
+        guard let mode = clipboardButtons.first(where: { $0.button === sender })?.mode else { return }
+        do {
+            let updated = try store.save(clipboardMode: mode)
+            refreshClipboardSelection()
+            onSave(updated)
+        } catch {
+            refreshClipboardSelection()
+            clipboardStatus.stringValue = error.localizedDescription
+            clipboardStatus.isHidden = false
+        }
+    }
+
+    @objc func showClipboardHelp() { clipboardHelp.makeKeyAndOrderFront(nil) }
+
     private func present(tab: Int, title: String, body: SettingsForm) {
-        let tabs = NSSegmentedControl(labels: ["VM Setup", "Keybindings"], trackingMode: .selectOne,
+        let tabs = NSSegmentedControl(labels: ["VM Setup", "Keybindings", "Clipboard"], trackingMode: .selectOne,
                                      target: self, action: #selector(switchTab(_:)))
+        tabs.identifier = .init("settings.tabs")
         tabs.selectedSegment = tab
         let done = NSButton(title: "Done", target: self, action: #selector(closeWindow))
         let header = NSStackView(views: [tabs, NSView(), done])
@@ -107,7 +164,12 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     }
 
     @objc private func switchTab(_ tabs: NSSegmentedControl) {
-        if tabs.selectedSegment == 0 { showVMSetup() } else { showKeybindings() }
+        switch tabs.selectedSegment {
+        case 0: showVMSetup()
+        case 1: showKeybindings()
+        case 2: showClipboard()
+        default: break
+        }
     }
 
     @objc private func saveKeys() {
@@ -127,7 +189,7 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     }
 }
 
-/// A native, scrollable form shared by the two Settings pages.
+/// A native, scrollable form shared by Settings and Help.
 @MainActor
 final class SettingsForm: NSStackView {
     init() {

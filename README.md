@@ -2,7 +2,7 @@
 
 Sheprdr puts your RDP and Sunshine desktops in one Intel Mac window alongside your Cotal roster. You can zoom a desktop, send it keyboard and pointer input, and share text with its clipboard. One Sunshine desktop can stream at a time.
 
-**v.0.0.1** is the first private alpha. It was tested on an Intel Mac running macOS 14.8.7 with two KDE xrdp sessions and an Omarchy Sunshine session. [Release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.0.1) · [Mac acceptance](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)
+**[v.0.0.2](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.0.2)** is an Intel Mac source prerelease. It pauses rendering for hidden desktops and adds clipboard controls. See the [changelog](CHANGELOG.md) for changes since the first alpha.
 
 ## Install on the Mac
 
@@ -41,12 +41,21 @@ To try a separate file, run `app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --nat
 - Click the guest picture, its **Focus** button, or a mapped Cotal card to send input to that desktop. Roster cards show the last known state during an observer outage and refresh after reconnection.
 - **Remove** disconnects a viewer and frees its tile for this run. **Add Back** restores it. All saved profiles appear at the next launch.
 - **Return to Mac** minimizes Sheprdr and releases guest input. Restore the window to see the same live sessions. Click a guest or **Focus** to resume typing.
+- Hidden desktops stay connected. Sheprdr pauses drawing when a tile is out of view or the window is minimized or fully covered. When you return, RDP shows its latest image and Moonlight requests a fresh keyframe.
 - **View** offers fullscreen and overview/zoom. **Settings → Keybindings** edits the zoom and Return to Mac shortcuts. The defaults are **Control–Option–Shift–Z** and **Control–Option–Shift–M**. **Shift–Control–Option–Q** detaches a focused Moonlight stream.
 - The sidebar shows mesh health independently of agent activity. Explicit agent mappings take precedence. Unmapped `mac-*` agents and Spark appear in **Mac Workspace**. Other unmatched names appear in **Unassigned**.
 
 ### Paste from the Mac
 
+Open **Settings → Clipboard** to change modes. The change applies immediately and is saved for the next launch.
+
+- **Shared** (default for new workspaces) shares new plain text between the Mac and all guests with connected clipboard helpers. To copy between guests, copy in the first, focus the second and use its native paste shortcut.
+- **Mac → Guest** sends new Mac copies to all connected helpers. Copies made inside a guest stay there.
+- **None (disabled)** stops automatic sharing and pasting Mac text into guests. Local copy and paste still work within each desktop.
+
 Copy plain text, click the connected desktop or its **Focus** button, then press **Command–V** or choose **Edit → Paste**. You can copy before selecting the desktop. This works with the default profile and requires no SSH setup. In an RDP terminal that uses Control–Shift–V, press **Command–Shift–V**. Use the guest’s own paste shortcut to paste its existing clipboard.
+
+Most Linux and Windows apps use **Ctrl–C / Ctrl–V**. Many Linux terminals use **Ctrl–Shift–C / Ctrl–Shift–V**. See **Help → Clipboard Help** for shortcut examples and guest setup.
 
 RDP uses its clipboard channel for this action and needs clipboard redirection enabled on the server. Sunshine receives the text through Moonlight’s text input. The workspace clipboard byte limit applies to both.
 
@@ -69,9 +78,9 @@ printf '%s\n' "$XDG_SESSION_ID"
 
 Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the host or SSH alias configured on the Mac. The app uses the Mac's SSH identities and known-host verification. If you omit the login ID, the relay requires exactly one matching live owner.
 
-- `focused` shares newly copied text between the Mac and the focused guest.
+- Existing profiles with `mode = "focused"` keep sharing only between the Mac and the focused guest until you select a mode in Settings.
 - **Send current Mac text** sends a copy made before selecting the guest.
-- `shared` passes new text among all configured clipboard peers. Choose this explicitly in `[clipboard]`.
+- The three Settings choices are stored as `shared`, `mac_to_guest`, and `none` under `[clipboard]`.
 - Clipboard transfers support UTF-8 plain text up to the configured `max_bytes` limit of at most 1 MiB.
 
 ## Known issues and limits

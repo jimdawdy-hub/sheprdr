@@ -138,7 +138,7 @@ func (e *engine) handle(next event) {
 		return
 	}
 	if next.link != nil {
-		if e.focus.mode == clipboard.Shared {
+		if e.focus.mode != clipboard.Focused {
 			e.pollMac()
 		}
 		if previous, exists := e.links[next.guest]; exists {
@@ -269,7 +269,7 @@ func (e *engine) deliver(deliveries []clipboard.Delivery, explicit bool) {
 			}
 			continue
 		}
-		if explicit || e.focus.GuestLease(delivery.Target) != 0 {
+		if explicit || e.focus.mode == clipboard.MacToGuest || e.focus.GuestLease(delivery.Target) != 0 {
 			if e.write(delivery.Target, delivery.Packet()) && explicit {
 				e.post(delivery.Target, "sent")
 			}

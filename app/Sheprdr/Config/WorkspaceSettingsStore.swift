@@ -58,6 +58,18 @@ final class WorkspaceSettingsStore {
     }
 
     @discardableResult
+    func save(clipboardMode: WorkspaceConfig.Clipboard.Mode) throws -> WorkspaceConfig {
+        let original = config.clipboard.mode
+        return try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8)).clipboard.mode
+            guard current == original || current == clipboardMode else { throw WorkspaceEditError.changed("Clipboard mode") }
+            return try SettingsTOML.update(source, section: .clipboard,
+                                           before: ["mode": tomlString(current.rawValue)],
+                                           after: ["mode": tomlString(clipboardMode.rawValue)])
+        }
+    }
+
+    @discardableResult
     func save(zoomHotkey: String, macHotkey: String) throws -> WorkspaceConfig {
         let original = config.window
         return try write { source in

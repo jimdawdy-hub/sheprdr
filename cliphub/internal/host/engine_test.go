@@ -113,6 +113,34 @@ func TestHostEngineRoutesRealFramesAcrossTwoFocusedGuestLinks(t *testing.T) {
 	}
 }
 
+func TestOneWayHostDeliversNewMacCopiesToReceiveOnlyGuest(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	board := &testBoard{sample: Sample{Revision: 1, Text: "before connection", PlainText: true}, writes: make(chan string, 2)}
+	guest := &testGuest{changes: make(chan linuxclip.Change, 2), writes: make(chan string, 2)}
+	connect := func(ctx context.Context, id string) (Link, error) {
+		host, peer := net.Pipe()
+		go remote.Serve(ctx, peer, guest, id, 1024)
+		return host, nil
+	}
+	statuses := make(chan Status, 4)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, clipboard.MacToGuest, 1024, "mac", []string{"vm100"}, board,
+			connect, nil, func(status Status) { statuses <- status })
+	}()
+	defer func() { cancel(); <-done }()
+	awaitStatus(t, ctx, statuses, "connected", "vm100")
+	board.userCopy("new Mac text")
+	awaitText(t, ctx, guest.writes, "new Mac text")
+	guest.changes <- linuxclip.Change{}
+	guest.changes <- linuxclip.Change{Text: "guest text", PlainText: true}
+	select {
+	case <-board.writes:
+		t.Fatal("one-way sharing replaced the Mac clipboard")
+	case <-time.After(2 * pasteboardInterval):
+	}
+}
+
 func awaitStatus(t *testing.T, ctx context.Context, statuses <-chan Status, state, target string) {
 	t.Helper()
 	for {

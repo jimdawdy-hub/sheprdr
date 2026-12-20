@@ -4,7 +4,7 @@ zoom_hotkey = "ctrl+opt+shift+z"
 mac_hotkey = "ctrl+opt+shift+m"
 
 [clipboard]
-mode = "focused"
+mode = "shared"
 max_bytes = 1048576
 
 [cotal]

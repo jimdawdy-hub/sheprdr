@@ -60,7 +60,22 @@ struct WorkspaceConfig: Decodable {
     }
 
     struct Clipboard: Decodable {
-        let mode: String
+        enum Mode: String, Decodable {
+            case shared
+            case macToGuest = "mac_to_guest"
+            case disabled = "none"
+            case focused // Preserve existing profiles until the user chooses a new mode.
+
+            init(from decoder: Decoder) throws {
+                let value = try decoder.singleValueContainer().decode(String.self)
+                guard let mode = Self(rawValue: value) else {
+                    throw InvalidSetting("clipboard.mode", "must be shared, mac_to_guest, none, or focused (legacy).")
+                }
+                self = mode
+            }
+        }
+
+        let mode: Mode
         let maxBytes: Int
 
         enum CodingKeys: String, CodingKey {
@@ -246,9 +261,6 @@ struct WorkspaceConfig: Decodable {
             for (field, key) in hotkeys where key.modifiers == ["shift", "ctrl", "opt"] && key.key == "q" {
                 throw InvalidSetting(field, "is reserved for disconnecting a focused Moonlight stream.")
             }
-        }
-        guard ["focused", "shared"].contains(clipboard.mode) else {
-            throw InvalidSetting("clipboard.mode", "must be focused or shared.")
         }
         guard (1...1_048_576).contains(clipboard.maxBytes) else {
             throw InvalidSetting("clipboard.max_bytes", "must be in 1...1048576.")

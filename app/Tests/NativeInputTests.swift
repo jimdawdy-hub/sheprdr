@@ -15,11 +15,26 @@ private let keyM: UInt16 = 0x2e
 private let keyQ: UInt16 = 0x0c
 private let keyZ: UInt16 = 0x06
 
-private func makeRouter() -> NativeInputRouter {
+private func makeRouter(clipboardMode: WorkspaceConfig.Clipboard.Mode = .shared) -> NativeInputRouter {
     NativeInputRouter(
         zoom: NativeShortcut(modifiers: [.control, .option, .shift], key: keyZ),
-        mac: NativeShortcut(modifiers: [.control, .option, .shift], key: keyM)
+        mac: NativeShortcut(modifiers: [.control, .option, .shift], key: keyM),
+        clipboardMode: clipboardMode
     )
+}
+
+@Test func disabledClipboardLeavesPasteChordsToTheGuest() {
+    let v: UInt16 = 0x09
+    for modifier in [leftCommand, leftControl] {
+        var router = makeRouter(clipboardMode: .disabled)
+        _ = router.focus(desktop)
+        _ = router.modifier(code: modifier, down: true)
+        _ = router.modifier(code: leftShift, down: true)
+        let effects = router.key(code: v, down: true)
+        #expect(effects.contains(.key(desktop, v, down: true, repeat: false)))
+        #expect(!effects.contains(.paste(desktop, terminal: true)))
+        #expect(effects.contains(.key(desktop, modifier, down: true, repeat: false)))
+    }
 }
 
 @Test func macPasteUsesOnlyTheFocusedConnectionAndSwallowsTheChord() {
