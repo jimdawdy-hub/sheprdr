@@ -5,6 +5,67 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct NativeWorkspaceShellTests {
+    private final class ReadySession: NativeDesktopSession {
+        let target = DesktopInputTarget(id: "test", generation: 1, transport: .rdp)
+        let status = NativeDesktopStatus.ready
+        var presentations = 0
+        func present(in view: NativeGuestView) { presentations += 1 }
+        func paste(_ text: GuestPasteText, terminal: Bool) async throws {}
+        func key(_ code: UInt16, down: Bool, repeated: Bool) {}
+        func pointer(_ event: GuestPointerEvent) {}
+        func synchronizeKeys(capsLock: Bool) {}
+        func disconnect() {}
+    }
+
+    @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
+    func guestFramesFollowVisibility() async throws {
+        try await withWorkspace { window in
+            window.level = .floating
+            window.orderFrontRegardless()
+            let content = try #require(window.contentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .rdp })
+            let clip = NSClipView(frame: NSRect(x: 0, y: 0, width: 350, height: 350))
+            content.addSubview(clip)
+            let canvas = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 350))
+            clip.documentView = canvas
+            let tile = NativeTileCard(tile: card.tile)
+            tile.frame = clip.bounds
+            canvas.addSubview(tile)
+            tile.layoutSubtreeIfNeeded()
+            let video = try #require(tile.video)
+            let context = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            video.presentRDP(try #require(context.makeImage()), revision: 1)
+            for _ in 0..<100 where !window.occlusionState.contains(.visible) {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(window.occlusionState.contains(.visible))
+            video.display()
+            let session = ReadySession()
+            try #require(await video.frameSample(for: session.target) != nil)
+            clip.scroll(to: NSPoint(x: 350, y: 0))
+            try #require(!video.visibleRect.intersects(video.bounds))
+            tile.showConnecting()
+            for _ in 0..<30 { tile.showReady(session) }
+            #expect(session.presentations == 0)
+            #expect(tile.primary.title == "Disconnect")
+            #expect(await video.frameSample(for: session.target) == nil)
+            clip.scroll(to: .zero)
+            tile.showReady(session)
+            #expect(session.presentations == 1)
+            #expect(await video.frameSample(for: session.target) != nil)
+            canvas.isHidden = true
+            tile.showReady(session)
+            #expect(session.presentations == 1)
+            canvas.isHidden = false
+            tile.removeFromSuperview()
+            tile.showReady(session)
+            #expect(session.presentations == 1)
+        }
+    }
+
     @Test func guestPasteChecksUtf8LimitAndEncodesRDPUnicodeText() throws {
         let sample = "é\r\n🖥\rB\n"
         let value = try GuestPasteText(sample, limit: sample.utf8.count)

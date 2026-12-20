@@ -532,10 +532,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 card.hasLiveDesktop = false
                 card.showConnecting()
             case .ready:
-                if let video = card.video { session.present(in: video) }
-                card.hasLiveDesktop = card.video?.hasFrame == true
-                card.status.stringValue = card.hasLiveDesktop ? "Connected" : "Waiting for desktop image…"
-                card.primary.title = "Disconnect"
+                card.showReady(session)
             case .disconnected, .failed, .signInRequired:
                 if router.target == session.target { clearInput() }
                 sessions.removeValue(forKey: card.tile.id)

@@ -18,6 +18,11 @@ final class NativeGuestView: NSView {
         return video
     }()
 
+    var isVisibleForPresentation: Bool {
+        guard let window, window.isVisible, !window.isMiniaturized else { return false }
+        return window.occlusionState.contains(.visible) && !isHiddenOrHasHiddenAncestor && visibleRect.intersects(bounds)
+    }
+
     var hasFrame: Bool {
         if rdpFrame != nil { return true }
         guard streamSize != nil else { return false }
@@ -104,7 +109,7 @@ final class NativeGuestView: NSView {
     }
 
     func frameSample(for target: DesktopInputTarget) async -> NativeFrameSample? {
-        guard let window, window.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor else { return nil }
+        guard let window, isVisibleForPresentation else { return nil }
         switch target.transport {
         case .rdp:
             guard let image = rdpFrame?.image, rdpStatistics.drawn > 0 else { return nil }
@@ -118,8 +123,7 @@ final class NativeGuestView: NSView {
                 renderStatistics = MoonlightRenderStatistics(frames: metrics.totalNumberOfFrames,
                                                             dropped: metrics.numberOfDroppedFrames)
             }
-            guard rendererEpoch == epoch, self.window === window,
-                  window.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor else { return nil }
+            guard rendererEpoch == epoch, self.window === window, isVisibleForPresentation else { return nil }
             return NativeFrameSample(tile: target.id, generation: target.generation, width: streamSize.width,
                                      height: streamSize.height, moonlight: moonlightStatistics, rendererEpoch: epoch,
                                      renderer: renderStatistics)
