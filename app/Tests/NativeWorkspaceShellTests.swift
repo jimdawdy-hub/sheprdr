@@ -5,6 +5,40 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct NativeWorkspaceShellTests {
+    @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
+    func guestFramesFollowVisibility() async throws {
+        try await withWorkspace { window in
+            window.level = .floating
+            window.orderFrontRegardless()
+            let clip = NSClipView(frame: NSRect(x: 0, y: 0, width: 80, height: 80))
+            window.contentView?.addSubview(clip)
+            let canvas = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
+            clip.documentView = canvas
+            let view = NativeGuestView(frame: clip.bounds)
+            canvas.addSubview(view)
+            let context = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            view.presentRDP(try #require(context.makeImage()), revision: 1)
+            for _ in 0..<100 where !window.occlusionState.contains(.visible) {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(window.occlusionState.contains(.visible))
+            view.display()
+            let target = DesktopInputTarget(id: "test", generation: 1, transport: .rdp)
+            try #require(await view.frameSample(for: target) != nil)
+            clip.scroll(to: NSPoint(x: 100, y: 0))
+            try #require(!view.visibleRect.intersects(view.bounds))
+            #expect(await view.frameSample(for: target) == nil)
+            clip.scroll(to: .zero)
+            #expect(await view.frameSample(for: target) != nil)
+            canvas.isHidden = true
+            #expect(await view.frameSample(for: target) == nil)
+            canvas.isHidden = false
+            view.removeFromSuperview()
+            #expect(await view.frameSample(for: target) == nil)
+        }
+    }
+
     @Test func guestPasteChecksUtf8LimitAndEncodesRDPUnicodeText() throws {
         let sample = "é\r\n🖥\rB\n"
         let value = try GuestPasteText(sample, limit: sample.utf8.count)
