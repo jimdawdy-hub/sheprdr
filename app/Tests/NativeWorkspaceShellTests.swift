@@ -14,6 +14,7 @@ struct NativeWorkspaceShellTests {
         func key(_ code: UInt16, down: Bool, repeated: Bool) {}
         func pointer(_ event: GuestPointerEvent) {}
         func synchronizeKeys(capsLock: Bool) {}
+        func revokeClipboardOffer() {}
         func disconnect() {}
     }
 
@@ -63,6 +64,32 @@ struct NativeWorkspaceShellTests {
             tile.removeFromSuperview()
             tile.showReady(session)
             #expect(session.presentations == 1)
+        }
+    }
+
+    @Test func clipboardHelpMenuOpensAScrollablePage() async throws {
+        try await withWorkspace { _ in
+            let help = try #require(NSApp.helpMenu)
+            let item = try #require(help.item(withTitle: "Clipboard Help"))
+            help.performActionForItem(at: help.index(of: item))
+            let page = try #require(NSApp.windows.first { $0.title == "Clipboard Help" })
+            defer { page.close() }
+            #expect((page.contentView as? NSScrollView)?.documentView != nil)
+        }
+    }
+
+    @Test func disabledClipboardDoesNotStartTheHelperEvenForConfiguredGuests() throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("config.example.toml")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        for mode in ["shared", "mac_to_guest", "focused", "none"] {
+            let config = try WorkspaceConfig.load(Data(text.replacingOccurrences(of: "mode = \"shared\"", with: "mode = \"\(mode)\"").utf8))
+            let controller = NativeClipboardController(config: config, profiles: config.tiles) { _ in }
+            if mode == "none" {
+                #expect(controller == nil)
+            } else {
+                #expect(controller?.arguments.prefix(2) == ["--mode", mode])
+            }
         }
     }
 

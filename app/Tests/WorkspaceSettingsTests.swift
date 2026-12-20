@@ -41,6 +41,32 @@ struct WorkspaceSettingsTests {
 }
 
 extension WorkspaceSettingsTests {
+    @Test @MainActor func clipboardTabAppliesAllThreeModesAndPersistsOnlyTheMode() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = WorkspaceSettingsStore.starter.replacingOccurrences(of: "max_bytes = 1048576", with: "max_bytes = 321 # keep")
+        try source.write(to: url, atomically: true, encoding: .utf8)
+        let store = try WorkspaceSettingsStore(url: url)
+        var saves = 0
+        let settings = WorkspaceSettingsController(store: store) { _ in saves += 1 }
+        settings.showKeybindings()
+        defer { settings.window.close() }
+        let tabs = try #require(settings.window.contentView?.findSettingsView("settings.tabs", type: NSSegmentedControl.self))
+        #expect((0..<tabs.segmentCount).map { tabs.label(forSegment: $0) } == ["VM Setup", "Keybindings", "Clipboard"])
+        tabs.selectedSegment = 2
+        _ = tabs.sendAction(tabs.action, to: tabs.target)
+        let root = try #require(settings.window.contentView)
+        let shared = try #require(root.findSettingsView("clipboard.shared", type: NSButton.self))
+        #expect(shared.state == .on)
+        for mode in ["mac_to_guest", "none", "shared"] {
+            let choice = try #require(root.findSettingsView("clipboard.\(mode)", type: NSButton.self))
+            choice.performClick(nil)
+            #expect(choice.state == .on)
+            #expect(try String(contentsOf: url, encoding: .utf8) == source.replacingOccurrences(of: "mode = \"shared\"", with: "mode = \"\(mode)\""))
+        }
+        #expect(saves == 3)
+    }
+
     @Test @MainActor func anOfflineProfileSavedInSetupReloadsWithoutItsPassword() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let url = directory.appendingPathComponent("config.toml")

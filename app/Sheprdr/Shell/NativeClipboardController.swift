@@ -30,6 +30,7 @@ final class NativeClipboardController {
     private var running = false
 
     init?(config: WorkspaceConfig, profiles: [WorkspaceConfig.Tile], onStatus: @escaping (ClipboardHelperStatus) -> Void) {
+        guard config.clipboard.mode != .disabled else { return nil }
         let configuredPeers = profiles.compactMap { tile -> Peer? in
             guard let target = tile.sshTarget, tile.kind != .macAnchor else { return nil }
             return Peer(id: tile.id, target: target, kind: tile.effectiveSessionType,
@@ -39,7 +40,7 @@ final class NativeClipboardController {
         let env = ProcessInfo.processInfo.environment
         let packaged = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("cliphub-mac")
         guard let executable = env["SHEPRDR_CLIPHUB_MAC"].map({ URL(fileURLWithPath: $0) }) ?? packaged else { return nil }
-        var arguments = ["--mode", config.clipboard.mode, "--max-bytes", String(config.clipboard.maxBytes), "--local", local.id]
+        var arguments = ["--mode", config.clipboard.mode.rawValue, "--max-bytes", String(config.clipboard.maxBytes), "--local", local.id]
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         for peer in configuredPeers {

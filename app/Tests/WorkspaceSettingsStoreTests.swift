@@ -3,6 +3,19 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsStoreTests {
+    @Test func existingFocusedProfileKeepsItsModeAndConcurrentClipboardChoicesAreRespected() throws {
+        try withConfig { url in
+            let old = WorkspaceSettingsStore.starter.replacingOccurrences(of: "mode = \"shared\"", with: "mode = 'focused' # original")
+            try old.write(to: url, atomically: true, encoding: .utf8)
+            let first = try WorkspaceSettingsStore(url: url)
+            let second = try WorkspaceSettingsStore(url: url)
+            #expect(first.config.clipboard.mode == .focused)
+            _ = try first.save(clipboardMode: .disabled)
+            #expect(throws: WorkspaceEditError.self) { try second.save(clipboardMode: .shared) }
+            #expect(try String(contentsOf: url, encoding: .utf8) == old.replacingOccurrences(of: "'focused'", with: "\"none\""))
+        }
+    }
+
     @Test func rememberingCorrectedLoginKeepsTheAccountBoundToItsDesktop() throws {
         try withConfig { url in
             let store = try WorkspaceSettingsStore(url: url)

@@ -46,6 +46,22 @@ func TestFocusedRoutingThroughClipboardWire(t *testing.T) {
 	}
 }
 
+func TestMacToGuestDeliversMacCopiesWithoutGrantingGuestsReadAccess(t *testing.T) {
+	router := connectedRouter(t, Mode("mac_to_guest"))
+	router.SetFocus("vm100")
+	lease := router.Lease("mac")
+	if lease == 0 || router.Lease("vm100") != 0 || router.Lease("vm104") != 0 {
+		t.Fatal("only the Mac should be authorized to publish clipboard text")
+	}
+	copies := route(t, router, Update{"mac", SessionID{1}, 1, lease, "hello"})
+	if len(copies) != 2 || copies[0].Target != "vm100" || copies[1].Target != "vm104" {
+		t.Fatalf("wrong destinations for Mac copy: %+v", copies)
+	}
+	if got := route(t, router, Update{"vm100", SessionID{2}, 1, lease, "guest"}); len(got) != 0 {
+		t.Fatal("guest copy escaped one-way mode")
+	}
+}
+
 func TestFocusChangeCancelsPendingRoutesAndRejectsAnOldLease(t *testing.T) {
 	router := connectedRouter(t, Focused)
 	router.SetFocus("vm100")

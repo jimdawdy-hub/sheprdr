@@ -71,7 +71,7 @@ struct WorkspaceConfigTests {
         InvalidSetting("kind = \"mac_anchor\"", "kind = \"mac_anchor\"\nclipboard_session = \"local\"", "tiles[mac].clipboard_session"),
         InvalidSetting("codec = \"h264\"", "codec = \"unknown\"", "tiles[omarchy].codec"),
         InvalidSetting("fps = 30", "fps = 0", "tiles[omarchy].fps"),
-        InvalidSetting("mode = \"focused\"", "mode = \"invalid\"", "clipboard.mode"),
+        InvalidSetting("mode = \"shared\"", "mode = \"invalid\"", "clipboard.mode"),
         InvalidSetting("max_bytes = 1048576", "max_bytes = 1048577", "clipboard.max_bytes"),
         InvalidSetting("space = \"main\"", "space = \"--json\"", "cotal.space"),
         InvalidSetting("~/.local/bin/cotal", "cotal", "cotal.executable"),

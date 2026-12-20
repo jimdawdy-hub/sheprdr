@@ -12,9 +12,9 @@ zoom_hotkey = "ctrl+opt+shift+z"
 mac_hotkey = "ctrl+opt+shift+m"
 
 [clipboard]
-# "focused" connects the Mac clipboard to the selected remote desktop.
-# Choosing "shared" includes the Mac and every remote tile with an ssh_target.
-mode = "focused"
+# "shared" exchanges text among the Mac and guests with a clipboard helper.
+# "mac_to_guest" sends Mac text one way. "none" disables clipboard transfers.
+mode = "shared"
 max_bytes = 1048576  # UTF-8 bytes per change, in each direction
 
 [cotal]

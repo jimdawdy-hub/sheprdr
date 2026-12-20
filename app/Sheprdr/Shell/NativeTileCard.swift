@@ -32,8 +32,11 @@ final class NativeTileCard: NSStackView {
         heading.stringValue = profile.label
         pending.isHidden = !pendingReconnect
         focusButton.setAccessibilityLabel("Focus " + profile.label)
-        clipboardStatus.isHidden = profile.sshTarget == nil
-        sendClipboard.isHidden = profile.sshTarget == nil
+    }
+
+    func showClipboardControls(_ visible: Bool) {
+        clipboardStatus.isHidden = !visible
+        sendClipboard.isHidden = !visible
     }
 
     var selected = false {

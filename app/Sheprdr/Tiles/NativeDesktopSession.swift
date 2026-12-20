@@ -43,6 +43,7 @@ protocol NativeDesktopSession: AnyObject {
     var status: NativeDesktopStatus { get }
     func present(in view: NativeGuestView)
     func paste(_ text: GuestPasteText, terminal: Bool) async throws
+    func revokeClipboardOffer()
     func key(_ code: UInt16, down: Bool, repeated: Bool)
     func pointer(_ event: GuestPointerEvent)
     func synchronizeKeys(capsLock: Bool)

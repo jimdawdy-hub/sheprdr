@@ -89,6 +89,10 @@ final class RDPDesktopSession: NativeDesktopSession {
         if let image = takeFrame() { view.presentRDP(image, revision: lastRevision) }
     }
 
+    func revokeClipboardOffer() {
+        if let handle { sheprdr_rdp_cancel_paste(handle.pointer) }
+    }
+
     func paste(_ text: GuestPasteText, terminal: Bool) async throws {
         try Task.checkCancellation()
         guard let handle, !pasteInProgress else { throw GuestPasteError.unavailable }

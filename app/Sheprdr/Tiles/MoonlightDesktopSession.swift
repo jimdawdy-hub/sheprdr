@@ -133,6 +133,9 @@ final class MoonlightDesktopSession: NativeDesktopSession {
 
     func synchronizeKeys(capsLock: Bool) {}
 
+    // Moonlight sends text immediately and retains no clipboard offer.
+    func revokeClipboardOffer() {}
+
     func paste(_ text: GuestPasteText, terminal: Bool) async throws {
         try Task.checkCancellation()
         guard let handle, text.text.withCString({ sheprdr_moonlight_text(handle.pointer, $0, text.text.utf8.count) }) else {

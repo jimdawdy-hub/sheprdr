@@ -12,7 +12,7 @@ enum WorkspaceEditError: LocalizedError {
         case let .changed(field):
             return "\(field) changed on disk. Reopen the workspace and retry your edit."
         case .layout:
-            return "This TOML layout cannot be edited in Settings. Use [window] and [[tiles]] sections, or edit the file directly."
+            return "This TOML layout cannot be edited in Settings. Use [window], [clipboard] and [[tiles]] sections, or edit the file directly."
         case .reserved: return "Control–Option–Shift–Q is reserved for disconnecting Moonlight."
         case .noProfile: return "Select an RDP or Sunshine desktop profile."
         }
@@ -21,7 +21,7 @@ enum WorkspaceEditError: LocalizedError {
 
 /// Retains original text around the small set of scalar fields the Settings editor owns.
 struct SettingsTOML {
-    enum Section: Equatable { case window, tile(Int), other }
+    enum Section: Equatable { case window, clipboard, tile(Int), other }
 
     static func update(_ source: String, section: Section, before: [String: String], after: [String: String]) throws -> String {
         let changed = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }
@@ -65,6 +65,8 @@ struct SettingsTOML {
                     nextTile += 1
                 } else if let window = try? table.table(forKey: "window"), window.keys.isEmpty {
                     current = .window
+                } else if let clipboard = try? table.table(forKey: "clipboard"), clipboard.keys.isEmpty {
+                    current = .clipboard
                 } else {
                     current = .other
                 }
