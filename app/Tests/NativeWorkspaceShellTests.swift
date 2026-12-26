@@ -457,6 +457,31 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func titleDragsAndInlineRenamesPersistWithoutReplacingSessions() async throws {
+        var url: URL?
+        try await withWorkspace(configure: { url = $0 }) { window in
+            let file = try #require(url)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let session = try attachReady(cards[1], to: window)
+            cards[0].onReorder?(cards[1].tile.id)
+            root.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            #expect(cards[1].frame.origin == .zero)
+            #expect(try WorkspaceSettingsStore(url: file).config.desktopOrder == ["vm104", "vm100", "omarchy"])
+            cards[1].popOutButton.performClick(nil)
+            defer { if cards[1].window !== window { cards[1].window?.close() } }
+            let name = "Test lab • #2"
+            cards[1].onRename?(name)
+            #expect(cards[1].tile.label == name)
+            #expect(cards[1].window?.title == name)
+            #expect(!buttons(name, in: window).isEmpty)
+            #expect(try WorkspaceSettingsStore(url: file).config.tiles.first { $0.id == "vm104" }?.label == name)
+            #expect(!session.disconnected)
+        }
+    }
+
     @Test func rejectedRDPLoginOffersFreshSignIn() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView)

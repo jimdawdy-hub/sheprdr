@@ -215,6 +215,22 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let pending = old.map { WorkspaceProfile(tile: $0).fields.filter { $0.key != "label" } !=
                 WorkspaceProfile(tile: tile).fields.filter { $0.key != "label" } } ?? false
             card.updateProfile(tile, pendingReconnect: pending)
+            detached[tile.id]?.title = tile.label
+            card.onRename = { [weak self] label in
+                guard let self else { return }
+                var profile = WorkspaceProfile(tile: tile)
+                profile.label = label
+                do { applySettings(try store.save(profile: profile)) }
+                catch { NSAlert(error: error).runModal() }
+            }
+            card.onReorder = { [weak self] source in
+                guard let self else { return }
+                var ids = cards.map(\.tile.id)
+                guard let from = ids.firstIndex(of: source), let to = ids.firstIndex(of: tile.id) else { return }
+                ids.remove(at: from)
+                ids.insert(source, at: to)
+                arrange(order: ids, hidden: removed)
+            }
             for (button, action) in [(card.primary, #selector(connectCard(_:))), (card.trustButton, #selector(trustDesktop(_:))),
                                      (card.focusButton, #selector(selectCard(_:))),
                                      (card.zoomButton, #selector(zoomCard(_:))),
