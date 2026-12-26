@@ -11,16 +11,58 @@ extension SheprdrMoonlightStatus {
     }
 }
 
+struct MoonlightRetirement: Sendable {
+    private let outstanding = DispatchGroup()
+
+    final class Lifetime {
+        private let destroy: @Sendable () -> Void
+
+        fileprivate init(_ destroy: @escaping @Sendable () -> Void) { self.destroy = destroy }
+
+        deinit {
+            DispatchQueue.global(qos: .userInitiated).async(execute: destroy)
+        }
+    }
+
+    func hold(_ destroy: @escaping @Sendable () -> Void) -> Lifetime {
+        // An in-flight screenshot can outlive disconnect() and still retain the handle.
+        outstanding.enter()
+        return Lifetime { [outstanding] in
+            destroy()
+            outstanding.leave()
+        }
+    }
+
+    @MainActor func wait() async throws {
+        try Task.checkCancellation()
+        // A cancelled iterator exits promptly without interrupting the native join.
+        let (stream, signal) = AsyncStream.makeStream(of: Void.self)
+        outstanding.notify(queue: .main) { signal.finish() }
+        var iterator = stream.makeAsyncIterator()
+        _ = await iterator.next()
+        try Task.checkCancellation()
+    }
+}
+
 @MainActor
 final class MoonlightDesktopSession: NativeDesktopSession {
+    static let retirement = MoonlightRetirement()
+
+    static func waitForRetirement(of id: String) async throws {
+        // moonlight-common-c shares a process-wide stream slot across all tile IDs.
+        try await retirement.wait()
+    }
+
     private struct Release: @unchecked Sendable { let pointer: OpaquePointer }
 
     private final class Handle {
         let pointer: OpaquePointer
-        init(_ pointer: OpaquePointer) { self.pointer = pointer }
-        deinit {
+        private let lifetime: MoonlightRetirement.Lifetime
+
+        @MainActor init(_ pointer: OpaquePointer) {
+            self.pointer = pointer
             let release = Release(pointer: pointer)
-            DispatchQueue.global(qos: .userInitiated).async {
+            lifetime = MoonlightDesktopSession.retirement.hold {
                 sheprdr_moonlight_destroy(release.pointer)
             }
         }
