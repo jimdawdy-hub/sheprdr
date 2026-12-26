@@ -31,6 +31,7 @@ final class NativeTileCard: NSView {
     private var awaitingTrust = false
     private var hasFailure = false
     private let pasteError = NSTextField(labelWithString: "")
+    private var toast: Task<Void, Never>?
     private(set) var clipboardConnected = false
     private(set) var needsRDPSignIn = false
     var activity = "" {
@@ -371,9 +372,28 @@ final class NativeTileCard: NSView {
         needsLayout = true
     }
 
+    func showToast(_ message: String) {
+        guard hasLiveDesktop else { return }
+        toast?.cancel()
+        status.stringValue = message
+        status.toolTip = message
+        toast = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            self.toast = nil
+            self.updateReadyStatus()
+        }
+    }
+
+    private func resetActivity() {
+        toast?.cancel()
+        toast = nil
+        activity = ""
+    }
+
     func showConnecting() {
         guard primary.title != "Cancel" || status.stringValue != "Connecting…" else { return }
-        activity = ""
+        resetActivity()
         needsRDPSignIn = false
         hasFailure = false
         doctorButton.isHidden = true
@@ -399,6 +419,7 @@ final class NativeTileCard: NSView {
     }
 
     private func updateReadyStatus() {
+        guard toast == nil else { return }
         let connected = activity.isEmpty ? "Connected" : "Connected · \(activity)"
         let message = hasLiveDesktop ? connected : "Waiting for desktop image…"
         if status.stringValue != message {
@@ -412,7 +433,7 @@ final class NativeTileCard: NSView {
         hideTrustRequest()
         showPasteError(nil)
         hasLiveDesktop = false
-        activity = ""
+        resetActivity()
         needsRDPSignIn = result == .signInRequired
         primary.title = needsRDPSignIn ? "Sign In…" : "Reconnect"
         if needsRDPSignIn {

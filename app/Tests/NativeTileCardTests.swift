@@ -69,6 +69,38 @@ extension NativeWorkspaceShellTests {
     #expect(card.status.stringValue == "Connected")
 }
 
+@Test @MainActor func tileCardToastYieldsToErrorsAndRestoresCurrentActivity() async throws {
+    let card = try testCard()
+    let ended = try testCard()
+    let session = NativeWorkspaceShellTests.ReadySession()
+    for tile in [card, ended] {
+        tile.hasLiveDesktop = true
+        tile.showReady(session)
+        tile.showToast("Screenshot copied")
+        tile.activity = "Idle 2m"
+        tile.showReady(session, present: false)
+        #expect(tile.status.stringValue == "Screenshot copied")
+        #expect(tile.status.toolTip == "Screenshot copied")
+        #expect(tile.video?.isHidden == false)
+    }
+    ended.showEnded(.failed("Connection lost."))
+    ended.showToast("Late copy")
+    #expect(ended.status.stringValue == "Connection lost.")
+    card.showPasteError("Paste failed")
+    card.layoutSubtreeIfNeeded()
+    #expect(card.status.isHidden)
+    #expect(card.subviews.contains { !$0.isHidden && ($0 as? NSTextField)?.stringValue == "Paste failed" })
+    card.showPasteError(nil)
+    card.layoutSubtreeIfNeeded()
+    #expect(!card.status.isHidden)
+    for _ in 0..<100 where card.status.stringValue == "Screenshot copied" {
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    #expect(card.status.stringValue == "Connected · Idle 2m")
+    #expect(card.status.toolTip == card.status.stringValue)
+    #expect(ended.status.toolTip == "Connection lost.")
+}
+
 @Test @MainActor func tileCardHasAUniformDarkFrameAtMinimumGridSize() throws {
     let rdp = try testCard()
     let sunshine = try testCard(kind: .moonlight, ssh: true)
