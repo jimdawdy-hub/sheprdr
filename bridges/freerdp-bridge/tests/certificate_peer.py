@@ -38,9 +38,9 @@ def check_handshake(listener, context, client, fingerprint, mode, protocol):
                 header = request.read(4)
                 assert header[:2] == b"\x03\x00"
                 packet = request.read(int.from_bytes(header[2:], "big") - 4)
-                # The RDP_NEG_REQ must offer both TLS and NLA.
+                # Offer exactly TLS and standard NLA, as in DiscoveryRDPProbe.
                 assert packet[-8] == 1 and packet[-6:-4] == b"\x08\x00"
-                assert int.from_bytes(packet[-4:], "little") & 3 == 3
+                assert int.from_bytes(packet[-4:], "little") == 3
             selected = 2 if protocol == "nla" else 1
             connection.sendall(bytes.fromhex("030000130ed0000000000002000800") +
                                selected.to_bytes(4, "little"))
