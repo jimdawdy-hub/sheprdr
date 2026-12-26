@@ -3,6 +3,15 @@ import Foundation
 enum WorkspaceFirstUse {
     static func shouldOpenSetup(at url: URL, hasGuests: Bool, defaults: UserDefaults) -> Bool {
         let key = "workspaceOpened:" + url.standardizedFileURL.path
+        if ProcessInfo.processInfo.environment["SHEPRDR_EPHEMERAL_DEFAULTS"]?.isEmpty == false {
+            let domain = "Sheprdr.WorkspaceFirstUse"
+            var history = defaults.volatileDomain(forName: domain)
+            guard history[key] == nil else { return false }
+            history[key] = true
+            defaults.removeVolatileDomain(forName: domain)
+            defaults.setVolatileDomain(history, forName: domain)
+            return !hasGuests
+        }
         let previouslyOpened = defaults.bool(forKey: key)
         defaults.set(true, forKey: key)
         return !hasGuests && !previouslyOpened

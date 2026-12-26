@@ -14,6 +14,24 @@ import Testing
     #expect(!WorkspaceFirstUse.shouldOpenSetup(at: existing, hasGuests: false, defaults: defaults))
 }
 
+@Test func setupHistoryRespectsTheProcessDefaultsMode() throws {
+    let suite = "SheprdrTests-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let key = "workspaceOpened:" + url.standardizedFileURL.path
+    let ephemeral = ProcessInfo.processInfo.environment["SHEPRDR_EPHEMERAL_DEFAULTS"]?.isEmpty == false
+    if ephemeral { defaults.register(defaults: [key: true]) }
+    #expect(WorkspaceFirstUse.shouldOpenSetup(at: url, hasGuests: false, defaults: defaults))
+    #expect(!WorkspaceFirstUse.shouldOpenSetup(at: url, hasGuests: false, defaults: defaults))
+    let persisted = defaults.persistentDomain(forName: suite) ?? [:]
+    if ephemeral {
+        #expect(persisted.isEmpty)
+    } else {
+        #expect(persisted[key] as? Bool == true)
+    }
+}
+
 @Test func reflowsGuestsAcrossAvailableSpace() {
     let wide = CGSize(width: 1000, height: 650)
     let one = GuestGridLayout.frames(count: 1, available: wide)
