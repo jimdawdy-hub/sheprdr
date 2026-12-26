@@ -53,6 +53,7 @@ struct WorkspaceConfig: Decodable {
         let zoomHotkey: Hotkey
         let macHotkey: Hotkey
         private let useNumberShortcuts: Bool?
+        let autoReconnect: Bool?
         var numberShortcuts: Bool { useNumberShortcuts ?? true }
 
         var keybindings: [String: String] {
@@ -66,6 +67,7 @@ struct WorkspaceConfig: Decodable {
             case zoomHotkey = "zoom_hotkey"
             case macHotkey = "mac_hotkey"
             case useNumberShortcuts = "number_shortcuts"
+            case autoReconnect = "auto_reconnect"
         }
     }
 
@@ -103,6 +105,8 @@ struct WorkspaceConfig: Decodable {
         let certificateSHA256: String?
 
         let sessionType: String?
+        let autoReconnect: Bool?
+        let dynamicResolution: Bool?
 
         var effectiveSessionType: String { sessionType ?? (kind == .rdp ? "x11" : "wayland") }
 
@@ -118,6 +122,8 @@ struct WorkspaceConfig: Decodable {
         enum CodingKeys: String, CodingKey {
             case id, label, kind, host, port, width, height, app, codec, fps, username
             case sessionType = "session_type"
+            case autoReconnect = "auto_reconnect"
+            case dynamicResolution = "dynamic_resolution"
             case windowTitle = "window_title"
             case sshTarget = "ssh_target"
             case clipboardSession = "clipboard_session"
@@ -134,6 +140,7 @@ struct WorkspaceConfig: Decodable {
             }
             if kind == .macAnchor {
                 try rejectFields([
+                    ("auto_reconnect", autoReconnect != nil), ("dynamic_resolution", dynamicResolution != nil),
                     ("session_type", sessionType != nil), ("host", host != nil), ("port", port != nil), ("width", width != nil), ("height", height != nil),
                     ("app", app != nil), ("codec", codec != nil), ("fps", fps != nil),
                     ("ssh_target", sshTarget != nil), ("window_title", windowTitle != nil),
@@ -177,7 +184,8 @@ struct WorkspaceConfig: Decodable {
                 }
                 try rejectFields([("app", app != nil), ("codec", codec != nil), ("fps", fps != nil)], prefix: prefix)
             } else {
-                try rejectFields([("port", port != nil), ("username", username != nil),
+                try rejectFields([("dynamic_resolution", dynamicResolution != nil),
+                                  ("port", port != nil), ("username", username != nil),
                                   ("certificate_sha256", certificateSHA256 != nil)], prefix: prefix)
                 guard let app, WorkspaceConfig.hasText(app) else {
                     throw InvalidSetting("\(prefix).app", "must name a Sunshine app.")

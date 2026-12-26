@@ -3,6 +3,19 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceConfigTests {
+    @Test func validatesRecoveryAndDynamicDisplayOptions() throws {
+        let source = try String(contentsOf: example, encoding: .utf8)
+        for (prefix, setting) in [("[window]", "auto_reconnect = 3"),
+                                  ("id = \"vm100\"", "auto_reconnect = 'yes'"),
+                                  ("id = \"vm104\"", "dynamic_resolution = 'fixed'"),
+                                  ("id = \"omarchy\"", "dynamic_resolution = true"),
+                                  ("id = \"mac\"", "dynamic_resolution = false"),
+                                  ("id = \"mac\"", "auto_reconnect = true")] {
+            let invalid = source.replacingOccurrences(of: prefix, with: prefix + "\n" + setting)
+            #expect(throws: (any Error).self) { try WorkspaceConfig.load(Data(invalid.utf8)) }
+        }
+    }
+
     struct InvalidSetting: Sendable {
         let original: String
         let replacement: String
