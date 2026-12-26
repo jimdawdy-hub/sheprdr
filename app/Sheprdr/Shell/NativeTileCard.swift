@@ -14,6 +14,8 @@ final class NativeTileCard: NSView {
     let doctorButton = icon("stethoscope", "Connection Doctor")
     let sendClipboard = icon("doc.on.clipboard", "Send current Mac text")
     let removeButton = icon("xmark", "Remove")
+    private let moreButton = icon("ellipsis", "More")
+    var makeMenu: (() -> NSMenu)?
     private let dot = NSView()
     private let heading = NSTextField(labelWithString: "")
     private let transport = NSTextField(labelWithString: "")
@@ -87,6 +89,8 @@ final class NativeTileCard: NSView {
         transport.wantsLayer = true
         transport.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
         transport.layer?.cornerRadius = 5
+        moreButton.target = self
+        moreButton.action = #selector(showMenu)
         focusButton.isEnabled = false
         sendClipboard.isEnabled = false
         sendClipboard.toolTip = nil
@@ -109,7 +113,7 @@ final class NativeTileCard: NSView {
         pasteError.textColor = .systemOrange
         pasteError.isHidden = true
         if let video { addSubview(video) }
-        for item in [dot, heading, transport, zoomButton, sendClipboard, popOutButton, status,
+        for item in [dot, heading, transport, zoomButton, sendClipboard, popOutButton, moreButton, status,
                      pasteError, pending, doctorButton, focusButton, primary, removeButton, notice, trustButton] {
             addSubview(item)
         }
@@ -117,6 +121,15 @@ final class NativeTileCard: NSView {
     }
 
     required init?(coder: NSCoder) { return nil }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        makeMenu?() ?? super.menu(for: event)
+    }
+
+    @objc private func showMenu() {
+        guard let menu = makeMenu?(), menu.numberOfItems > 0 else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: moreButton.frame.minX, y: moreButton.frame.maxY), in: self)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -151,7 +164,7 @@ final class NativeTileCard: NSView {
             right -= 24
             doctorButton.frame = NSRect(x: right, y: 2, width: 24, height: 24)
         }
-        for button in [popOutButton, sendClipboard, zoomButton] {
+        for button in [moreButton, popOutButton, sendClipboard, zoomButton] {
             button.isHidden = isThumbnail
             if button.isHidden { continue }
             right -= 24

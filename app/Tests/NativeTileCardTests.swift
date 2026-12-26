@@ -112,4 +112,27 @@ private func testCard(kind: WorkspaceConfig.Kind = .rdp, ssh: Bool = false) thro
     #expect(card.trustButton.isHidden)
     #expect(question.isHidden)
 }
+
+@Test @MainActor func tileCardBuildsMenusOnDemandForOverflowAndContextClicks() throws {
+    let card = try testCard()
+    let more = try #require(card.subviews.compactMap { $0 as? NSButton }.first { $0.title == "More" })
+    var menus = 0
+    card.makeMenu = {
+        menus += 1
+        return NSMenu(title: "Menu \(menus)")
+    }
+    let rightClick = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
+        timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    #expect(card.menu(for: rightClick)?.title == "Menu 1")
+    more.performClick(nil)
+    #expect(menus == 2)
+    #expect(card.menu(for: rightClick)?.title == "Menu 3")
+    for button in [card.zoomButton, card.sendClipboard, card.popOutButton, more, card.removeButton, card.doctorButton] {
+        #expect(button.image != nil)
+        #expect(button.imagePosition == .imageOnly)
+        #expect(button.toolTip != nil)
+    }
+    #expect(more.frame.minX >= card.popOutButton.frame.maxX)
+    #expect(more.frame.maxX <= card.bounds.maxX)
+}
 #endif
