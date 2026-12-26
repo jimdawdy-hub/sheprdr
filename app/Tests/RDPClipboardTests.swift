@@ -356,6 +356,90 @@ struct RDPClipboardTests {
         #expect(throws: GuestPasteError.unavailable) { try controller.sendCurrent(to: "one") }
     }
 
+    @Test func sharedPeerKeepsItsPendingCopyWhenAnotherPeerJoinsOrLeaves() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let one = Peer("one"), two = Peer("two")
+        let both = ["one": one, "two": two]
+        controller.update(sessions: ["one": one], focus: nil, config: shared)
+        one.canOfferClipboard = false
+        copy("before join", to: board)
+        controller.poll()
+        controller.update(sessions: both, focus: nil, config: shared)
+        one.canOfferClipboard = true
+        controller.poll()
+        #expect(one.texts == ["before join"] && two.offered.isEmpty)
+
+        one.canOfferClipboard = false
+        copy("before departure", to: board)
+        controller.poll()
+        controller.update(sessions: ["one": one], focus: nil, config: shared)
+        one.canOfferClipboard = true
+        controller.poll()
+        #expect(one.texts == ["before join", "before departure"])
+        #expect(two.texts == ["before departure"] && !two.active)
+    }
+
+    @Test func sharedClipboardBaselineBelongsToEachSessionGeneration() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let one = Peer("one"), two = Peer("two"), replacement = Peer("one", 2)
+        controller.update(sessions: ["one": one], focus: nil, config: shared)
+        copy("between polls", to: board)
+        controller.update(sessions: ["one": one, "two": two], focus: nil, config: shared)
+        controller.poll()
+        #expect(one.texts == ["between polls"] && two.offered.isEmpty)
+
+        one.canOfferClipboard = false
+        two.canOfferClipboard = false
+        copy("latest", to: board)
+        controller.poll()
+        copy("newer", to: board)
+        let sessions = ["one": replacement, "two": two]
+        controller.update(sessions: sessions, focus: nil, config: shared)
+        one.canOfferClipboard = true
+        two.canOfferClipboard = true
+        controller.poll()
+        #expect(one.texts == ["between polls"] && replacement.offered.isEmpty)
+        #expect(two.texts == ["newer"])
+
+        two.canOfferClipboard = false
+        copy("pending before scope change", to: board)
+        controller.poll()
+        controller.update(sessions: sessions, focus: two.target, config: focused)
+        two.canOfferClipboard = true
+        controller.poll()
+        #expect(two.texts == ["newer"])
+    }
+
+    @Test func sharedImageFinishesOnlyForOriginalLiveSessions() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let one = Peer("one"), two = Peer("two"), replacement = Peer("one", 2)
+        controller.update(sessions: ["one": one, "two": two], focus: nil, config: shared)
+        board.clearContents()
+        #expect(board.setData(try RDPClipboardImage(dib: dib).png, forType: .png))
+        controller.poll()
+        controller.update(sessions: ["one": replacement, "two": two], focus: nil, config: shared)
+        for _ in 0..<150 where two.offered.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(two.offered.count == 1)
+        #expect(one.offered.isEmpty && replacement.offered.isEmpty)
+
+        copy("keep", to: board)
+        controller.poll()
+        let change = board.changeCount
+        replacement.next = .dib(dib)
+        controller.poll()
+        controller.update(sessions: ["two": two], focus: nil, config: shared)
+        try await Task.sleep(for: .milliseconds(60))
+        controller.poll()
+        #expect(board.changeCount == change && board.string(forType: .string) == "keep")
+        #expect(two.offered.count == 2)
+    }
+
     @Test func remoteUnicodeSynchronizesOnlyInScopeAndWithoutEcho() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

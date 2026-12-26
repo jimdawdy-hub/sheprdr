@@ -69,6 +69,7 @@ final class RDPClipboardController {
         let session: any RDPClipboardSession
         let target: DesktopInputTarget
         var active = false
+        var joinedAt: Int?
         var pushingImage = false
         var last: Copy?
         var pending: (content: RDPClipboardContent, copy: Copy)?
@@ -90,6 +91,7 @@ final class RDPClipboardController {
     private var statuses: [String: String] = [:]
     private var change = 0
     private var limit = 0
+    private var shared = false
     private var revision: UInt64 = 0
     private var converting = false
 
@@ -106,14 +108,16 @@ final class RDPClipboardController {
     func update(sessions: [String: any NativeDesktopSession], focus: DesktopInputTarget?,
                 config: WorkspaceConfig.Clipboard) {
         self.focus = focus
-        var changed = limit != config.maxBytes
+        let shared = config.mode == "shared"
+        var reset = limit != config.maxBytes || self.shared != shared
+        self.shared = shared
         limit = config.maxBytes
         for (id, peer) in peers {
             guard sessions[id] === peer.session, peer.live else {
                 peer.session.setClipboardActive(false)
                 peers[id] = nil
                 report(id, "unavailable")
-                if peer.active { changed = true }
+                if peer.active && !shared { reset = true }
                 continue
             }
         }
@@ -126,9 +130,10 @@ final class RDPClipboardController {
             }
             let peer = peers[id] ?? Peer(session)
             peers[id] = peer
-            let active = config.mode == "shared" || session.target == focus
+            let active = shared || session.target == focus
             if peer.active != active {
-                changed = true
+                if !shared { reset = true }
+                peer.joinedAt = shared ? board.changeCount : nil
                 peer.last = nil
             }
             peer.active = active
@@ -136,7 +141,7 @@ final class RDPClipboardController {
             report(id, active ? "focused" : "connected")
         }
         // Never read or advertise preexisting Mac contents when focus changes.
-        if changed {
+        if reset {
             revision &+= 1
             change = board.changeCount
             for peer in peers.values { peer.pending = nil }
@@ -235,12 +240,14 @@ final class RDPClipboardController {
         defer { if !converting { flush(active) } }
         if board.changeCount != change {
             change = board.changeCount
-            for peer in active {
+            // A new shared peer must not inherit a copy made before it joined.
+            let recipients = active.filter { $0.joinedAt != change }
+            for peer in recipients {
                 _ = peer.session.takeClipboard()
                 peer.pending = nil
             }
-            guard let packet = try? local(limit: limit, images: true, automatic: true) else { return }
-            process(packet, from: nil, active: active)
+            guard !recipients.isEmpty, let packet = try? local(limit: limit, images: true, automatic: true) else { return }
+            process(packet, from: nil, active: recipients)
             return
         }
         _ = receiveCopies(from: active)
@@ -274,6 +281,10 @@ final class RDPClipboardController {
                 guard let self else { return }
                 self.converting = false
                 guard self.revision == token, self.board.changeCount == self.change else { return }
+                // Shared desktops can join or leave during conversion. Keep only the original,
+                // still-live sessions and discard any image from a retired source.
+                let active = active.filter { self.peers[$0.target.id] === $0 && $0.active && $0.live }
+                guard !active.isEmpty, source == nil || active.contains(where: { $0 === source }) else { return }
                 // A guest can copy while the image is encoding. Consume that newer
                 // announcement before an older automatic offer can supersede it.
                 if self.receiveCopies(from: active) {
