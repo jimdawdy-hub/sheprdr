@@ -17,11 +17,35 @@ enum DiscoveryTailnet {
         return try await StatusCommand(executable: executable).output()
     }
 
-    static func targets(from data: Data) throws -> [DiscoveryTarget] {
+    private static func peers(from data: Data) throws -> [String: Status.Peer] {
         guard let status = try? JSONDecoder().decode(Status.self, from: data),
               status.backendState == "Running" else { throw DiscoveryError.tailnetUnavailable }
+        return status.peers ?? [:]
+    }
+
+    static func path(to host: String, from data: Data) throws -> String? {
+        let target = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let ipv4 = IPv4Address(target)
+        let ipv6 = IPv6Address(target)
+        let matches = try peers(from: data).values.filter { peer in
+            if ipv4 != nil { return peer.addresses?.contains(target) == true }
+            if let ipv6 { return peer.addresses?.contains { IPv6Address($0) == ipv6 } == true }
+            let dns = peer.dnsName?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            let short = dns?.split(separator: ".").first.map(String.init)
+            return peer.hostname?.lowercased() == target || dns == target || short == target
+        }
+        guard matches.count == 1, let peer = matches.first else { return nil }
+        guard let online = peer.online else { return "Peer status unknown" }
+        guard online else { return "Peer offline" }
+        guard peer.active == true else { return "Online, no active path" }
+        if peer.currentAddress?.isEmpty == false { return "Direct" }
+        if peer.relay?.isEmpty == false { return "Relayed" }
+        return "Online, route unknown"
+    }
+
+    static func targets(from data: Data) throws -> [DiscoveryTarget] {
         var seen: Set<String> = []
-        return (status.peers ?? [:]).sorted { $0.key < $1.key }.compactMap { _, peer in
+        return try peers(from: data).sorted { $0.key < $1.key }.compactMap { _, peer in
             let addresses = peer.addresses ?? []
             guard let address = addresses.first(where: isTailnetIPv4) ?? addresses.first(where: isTailnetIPv6),
                   let host = DesktopDiscovery.normalizedAddress(address), seen.insert(host).inserted
@@ -65,11 +89,19 @@ enum DiscoveryTailnet {
             let hostname: String?
             let dnsName: String?
             let addresses: [String]?
+            let online: Bool?
+            let active: Bool?
+            let currentAddress: String?
+            let relay: String?
 
             enum CodingKeys: String, CodingKey {
                 case hostname = "HostName"
                 case dnsName = "DNSName"
                 case addresses = "TailscaleIPs"
+                case online = "Online"
+                case active = "Active"
+                case currentAddress = "CurAddr"
+                case relay = "Relay"
             }
         }
     }
