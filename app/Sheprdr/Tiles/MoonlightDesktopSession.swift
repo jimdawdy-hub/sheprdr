@@ -11,8 +11,8 @@ extension SheprdrMoonlightStatus {
     }
 }
 
-struct MoonlightRetirement: Sendable {
-    private let outstanding = DispatchGroup()
+@MainActor final class MoonlightRetirement {
+    private var outstanding: [String: DispatchGroup] = [:]
 
     final class Lifetime {
         private let destroy: @Sendable () -> Void
@@ -24,20 +24,28 @@ struct MoonlightRetirement: Sendable {
         }
     }
 
-    func hold(_ destroy: @escaping @Sendable () -> Void) -> Lifetime {
+    func hold(for id: String, _ destroy: @escaping @Sendable () -> Void) -> Lifetime {
         // An in-flight screenshot can outlive disconnect() and still retain the handle.
-        outstanding.enter()
-        return Lifetime { [outstanding] in
+        let group = outstanding[id] ?? DispatchGroup()
+        outstanding[id] = group
+        group.enter()
+        return Lifetime {
             destroy()
-            outstanding.leave()
+            group.leave()
+            DispatchQueue.main.async {
+                if self.outstanding[id] === group, group.wait(timeout: .now()) == .success {
+                    self.outstanding[id] = nil
+                }
+            }
         }
     }
 
-    @MainActor func wait() async throws {
+    func wait(for id: String) async throws {
         try Task.checkCancellation()
+        guard let group = outstanding[id] else { return }
         // A cancelled iterator exits promptly without interrupting the native join.
         let (stream, signal) = AsyncStream.makeStream(of: Void.self)
-        outstanding.notify(queue: .main) { signal.finish() }
+        group.notify(queue: .main) { signal.finish() }
         var iterator = stream.makeAsyncIterator()
         _ = await iterator.next()
         try Task.checkCancellation()
@@ -49,8 +57,7 @@ final class MoonlightDesktopSession: NativeDesktopSession {
     static let retirement = MoonlightRetirement()
 
     static func waitForRetirement(of id: String) async throws {
-        // moonlight-common-c shares a process-wide stream slot across all tile IDs.
-        try await retirement.wait()
+        try await retirement.wait(for: id)
     }
 
     private struct Release: @unchecked Sendable { let pointer: OpaquePointer }
@@ -59,10 +66,10 @@ final class MoonlightDesktopSession: NativeDesktopSession {
         let pointer: OpaquePointer
         private let lifetime: MoonlightRetirement.Lifetime
 
-        @MainActor init(_ pointer: OpaquePointer) {
+        @MainActor init(_ pointer: OpaquePointer, id: String) {
             self.pointer = pointer
             let release = Release(pointer: pointer)
-            lifetime = MoonlightDesktopSession.retirement.hold {
+            lifetime = MoonlightDesktopSession.retirement.hold(for: id) {
                 sheprdr_moonlight_destroy(release.pointer)
             }
         }
@@ -103,7 +110,7 @@ final class MoonlightDesktopSession: NativeDesktopSession {
         }
         guard let pointer else { return nil }
         target = DesktopInputTarget(id: tile.id, generation: generation, transport: .moonlight)
-        handle = Handle(pointer)
+        handle = Handle(pointer, id: tile.id)
     }
 
     private var streamStatus: SheprdrMoonlightStatus? {

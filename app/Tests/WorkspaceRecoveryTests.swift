@@ -630,7 +630,7 @@ extension NativeWorkspaceShellTests {
             let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
             let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
                 .first { $0.tile.kind == .moonlight })
-            var stream: MoonlightRetirement.Lifetime? = MoonlightDesktopSession.retirement.hold {}
+            var stream: MoonlightRetirement.Lifetime? = MoonlightDesktopSession.retirement.hold(for: card.tile.id) {}
             try #require(stream != nil)
             var attempts: [Int] = []
             for attempt in 1...2 {
