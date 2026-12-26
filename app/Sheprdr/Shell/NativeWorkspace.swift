@@ -46,6 +46,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var frames: Timer?
     private var presentation: [String: DesktopPresentation] = [:]
     var notifications = DesktopNotifications()
+    var activateApplication: () -> Void = { NSApp.activate() }
     var uptime: () -> TimeInterval = { TimeInterval(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000 }
     private var nextFrameSample: TimeInterval? =
         ProcessInfo.processInfo.environment["SHEPRDR_FRAME_STATS"] == "1" ? 0 : nil
@@ -174,7 +175,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.unhide(nil)
             (detached[id] ?? self.window)?.deminiaturize(nil)
             select(id)
-            NSApp.activate()
+            activateApplication()
         }
         mesh.onChange = { [weak self] in self?.renderRoster() }
         mesh.configure(config.cotal)

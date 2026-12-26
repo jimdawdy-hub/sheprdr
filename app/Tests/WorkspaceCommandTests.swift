@@ -596,9 +596,6 @@ extension NativeWorkspaceShellTests {
 
     @Test(arguments: [false, true])
     func watchFromMenuAndPaletteFiresOnceAndOpensOnlyTheSameConnection(returnToMac: Bool) async throws {
-        let app = NSApplication.shared
-        // A test helper needs activation for key-window events, without becoming a second Dock app.
-        if app.activationPolicy() != .accessory { try #require(app.setActivationPolicy(.accessory)) }
         var tick: TimeInterval = 1000
         let center = WatchdogCenter()
         try await withWorkspace(prepare: { shell in
@@ -612,6 +609,8 @@ extension NativeWorkspaceShellTests {
             let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
             let one = try attachReady(cards[0], to: window)
             let two = try attachReady(cards[1], to: window)
+            var activationRequests = 0
+            shell.activateApplication = { activationRequests += 1 }
             one.damageTimestamp = tick
             two.damageTimestamp = tick
             for _ in 0..<40 where one.observations == 0 { try await Task.sleep(for: .milliseconds(15)) }
@@ -647,28 +646,15 @@ extension NativeWorkspaceShellTests {
             }
             for _ in 0..<80 where !window.isMiniaturized { try await Task.sleep(for: .milliseconds(20)) }
             try #require(window.isMiniaturized)
-            // The Swift test runner does not call NSApplication.run to drain window activation events.
-            @MainActor func settle(_ condition: () -> Bool) async throws {
-                for _ in 0..<80 {
-                    while let event = app.nextEvent(matching: .appKitDefined, until: .distantPast, inMode: .default, dequeue: true) {
-                        app.sendEvent(event)
-                    }
-                    if condition() { return }
-                    try await Task.sleep(for: .milliseconds(20))
-                }
-            }
             if returnToMac {
-                // Without NSApplication.run the test host can remain active even with no visible windows.
-                try await settle { !window.isVisible && !window.isKeyWindow }
-                try #require(!window.isVisible && !window.isKeyWindow)
                 #expect(root.focusedGuest?() == nil)
             }
+            #expect(activationRequests == 0)
             shell.notifications.open(alert, action: UNNotificationDefaultActionIdentifier)
-            try await settle { !window.isMiniaturized && window.isKeyWindow && app.isActive && !app.isHidden }
+            for _ in 0..<80 where window.isMiniaturized || !window.isVisible { try await Task.sleep(for: .milliseconds(20)) }
             #expect(!window.isMiniaturized)
-            #expect(!app.isHidden)
-            #expect(window.isKeyWindow)
-            #expect(NSApp.isActive)
+            #expect(window.isVisible && window.firstResponder === root)
+            #expect(activationRequests == 1)
             #expect(root.focusedGuest?() == one.target)
             try runCommand(change, from: view)
             #expect(try modes().item(withTitle: change)?.state == .on)
@@ -685,6 +671,7 @@ extension NativeWorkspaceShellTests {
             cards[1].focusButton.performClick(nil)
             try attachReady(cards[0], to: window, generation: 9)
             shell.notifications.open(alert, action: UNNotificationDefaultActionIdentifier)
+            #expect(activationRequests == 1)
             #expect(root.focusedGuest?() == two.target)
             #expect(try modes().item(withTitle: "Off")?.state == .on)
         }
