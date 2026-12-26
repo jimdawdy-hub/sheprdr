@@ -421,6 +421,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         default: state = nil
         }
         guard sidebar.states[id] != state else { return }
+        if status == .ready { recovery[id]?.schedule.connected() }
         sidebar.states[id] = state
         layoutGrid()
         renderRoster()
@@ -961,6 +962,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func attach(_ session: any NativeDesktopSession, profile: WorkspaceConfig.Tile,
                 reconnect: (@MainActor () -> Void)? = nil) {
+        if connectionProfiles[profile.id] == nil, let pending = connecting.removeValue(forKey: profile.id) {
+            pending.cancel()
+            recovery[profile.id] = nil
+        }
         if let reconnect { recovery[profile.id] = Recovery(profile: profile, restart: reconnect) }
         connectionProfiles[profile.id] = profile
         sessions[profile.id] = session

@@ -333,5 +333,38 @@ extension NativeWorkspaceShellTests {
             #expect(card.status.stringValue.contains("2s") && card.primary.title == "Cancel")
         }
     }
+
+    @Test func reachingReadyResetsBackoffAndSupersedesEarlierRetryTasks() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            var attempts = 0
+            for card in cards.prefix(2) {
+                let session = try attachReady(card, to: window)
+                session.allowsAutomaticReconnect = true
+                shell.attach(session, profile: card.tile, reconnect: {
+                    attempts += 1
+                    let next = ReadySession(id: card.tile.id, generation: 2)
+                    next.allowsAutomaticReconnect = true
+                    shell.attach(next, profile: card.tile)
+                    Task {
+                        try await Task.sleep(for: .milliseconds(350))
+                        next.status = .failed("second outage")
+                    }
+                })
+                session.status = .failed("first outage")
+            }
+            for _ in 0..<70 where !cards[1].status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(cards[1].status.stringValue.contains("2s"))
+            let replacement = try attachReady(cards[1], to: window, generation: 3)
+            try await Task.sleep(for: .seconds(2.9))
+            #expect(attempts == 1)
+            #expect(cards[0].status.toolTip == "second outage")
+            #expect(cards[0].status.stringValue.contains("2s"))
+            #expect(cards[1].primary.title == "Disconnect" && !replacement.disconnected)
+        }
+    }
 }
 #endif
