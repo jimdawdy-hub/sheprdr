@@ -5,6 +5,175 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct RDPClipboardTests {
+    final class Peer: RDPClipboardSession {
+        let target: DesktopInputTarget
+        var status = NativeDesktopStatus.ready
+        var clipboardReady = true
+        var canOfferClipboard = true
+        var active = false
+        var offered: [RDPClipboardContent] = []
+        var manual = [Bool]()
+        var next: RDPClipboardPacket?
+        var pasted: [RDPClipboardContent] = []
+        var terminal = [Bool]()
+
+        init(_ id: String, _ generation: UInt64 = 1) {
+            target = .init(id: id, generation: generation, transport: .rdp)
+        }
+        func setClipboardActive(_ on: Bool) {
+            active = on
+            if !on { next = nil }
+        }
+        func takeClipboard() -> RDPClipboardPacket? {
+            defer { next = nil }
+            return next
+        }
+        func offerClipboard(_ value: RDPClipboardContent, manual: Bool) -> Bool {
+            self.manual.append(manual)
+            offered.append(value)
+            return true
+        }
+        func pasteImage(_ image: RDPClipboardImage, terminal: Bool) async throws {
+            pasted.append(.image(image))
+            self.terminal.append(terminal)
+        }
+        func paste(_ text: GuestPasteText, terminal: Bool) async throws {
+            pasted.append(.text(text))
+            self.terminal.append(terminal)
+        }
+        func present(in view: NativeGuestView) {}
+        func key(_ code: UInt16, down: Bool, repeated: Bool) {}
+        func pointer(_ event: GuestPointerEvent) {}
+        func synchronizeKeys(capsLock: Bool) {}
+        func disconnect() {}
+        var texts: [String] {
+            offered.compactMap { if case let .text(t) = $0 { return t.text } else { return nil } }
+        }
+    }
+
+    private let focused = WorkspaceConfig.Clipboard(mode: "focused", maxBytes: 64)
+    private let shared = WorkspaceConfig.Clipboard(mode: "shared", maxBytes: 64)
+
+    private func copy(_ text: String, to board: NSPasteboard) {
+        board.clearContents()
+        #expect(board.setString(text, forType: .string))
+    }
+
+    @Test func forwardsOnlyNewCopiesToFocusedGeneration() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let first = Peer("one"), second = Peer("two")
+        let sessions = ["one": first, "two": second]
+        copy("private", to: board)
+        controller.update(sessions: sessions, focus: first.target, config: focused)
+        controller.poll()
+        #expect(first.active && !second.active)
+        #expect(first.offered.isEmpty && second.offered.isEmpty)
+        copy("new", to: board)
+        controller.update(sessions: sessions, focus: first.target, config: focused)
+        controller.poll()
+        controller.poll()
+        #expect(first.texts == ["new"] && second.offered.isEmpty)
+        copy("still private", to: board)
+        first.next = .unicode(try GuestPasteText("old peer", limit: 64).rdpData)
+        controller.update(sessions: sessions, focus: second.target, config: focused)
+        controller.poll()
+        #expect(!first.active && second.active)
+        #expect(board.string(forType: .string) == "still private")
+        #expect(second.offered.isEmpty)
+        let replacement = Peer("two", 2)
+        controller.update(sessions: ["two": replacement], focus: second.target, config: focused)
+        copy("missed", to: board)
+        controller.poll()
+        #expect(!second.active && !replacement.active && replacement.offered.isEmpty)
+        controller.update(sessions: ["two": replacement], focus: replacement.target, config: focused)
+        controller.poll()
+        #expect(replacement.active && replacement.offered.isEmpty)
+        controller.stop()
+        copy("after stop", to: board)
+        controller.poll()
+        #expect(!replacement.active && replacement.offered.isEmpty)
+    }
+
+    @Test func explicitPushCanTargetUnfocusedPeersWhileBackgroundSyncWaitsForACK() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        var states = [String: String]()
+        controller.onStatus = { states[$0] = $1 }
+        let one = Peer("one"), two = Peer("two")
+        let sessions = ["one": one, "two": two]
+        copy("explicit", to: board)
+        controller.update(sessions: sessions, focus: one.target, config: focused)
+        #expect(states == ["one": "focused", "two": "connected"])
+        try controller.sendCurrent(to: "two")
+        #expect(two.texts == ["explicit"] && two.manual == [true] && states["two"] == "sent")
+        two.canOfferClipboard = false
+        one.canOfferClipboard = false
+        copy("earlier", to: board)
+        controller.update(sessions: sessions, focus: one.target, config: focused)
+        controller.poll()
+        #expect(one.offered.isEmpty && two.texts == ["explicit"])
+        copy("latest", to: board)
+        controller.poll()
+        #expect(one.offered.isEmpty && two.texts == ["explicit"])
+        one.canOfferClipboard = true
+        two.canOfferClipboard = true
+        controller.poll()
+        #expect(one.texts == ["latest"] && two.texts == ["explicit"])
+
+        one.canOfferClipboard = false
+        copy("stale", to: board)
+        controller.poll()
+        controller.update(sessions: sessions, focus: two.target, config: focused)
+        one.canOfferClipboard = true
+        controller.poll()
+        controller.update(sessions: sessions, focus: one.target, config: focused)
+        controller.poll()
+        #expect(one.texts == ["latest"] && two.texts == ["explicit"])
+        one.clipboardReady = false
+        controller.update(sessions: sessions, focus: one.target, config: focused)
+        #expect(states["one"] == "unavailable")
+        #expect(throws: GuestPasteError.unavailable) { try controller.sendCurrent(to: "one") }
+    }
+
+    @Test func remoteUnicodeSynchronizesOnlyInScopeAndWithoutEcho() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let one = Peer("one"), two = Peer("two")
+        let sessions = ["one": one, "two": two]
+        controller.update(sessions: sessions, focus: one.target, config: focused)
+        let text = try GuestPasteText("first\n🖥", limit: 64)
+        one.next = .unicode(text.rdpData)
+        controller.poll()
+        #expect(board.string(forType: .string) == text.text)
+        controller.poll()
+        #expect(one.offered.isEmpty && two.offered.isEmpty)
+
+        controller.update(sessions: sessions, focus: nil, config: shared)
+        controller.poll()
+        #expect(two.offered.isEmpty)
+        let value = try GuestPasteText("second", limit: 64)
+        one.next = .unicode(value.rdpData)
+        controller.poll()
+        #expect(board.string(forType: .string) == value.text)
+        let change = board.changeCount
+        two.next = .unicode(value.rdpData)
+        controller.poll()
+        #expect(change == board.changeCount && one.offered.isEmpty)
+        #expect(two.texts == ["second"] && two.manual == [false])
+
+        for invalid in [Data([0, 0xd8, 0, 0]), Data([65, 0, 0]), Data([65, 0, 0, 0, 66, 0, 0, 0]),
+                        try GuestPasteText(String(repeating: "é", count: 33), limit: 66).rdpData] {
+            one.next = .unicode(invalid)
+            controller.poll()
+            #expect(board.changeCount == change)
+        }
+        #expect(two.texts == ["second"])
+    }
+
     // Two padded 24-bit BGR rows. The top row is red, green. The bottom is blue, white.
     private let dib = Data([
         40,0,0,0, 2,0,0,0, 2,0,0,0, 1,0,24,0, 0,0,0,0, 16,0,0,0,
