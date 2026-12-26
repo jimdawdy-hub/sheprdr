@@ -220,6 +220,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        for actions in hostActions.values { actions.stop() }
+        hostOperations.stop()
         clearInput()
         rdpClipboard.stop()
         clipboard?.stop()
@@ -272,6 +274,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         removed = Set(config.hiddenTiles)
         let visible = ids.subtracting(removed)
         for id in existing.keys where !visible.contains(id) {
+            hostActions.removeValue(forKey: id)?.stop()
             detached[id]?.close()
             disconnect(id)
         }
@@ -320,7 +323,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             card.video?.onPointer = { [weak self] event in self?.point(at: tile.id, event: event) }
             card.onEditProfile = { [weak self] in self?.editProfile(tile.id) }
-            if hostActions[tile.id] == nil {
+            if visible.contains(tile.id), hostActions[tile.id] == nil {
                 hostActions[tile.id] = TileHostActions(card: card, operations: hostOperations)
             }
             card.onSelectThumbnail = { [weak self] in self?.select(tile.id) }
@@ -1261,9 +1264,16 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private func retireTile(_ id: String) {
+        stopAudio(id)
+        if let card = card(id) {
+            hostActions[id]?.update(profile: card.tile, target: nil, visible: false, now: uptime())
+        }
+    }
+
     private func disconnect(_ id: String) {
         if router.target?.id == id || card(id)?.broadcasting == true { clearInput() }
-        stopAudio(id)
+        retireTile(id)
         recovery[id] = nil
         connecting.removeValue(forKey: id)?.cancel()
         sessions.removeValue(forKey: id)?.disconnect()
@@ -1344,7 +1354,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 presentation[id] = display
             case .disconnected, .failed, .signInRequired:
                 if router.target == session.target { clearInput() }
-                stopAudio(card.tile.id)
+                retireTile(card.tile.id)
                 let transient = session.allowsAutomaticReconnect
                 connecting.removeValue(forKey: card.tile.id)?.cancel()
                 sessions.removeValue(forKey: card.tile.id)

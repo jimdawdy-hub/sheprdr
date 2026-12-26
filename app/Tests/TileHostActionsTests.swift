@@ -292,5 +292,58 @@ extension NativeWorkspaceShellTests {
             #expect(address.stringValue == other.tile.host)
         }
     }
+
+    @Test(arguments: ["disconnect", "failed", "replace", "hide", "quit"])
+    func workspaceHostUploadsStopWithTheirConnectionAndOnQuit(_ reason: String) async throws {
+        let fixture = try HostActionFixture(#"""
+        if [ "$1" = "-T" ]; then exit 0; fi
+        trap '' TERM
+        for item in "$@"; do destination="$item"; done
+        printf '%s %s\n' "$$" "$destination" >> "$0.record"
+        exec /bin/sleep 20
+        """#)
+        let operations = fixture.operations
+        defer { operations.stop(); fixture.remove() }
+        var pid: pid_t = 0
+        var held: NativeTileCard?
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.sshTarget = "guest@synthetic"
+            profile.uploadDirectory = "/srv/drop"
+            try store.save(profile: profile)
+        }, prepare: { $0.hostOperations = operations }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.sshTarget != nil })
+            held = card
+            let session = try attachReady(card, to: window)
+            shell.frames?.fire()
+            card.onFiles?([fixture.executable])
+            let sheet = try #require(window.attachedSheet)
+            try #require(buttons("Upload", in: sheet).first).performClick(nil)
+            try await fixture.wait { fixture.record.contains("guest@synthetic:/srv/drop/") }
+            pid = try #require(fixture.record.split(separator: " ").first.flatMap { pid_t($0) })
+            try #require(pid > 1 && kill(pid, 0) == 0)
+            switch reason {
+            case "disconnect": card.primary.performClick(nil)
+            case "failed": session.status = .failed("Disconnected"); shell.frames?.fire()
+            case "replace": try attachReady(card, to: window, generation: 2)
+            case "hide": card.removeButton.performClick(nil)
+            default: return
+            }
+            for _ in 0..<60 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(kill(pid, 0) == -1 && errno == ESRCH)
+            #expect(buttons("Uploading 0 of 1", in: window).isEmpty)
+            if reason == "hide" { #expect(card.onFiles == nil) }
+        }
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+        #expect(held?.onFiles == nil)
+        await #expect(throws: CancellationError.self) {
+            try await operations.restart(.xrdp, target: "guest@synthetic")
+        }
+    }
 }
 #endif
