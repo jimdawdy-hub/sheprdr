@@ -256,6 +256,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 button.identifier = NSUserInterfaceItemIdentifier(tile.id)
             }
             card.video?.onPointer = { [weak self] event in self?.point(at: tile.id, event: event) }
+            card.onSelectThumbnail = { [weak self] in self?.select(tile.id) }
             return card
         }
         layoutGrid()
@@ -657,6 +658,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func point(at id: String, event: GuestPointerEvent) {
+        guard card(id)?.isThumbnail != true else { return }
         if case .button(_, down: true, at: _) = event { select(id) }
         guard let target = sessions[id]?.target else { return }
         apply(router.pointer(target: target, event: event))

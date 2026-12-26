@@ -16,7 +16,8 @@ struct NativeWorkspaceShellTests {
         func present(in view: NativeGuestView) { presentations += 1 }
         func paste(_ text: GuestPasteText, terminal: Bool) async throws {}
         func key(_ code: UInt16, down: Bool, repeated: Bool) { keys.append("\(code):\(down ? "down" : "up")") }
-        func pointer(_ event: GuestPointerEvent) {}
+        var pointers: [GuestPointerEvent] = []
+        func pointer(_ event: GuestPointerEvent) { pointers.append(event) }
         func synchronizeKeys(capsLock: Bool) {}
         var disconnected = false
         func disconnect() { disconnected = true }
@@ -544,6 +545,28 @@ struct NativeWorkspaceShellTests {
             #expect(presented)
             #expect(buttons("Remove", in: window).count == 3)
             #expect(!buttons("Connect", in: window).isEmpty)
+        }
+    }
+
+    @Test func clickingLiveThumbnailsSwapsFocusWithoutSendingAGuestClick() async throws {
+        try await withWorkspace { window in
+            let content = try #require(window.contentView as? WorkspaceContentView)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let first = try attachReady(cards[0], to: window)
+            let second = try attachReady(cards[1], to: window)
+            cards[0].focusButton.performClick(nil)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Hero + Filmstrip"))
+            let click = GuestPointerEvent.button(.left, down: true, at: GuestPixel(x: 1, y: 1))
+            cards[1].video?.onPointer?(click)
+            #expect(content.focusedGuest?() == first.target)
+            #expect(second.pointers.isEmpty)
+            try #require(cards[1].isThumbnail)
+            cards[1].onSelectThumbnail?()
+            #expect(content.focusedGuest?() == second.target)
+            #expect(cards[0].isThumbnail && !cards[1].isThumbnail)
+            #expect(second.pointers.isEmpty)
         }
     }
 
