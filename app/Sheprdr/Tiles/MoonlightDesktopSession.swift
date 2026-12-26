@@ -52,6 +52,40 @@ extension SheprdrMoonlightStatus {
     }
 }
 
+// Runs on the native socket reader. DesktopAudio copies the samples before
+// returning, and the handle retains the callback owner until the reader joins.
+private func playMoonlightSamples(_ context: UnsafeMutableRawPointer?, _ samples: UnsafePointer<Int16>?, _ count: Int) {
+    guard let context, let samples, count > 0 else { return }
+    let player = Unmanaged<DesktopAudio>.fromOpaque(context).takeUnretainedValue()
+    player.append(UnsafeBufferPointer(start: samples, count: count), sampleRate: 48_000, channels: 2)
+}
+
+@MainActor final class MoonlightAudio {
+    private let player: DesktopAudio
+    private let register: (SheprdrMoonlightAudio?, UnsafeMutableRawPointer?) -> Void
+    private var playing = false
+    var enabled = false { didSet { update() } }
+    var paused = false { didSet { update() } }
+
+    init(player: DesktopAudio = DesktopAudio(),
+         register: @escaping (SheprdrMoonlightAudio?, UnsafeMutableRawPointer?) -> Void) {
+        self.player = player
+        self.register = register
+    }
+
+    private func update() {
+        let active = enabled && !paused
+        guard active != playing else { return }
+        playing = active
+        player.setEnabled(active)
+        if active {
+            register(playMoonlightSamples, Unmanaged.passUnretained(player).toOpaque())
+        } else {
+            register(nil, nil)
+        }
+    }
+}
+
 @MainActor
 final class MoonlightDesktopSession: NativeDesktopSession {
     static let retirement = MoonlightRetirement()
@@ -60,17 +94,24 @@ final class MoonlightDesktopSession: NativeDesktopSession {
         try await retirement.wait(for: id)
     }
 
-    private struct Release: @unchecked Sendable { let pointer: OpaquePointer }
+    private struct Release: @unchecked Sendable {
+        let pointer: OpaquePointer
+        let audio: MoonlightAudio
+    }
 
     private final class Handle {
         let pointer: OpaquePointer
+        let audio: MoonlightAudio
         private let lifetime: MoonlightRetirement.Lifetime
 
         @MainActor init(_ pointer: OpaquePointer, id: String) {
             self.pointer = pointer
-            let release = Release(pointer: pointer)
+            audio = MoonlightAudio { callback, context in
+                sheprdr_moonlight_set_audio(pointer, callback, context)
+            }
+            let release = Release(pointer: pointer, audio: audio)
             lifetime = MoonlightDesktopSession.retirement.hold(for: id) {
-                sheprdr_moonlight_destroy(release.pointer)
+                withExtendedLifetime(release.audio) { sheprdr_moonlight_destroy(release.pointer) }
             }
         }
     }
@@ -157,9 +198,14 @@ final class MoonlightDesktopSession: NativeDesktopSession {
         }
     }
 
+    func setAudioEnabled(_ enabled: Bool) {
+        handle?.audio.enabled = enabled
+    }
+
     func setVideoPaused(_ paused: Bool) {
-        guard let pointer = handle?.pointer else { return }
-        sheprdr_moonlight_set_video_paused(pointer, paused)
+        guard let handle else { return }
+        handle.audio.paused = paused
+        sheprdr_moonlight_set_video_paused(handle.pointer, paused)
     }
 
     func captureNextFrame() async -> CGImage? {
@@ -239,6 +285,7 @@ final class MoonlightDesktopSession: NativeDesktopSession {
     }
 
     func disconnect() {
+        setAudioEnabled(false)
         video.cancelCapture()
         handle = nil
         modifiers.removeAll()
