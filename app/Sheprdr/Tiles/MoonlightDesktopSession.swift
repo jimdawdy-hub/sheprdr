@@ -2,6 +2,7 @@
 import CSheprdrMoonlight
 import CoreMedia
 import Foundation
+import VideoToolbox
 
 extension SheprdrMoonlightStatus {
     var frameRevision: UInt64 { frame_revision }
@@ -112,12 +113,20 @@ final class MoonlightDesktopSession: NativeDesktopSession {
         sheprdr_moonlight_set_video_paused(pointer, paused)
     }
 
+    func captureNextFrame() async -> CGImage? {
+        guard let handle, status == .ready else { return nil }
+        let source = video
+        let image = await source.captureNextFrame { sheprdr_moonlight_request_keyframe(handle.pointer) }
+        return self.handle === handle && video === source && status == .ready ? image : nil
+    }
+
     func present(in view: NativeGuestView) {
         guard let pointer = handle?.pointer else { return }
         let status = sheprdr_moonlight_status(pointer)
         guard status.phase == SHEPRDR_MOONLIGHT_READY, status.width > 0, status.height > 0 else { return }
         if view.streamNeedsReset {
             view.resetStream()
+            video.cancelCapture()
             video = MoonlightPresentation()
             sheprdr_moonlight_request_keyframe(pointer)
             return
@@ -181,6 +190,7 @@ final class MoonlightDesktopSession: NativeDesktopSession {
     }
 
     func disconnect() {
+        video.cancelCapture()
         handle = nil
         modifiers.removeAll()
     }
@@ -191,10 +201,57 @@ final class MoonlightDesktopSession: NativeDesktopSession {
     }
 }
 
-private struct MoonlightPresentation {
+@MainActor final class MoonlightPresentation {
     private var format: CMVideoFormatDescription?
+    private var capture: AsyncStream<CGImage>.Continuation?
+    private var decoder: Task<Void, Never>?
 
-    mutating func sample(_ unit: H264AccessUnit) -> CMSampleBuffer? {
+    func cancelCapture() {
+        decoder?.cancel()
+        capture?.finish()
+    }
+
+    func captureNextFrame(timeout: Duration = .seconds(3), requestKeyframe: () -> Void) async -> CGImage? {
+        guard capture == nil, !Task.isCancelled else { return nil }
+        let (stream, sink) = AsyncStream.makeStream(of: CGImage.self)
+        capture = sink
+        let timer = Task {
+            try await Task.sleep(for: timeout)
+            sink.finish()
+        }
+        defer {
+            timer.cancel()
+            decoder?.cancel()
+            decoder = nil
+            capture = nil
+            sink.finish()
+        }
+        requestKeyframe()
+        var iterator = stream.makeAsyncIterator()
+        let image = await iterator.next()
+        return Task.isCancelled ? nil : image
+    }
+
+    // On macOS 14.0–14.3 the display renderer cannot return its pixel buffer.
+    private nonisolated static func decode(_ sample: CMSampleBuffer, into sink: AsyncStream<CGImage>.Continuation) {
+        defer { sink.finish() }
+        var decoder: VTDecompressionSession?
+        guard !Task.isCancelled, let format = sample.formatDescription,
+              VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil,
+                  imageBufferAttributes: nil, outputCallback: nil, decompressionSessionOut: &decoder) == noErr,
+              let decoder else { return }
+        defer { VTDecompressionSessionInvalidate(decoder) }
+        _ = VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: sample, flags: [], infoFlagsOut: nil) {
+            status, _, pixels, _, _ in
+            guard status == noErr, let pixels else { return }
+            var image: CGImage?
+            if VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &image) == noErr, let image {
+                sink.yield(image)
+            }
+        }
+    }
+
+    func sample(_ unit: H264AccessUnit) -> CMSampleBuffer? {
         if unit.isKeyFrame, let sps = unit.sps, let pps = unit.pps {
             format = Self.formatDescription(sps: sps, pps: pps)
         }
@@ -223,6 +280,9 @@ private struct MoonlightPresentation {
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] {
             attachments.first?[kCMSampleAttachmentKey_DisplayImmediately as String] = true
             if !unit.isKeyFrame { attachments.first?[kCMSampleAttachmentKey_NotSync as String] = true }
+        }
+        if unit.isKeyFrame, let capture, decoder == nil {
+            decoder = Task.detached(priority: .userInitiated) { Self.decode(sample, into: capture) }
         }
         return sample
     }
