@@ -69,22 +69,20 @@ struct HostOperations: Sendable {
 
         """
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("Sheprdr-\(UUID()).command").path
-        let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o700)
-        guard fd >= 0 else { throw HostOperationError.terminalFailed }
+        let handle = try lifetime.createTerminalFile(at: path)
+        defer { lifetime.removeTerminalFile(at: path) }
         do {
-            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             try handle.write(contentsOf: Data(script.utf8))
             try handle.close()
             let deadline = ContinuousClock.now + .seconds(10)
             try await HostCommand.run(terminal, arguments: ["-b", "com.apple.Terminal", path],
                                       timeout: .seconds(10), lifetime: lifetime)
             // Launch Services can return before Terminal has opened the command.
-            while FileManager.default.fileExists(atPath: path) {
+            while try lifetime.whileRunning({ FileManager.default.fileExists(atPath: path) }) {
                 guard ContinuousClock.now < deadline else { throw HostOperationError.terminalFailed }
                 try await Task.sleep(for: .milliseconds(100))
             }
         } catch {
-            unlink(path)
             if error is CancellationError { throw error }
             throw HostOperationError.terminalFailed
         }

@@ -8,6 +8,7 @@ enum HostCommand {
         private let lock = NSLock()
         private var stopped = false
         private var children = Set<pid_t>()
+        private var terminalFiles = Set<String>()
 
         func whileRunning<T>(_ work: () throws -> T) throws -> T {
             try lock.withLock {
@@ -32,9 +33,26 @@ enum HostCommand {
             }
         }
 
+        func createTerminalFile(at path: String) throws -> FileHandle {
+            try whileRunning {
+                let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o700)
+                guard fd >= 0 else { throw HostOperationError.terminalFailed }
+                terminalFiles.insert(path)
+                return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            }
+        }
+
+        func removeTerminalFile(at path: String) {
+            lock.withLock {
+                if terminalFiles.remove(path) != nil { unlink(path) }
+            }
+        }
+
         func stop() {
             lock.withLock {
                 stopped = true
+                for path in terminalFiles { unlink(path) }
+                terminalFiles.removeAll()
                 for pid in children { reap(pid) }
                 children.removeAll()
             }

@@ -275,3 +275,29 @@ func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool
     #expect(script.contains("StrictHostKeyChecking=ask"))
     #expect(script.hasSuffix(" -- 'guest@office-alias'\n"))
 }
+
+@Test func hostOperationsStopRemovesPendingTerminalFileAfterLauncherExit() async throws {
+    let fixture = try HostFixture(#"""
+    printf '%s\n' "$$" "$3" > "$0.launch"
+    /bin/mv "$0.launch" "$0.record"
+    """#)
+    defer { fixture.remove() }
+    let operations = HostOperations(terminal: fixture.executable)
+    let launch = Task { try await operations.openTerminal(target: "guest@test") }
+    defer { launch.cancel() }
+    for _ in 0..<200 where !FileManager.default.fileExists(atPath: fixture.record.path) {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let record = try String(contentsOf: fixture.record, encoding: .utf8).split(separator: "\n")
+    try #require(record.count == 2)
+    let pid = try #require(Int32(record[0]))
+    let path = String(record[1])
+    for _ in 0..<200 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+    try #require(kill(pid, 0) == -1 && errno == ESRCH)
+    try #require(FileManager.default.fileExists(atPath: path))
+
+    operations.stop()
+    #expect(!FileManager.default.fileExists(atPath: path))
+    await #expect(throws: CancellationError.self) { try await launch.value }
+    await #expect(throws: CancellationError.self) { try await operations.openTerminal(target: "guest@test") }
+}
