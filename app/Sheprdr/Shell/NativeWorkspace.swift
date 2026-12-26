@@ -659,6 +659,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func monitorInput() {
+        grid.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(gridScrolled),
+            name: NSView.boundsDidChangeNotification, object: grid.contentView)
         keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) { [weak self] event in
             let handled = MainActor.assumeIsolated {
                 event.window?.isKeyWindow == true && self?.keyboard(event) == true
@@ -671,6 +674,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             workspaceObservers.append(observer)
         }
+    }
+
+    @objc private func gridScrolled() {
+        guard let target = router.target, let video = card(target.id)?.video, video.window === window,
+              video.visibleRect.intersection(video.bounds).isEmpty else { return }
+        clearInput()
     }
 
     func keyboard(_ event: NSEvent) -> Bool {
@@ -794,6 +803,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if zoomed != nil && detached[id] == nil { zoomed = id }
         if layoutMode != .grid || zoomed != nil { layoutGrid() }
         guard let owner = card.window else { clearInput(); return }
+        if owner === window {
+            grid.layoutSubtreeIfNeeded()
+            card.scrollToVisible(card.bounds)
+        }
         if !owner.isKeyWindow { owner.makeKeyAndOrderFront(nil) }
         let session = sessions[id]
         let target = session.flatMap { $0.status == .ready && card.video?.hasFrame == true ? $0.target : nil }
