@@ -1,4 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
 #include "sheprdr_moonlight.h"
 
 #include <Limelight.h>
@@ -7,6 +10,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 enum {
     frames_capacity = 24,
@@ -26,6 +30,7 @@ struct SheprdrMoonlightSession {
     pthread_cond_t changed;
     pthread_t worker;
     bool worker_created, stopping, finished, terminated, needs_keyframe, video_paused;
+    bool reports_latency;
     uint64_t generation;
     SERVER_INFORMATION server;
     STREAM_CONFIGURATION config;
@@ -92,7 +97,24 @@ static int video_frame(PDECODE_UNIT unit) {
     SheprdrMoonlightSession *stream = atomic_load(&active_stream);
     if (stream == NULL) return DR_OK;
     pthread_mutex_lock(&stream->lock);
-    if (stream->stopping || stream->terminated || stream->video_paused) {
+    if (stream->stopping || stream->terminated) {
+        pthread_mutex_unlock(&stream->lock);
+        return DR_OK;
+    }
+    stream->status.frame_revision++;
+    // Hosts that report processing latency mark repeated frames with zero.
+    if (unit->frameHostProcessingLatency != 0) stream->reports_latency = true;
+    if (!stream->reports_latency || unit->frameHostProcessingLatency != 0) {
+#ifdef __APPLE__
+        stream->status.last_damage_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+            stream->status.last_damage_ns = (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+        }
+#endif
+    }
+    if (stream->video_paused) {
         pthread_mutex_unlock(&stream->lock);
         return DR_OK;
     }

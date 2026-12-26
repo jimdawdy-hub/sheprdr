@@ -35,6 +35,7 @@ typedef struct {
     SheprdrMoonlightPhase phase;
     int error_code;
     uint16_t width, height;
+    uint64_t frame_revision, last_damage_ns;
 } SheprdrMoonlightStatus;
 
 const char *sheprdr_moonlight_launch_parameters(void);
