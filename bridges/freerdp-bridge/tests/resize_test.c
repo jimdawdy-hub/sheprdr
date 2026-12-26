@@ -73,18 +73,23 @@ static void test_server_resizes_without_changing_generation(void) {
 }
 
 static unsigned layouts;
+static UINT layout_result;
+static UINT32 last_width, last_height;
 
 static UINT receive_layout(DispClientContext *channel, UINT32 count, DISPLAY_CONTROL_MONITOR_LAYOUT *layout) {
     assert(channel && count == 1 && layout);
     assert(layout->Flags == DISPLAY_CONTROL_MONITOR_PRIMARY && layout->Left == 0 && layout->Top == 0);
-    assert(layout->Width == 1280 && layout->Height == 720);
+    last_width = layout->Width;
+    last_height = layout->Height;
     assert(layout->PhysicalWidth >= 10 && layout->PhysicalHeight >= 10);
     assert(layout->DesktopScaleFactor == 100 && layout->DeviceScaleFactor == 100);
     ++layouts;
-    return CHANNEL_RC_NOT_OPEN; // A racing channel close must not end the desktop.
+    return layout_result;
 }
 
 static void test_resize_waits_for_caps_and_uses_the_latest_valid_request(void) {
+    layouts = 0;
+    layout_result = CHANNEL_RC_NOT_OPEN;
     SheprdrRDPSession session = {.instance = freerdp_new(), .generation = 33};
     assert(session.instance);
     session.instance->ContextSize = sizeof(SessionContext);
@@ -127,19 +132,122 @@ static void test_resize_waits_for_caps_and_uses_the_latest_valid_request(void) {
     const DWORD delay = service_resize(&session, now);
     assert(delay > 0 && delay != INFINITE && layouts == 0);
     assert(service_resize(&session, now + delay) == INFINITE && layouts == 1);
+    assert(last_width == 1280 && last_height == 720);
     assert(service_resize(&session, now + delay + 1000) == INFINITE && layouts == 1);
     assert(atomic_load(&session.phase) == SHEPRDR_RDP_READY);
-    assert(sheprdr_rdp_request_resize(&session, 33, 3840, 2160));
+    // The previous send raced channel closure. Swift does not resend a settled size.
+    channel_disconnected(context, &closed);
+    assert(service_resize(&session, now + delay + 1500) == INFINITE && layouts == 1);
+    channel_connected(context, &opened);
     assert(service_resize(&session, now + delay + 2000) == INFINITE && layouts == 1);
+    layout_result = CHANNEL_RC_OK;
+    assert(channel.DisplayControlCaps(&channel, 1, 1920, 1080) == CHANNEL_RC_OK);
+    const UINT64 resumed = now + delay + 2500;
+    assert(service_resize(&session, resumed) == INFINITE && layouts == 2);
+    assert(last_width == 1280 && last_height == 720);
+    assert(service_resize(&session, resumed + 1000) == INFINITE && layouts == 2);
+
+    assert(sheprdr_rdp_request_resize(&session, 33, 3840, 2160));
+    assert(service_resize(&session, resumed + 2000) == INFINITE && layouts == 2);
     assert(sheprdr_rdp_request_resize(&session, 33, 1280, 720));
     channel_disconnected(context, &closed);
-    assert(service_resize(&session, now + delay + 3000) == INFINITE && layouts == 1);
+    assert(service_resize(&session, resumed + 3000) == INFINITE && layouts == 2);
     atomic_store(&session.stopping, true);
     assert(!sheprdr_rdp_request_resize(&session, 33, 1280, 720));
     CloseHandle(session.wake);
     pthread_mutex_destroy(&session.input_lock);
     freerdp_context_free(session.instance);
     freerdp_free(session.instance);
+}
+
+static UINT request_during_send(DispClientContext *channel, UINT32 count, DISPLAY_CONTROL_MONITOR_LAYOUT *layout) {
+    SheprdrRDPSession *session = channel->custom;
+    assert(sheprdr_rdp_request_resize(session, session->generation, 1440, 900));
+    return receive_layout(channel, count, layout);
+}
+
+static UINT handoff_during_send(DispClientContext *channel, UINT32 count, DISPLAY_CONTROL_MONITOR_LAYOUT *layout) {
+    const UINT result = receive_layout(channel, count, layout);
+    // FreeRDP reuses the plugin's context across channel openings.
+    SessionContext context = {.owner = channel->custom};
+    const ChannelDisconnectedEventArgs closed = {.name = DISP_DVC_CHANNEL_NAME, .pInterface = channel};
+    const ChannelConnectedEventArgs opened = {.name = DISP_DVC_CHANNEL_NAME, .pInterface = channel};
+    channel_disconnected(&context, &closed);
+    channel_connected(&context, &opened);
+    assert(channel->DisplayControlCaps(channel, 1, 1920, 1080) == CHANNEL_RC_OK);
+    return result;
+}
+
+static void test_resize_coalesces_updates_and_replays_after_a_successful_handoff(void) {
+    SheprdrRDPSession session = {.generation = 42, .dynamic_resolution = true};
+    SessionContext context = {.owner = &session};
+    atomic_init(&session.phase, SHEPRDR_RDP_READY);
+    atomic_init(&session.stopping, false);
+    assert(pthread_mutex_init(&session.input_lock, NULL) == 0);
+    session.wake = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(session.wake);
+    layouts = 0;
+    layout_result = CHANNEL_RC_OK;
+    DispClientContext channel = {.SendMonitorLayout = receive_layout};
+    const ChannelConnectedEventArgs opened = {.name = DISP_DVC_CHANNEL_NAME, .pInterface = &channel};
+    const ChannelDisconnectedEventArgs closed = {.name = DISP_DVC_CHANNEL_NAME, .pInterface = &channel};
+    channel_connected(&context, &opened);
+    assert(channel.DisplayControlCaps(&channel, 1, 1920, 1080) == CHANNEL_RC_OK);
+    // Advance the worker clock past any real-time caps callback during this test.
+    const UINT64 now = GetTickCount64() + 60000;
+    assert(service_resize(&session, now) == INFINITE && layouts == 0);
+    assert(sheprdr_rdp_request_resize(&session, 42, 1280, 720));
+    assert(service_resize(&session, now) == INFINITE && layouts == 1);
+    assert(sheprdr_rdp_request_resize(&session, 42, 1440, 900));
+    assert(service_resize(&session, now + 100) == 400 && layouts == 1);
+    assert(sheprdr_rdp_request_resize(&session, 42, 1601, 900));
+    assert(service_resize(&session, now + 499) == 1 && layouts == 1);
+    assert(service_resize(&session, now + 500) == INFINITE && layouts == 2);
+    assert(last_width == 1600 && last_height == 900);
+
+    channel_disconnected(&context, &closed);
+    channel_connected(&context, &opened);
+    assert(channel.DisplayControlCaps(&channel, 1, 1920, 1080) == CHANNEL_RC_OK);
+    assert(service_resize(&session, now + 999) == 1 && layouts == 2);
+    assert(service_resize(&session, now + 1000) == INFINITE && layouts == 3);
+    assert(last_width == 1600 && last_height == 900);
+    assert(service_resize(&session, now + 1500) == INFINITE && layouts == 3);
+
+    // While waiting for the disconnect callback, a new window size must stay queued.
+    layout_result = CHANNEL_RC_NOT_OPEN;
+    assert(sheprdr_rdp_request_resize(&session, 42, 1440, 900));
+    assert(service_resize(&session, now + 1500) == INFINITE && layouts == 4);
+    assert(sheprdr_rdp_request_resize(&session, 42, 1536, 864));
+    assert(service_resize(&session, now + 2000) == INFINITE && layouts == 4);
+    channel_disconnected(&context, &closed);
+    channel_connected(&context, &opened);
+    layout_result = CHANNEL_RC_OK;
+    assert(channel.DisplayControlCaps(&channel, 1, 1920, 1080) == CHANNEL_RC_OK);
+    assert(service_resize(&session, now + 2500) == INFINITE && layouts == 5);
+    assert(last_width == 1536 && last_height == 864);
+
+    // A stale send result must not disable a channel that already renegotiated.
+    channel.SendMonitorLayout = handoff_during_send;
+    layout_result = CHANNEL_RC_NOT_OPEN;
+    assert(sheprdr_rdp_request_resize(&session, 42, 1728, 972));
+    assert(service_resize(&session, now + 3000) == INFINITE && layouts == 6);
+    channel.SendMonitorLayout = receive_layout;
+    layout_result = CHANNEL_RC_OK;
+    assert(service_resize(&session, now + 3500) == INFINITE && layouts == 7);
+    assert(last_width == 1728 && last_height == 972);
+    assert(service_resize(&session, now + 4000) == INFINITE && layouts == 7);
+
+    // A send completing late must consume only its own size, never a newer request.
+    channel.SendMonitorLayout = request_during_send;
+    assert(sheprdr_rdp_request_resize(&session, 42, 1280, 720));
+    assert(service_resize(&session, now + 4000) == INFINITE && layouts == 8);
+    assert(service_resize(&session, now + 4500) == INFINITE && layouts == 9);
+    assert(last_width == 1440 && last_height == 900);
+    channel.SendMonitorLayout = receive_layout;
+    assert(service_resize(&session, now + 5000) == INFINITE && layouts == 9);
+    channel_disconnected(&context, &closed);
+    CloseHandle(session.wake);
+    pthread_mutex_destroy(&session.input_lock);
 }
 
 static UINT offer_clipboard(CliprdrClientContext *channel, const CLIPRDR_FORMAT_LIST *list) {
@@ -211,5 +319,6 @@ int main(void) {
     test_clipboard_session_scope();
     test_server_resizes_without_changing_generation();
     test_resize_waits_for_caps_and_uses_the_latest_valid_request();
+    test_resize_coalesces_updates_and_replays_after_a_successful_handoff();
     return 0;
 }

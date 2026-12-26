@@ -25,7 +25,7 @@
 #include <winpr/synch.h>
 #include <winpr/sysinfo.h>
 
-enum { input_capacity = 512, pin_size = 32, max_certificate_chain = 1 << 20 };
+enum { input_capacity = 512, pin_size = 32, max_certificate_chain = 1 << 20, resize_interval_ms = 500 };
 
 typedef enum { send_key, send_pointer, sync_keys, paste_keys } InputKind;
 
@@ -38,7 +38,7 @@ typedef struct {
 
 typedef struct {
     DispClientContext *channel;
-    uint64_t max_area, send_after_ms;
+    uint64_t max_area, send_after_ms, caps_generation;
     uint32_t width, height;
     bool pending;
 } DisplayControl;
@@ -206,12 +206,17 @@ static bool initialize_graphics_pipeline(SessionContext *context) {
 static UINT display_caps(DispClientContext *channel, UINT32 monitors, UINT32 factor_a, UINT32 factor_b) {
     SheprdrRDPSession *session = channel->custom;
     pthread_mutex_lock(&session->input_lock);
-    if (session->display.channel == channel) {
+    DisplayControl *display = &session->display;
+    if (display->channel == channel) {
+        display->caps_generation++;
         const uint64_t area = (uint64_t)factor_a * factor_b;
         const uint64_t limit = DISPLAY_CONTROL_MAX_MONITOR_WIDTH * DISPLAY_CONTROL_MAX_MONITOR_HEIGHT;
-        session->display.max_area = monitors * (area < limit ? area : limit);
+        display->max_area = monitors * (area < limit ? area : limit);
+        // A login handoff can open a new server channel without changing the window size.
+        display->pending = display->width != 0;
         // Like FreeRDP's X11 client, wait out the interval when Windows ignores early layouts.
-        session->display.send_after_ms = GetTickCount64() + 500;
+        const uint64_t earliest = GetTickCount64() + resize_interval_ms;
+        if (display->send_after_ms < earliest) display->send_after_ms = earliest;
         SetEvent(session->wake);
     }
     pthread_mutex_unlock(&session->input_lock);
@@ -388,14 +393,18 @@ static DWORD service_resize(SheprdrRDPSession *session, UINT64 now) {
         pthread_mutex_unlock(&session->input_lock);
         return delay;
     }
-    const uint32_t width = display->width & ~1u; // MS-RDPEDISP requires even widths.
+    const uint32_t width = display->width;
     const uint32_t height = display->height;
-    const uint64_t max_area = display->max_area;
-    display->pending = false;
+    if (!valid_layout(width, height) || (uint64_t)width * height > display->max_area ||
+        !channel->SendMonitorLayout || atomic_load(&session->stopping)) {
+        display->pending = false;
+        pthread_mutex_unlock(&session->input_lock);
+        return INFINITE;
+    }
+    const uint64_t caps_generation = display->caps_generation;
+    display->send_after_ms = now + resize_interval_ms;
     pthread_mutex_unlock(&session->input_lock);
 
-    if (!valid_layout(width, height) || (uint64_t)width * height > max_area ||
-        !channel->SendMonitorLayout || atomic_load(&session->stopping)) return INFINITE;
     DISPLAY_CONTROL_MONITOR_LAYOUT layout = {
         .Flags = DISPLAY_CONTROL_MONITOR_PRIMARY, .Width = width, .Height = height,
         // Physical dimensions in millimeters at 96 DPI.
@@ -404,8 +413,17 @@ static DWORD service_resize(SheprdrRDPSession *session, UINT64 now) {
     };
     // The plugin lives until transport teardown. Its lock serializes sends with
     // channel closure, which may invoke our disconnect callback synchronously.
-    // A failed or ignored request leaves the negotiated desktop intact.
-    (void)channel->SendMonitorLayout(channel, 1, &layout);
+    const UINT result = channel->SendMonitorLayout(channel, 1, &layout);
+    pthread_mutex_lock(&session->input_lock);
+    // The same plugin context can already have new caps by the time this returns.
+    if (display->channel == channel && display->caps_generation == caps_generation) {
+        if (result == CHANNEL_RC_NOT_OPEN) {
+            display->max_area = 0; // Wait for fresh caps, even if the window changes again.
+        } else if (display->width == width && display->height == height) {
+            display->pending = false;
+        }
+    }
+    pthread_mutex_unlock(&session->input_lock);
     return INFINITE;
 }
 
@@ -617,7 +635,7 @@ bool sheprdr_rdp_request_resize(SheprdrRDPSession *session, uint64_t generation,
     const bool accepted = !atomic_load(&session->stopping) &&
         (phase == SHEPRDR_RDP_CONNECTING || phase == SHEPRDR_RDP_READY);
     if (accepted) {
-        session->display.width = width;
+        session->display.width = width & ~1u; // MS-RDPEDISP requires even widths.
         session->display.height = height;
         session->display.pending = true;
         SetEvent(session->wake);
