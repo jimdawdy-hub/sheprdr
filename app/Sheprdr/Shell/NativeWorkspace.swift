@@ -1328,6 +1328,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         connecting[tile.id] = Task { [weak self] in
             do {
+                try await MoonlightDesktopSession.waitForRetirement(of: tile.id)
+                try Task.checkCancellation()
                 let prepared = try await prepare()
                 try Task.checkCancellation()
                 guard let desktop = MoonlightDesktopSession(tile: tile, prepared: prepared, generation: generation) else {

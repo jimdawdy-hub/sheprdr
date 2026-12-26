@@ -588,5 +588,32 @@ extension NativeWorkspaceShellTests {
             #expect(attempts == 1)
         }
     }
+
+    @Test func sunshineReplacementWaitsForNativeTeardownAndCanBeCancelled() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .moonlight })
+            var stream: MoonlightRetirement.Lifetime? = MoonlightDesktopSession.retirement.hold {}
+            try #require(stream != nil)
+            var attempts: [Int] = []
+            for attempt in 1...2 {
+                shell.startMoonlight(card) {
+                    attempts.append(attempt)
+                    throw SunshineControlError.connectionUnavailable
+                }
+                try await Task.sleep(for: .milliseconds(120))
+                #expect(attempts.isEmpty)
+                #expect(card.primary.title == "Cancel")
+                if attempt == 1 && card.primary.title == "Cancel" { card.primary.performClick(nil) }
+            }
+            stream = nil
+            for _ in 0..<60 where attempts.isEmpty { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(attempts == [2])
+            #expect(card.primary.title == "Reconnect")
+        }
+    }
 }
 #endif
