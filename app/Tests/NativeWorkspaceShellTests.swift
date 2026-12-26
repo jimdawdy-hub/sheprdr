@@ -11,8 +11,8 @@ struct NativeWorkspaceShellTests {
         var allowsAutomaticReconnect = false
         var loginForTrustRetry: (username: String?, password: String?)?
         var keys: [String] = []
-        init(id: String = "test", generation: UInt64 = 1) {
-            target = DesktopInputTarget(id: id, generation: generation, transport: .rdp)
+        init(id: String = "test", generation: UInt64 = 1, transport: DesktopInputTarget.Transport = .rdp) {
+            target = DesktopInputTarget(id: id, generation: generation, transport: transport)
         }
         var presentations = 0
         var revision: UInt64 = 1
@@ -36,7 +36,8 @@ struct NativeWorkspaceShellTests {
         func key(_ code: UInt16, down: Bool, repeated: Bool) { keys.append("\(code):\(down ? "down" : "up")") }
         var pointers: [GuestPointerEvent] = []
         func pointer(_ event: GuestPointerEvent) { pointers.append(event) }
-        func synchronizeKeys(capsLock: Bool) {}
+        var synchronizedCaps = [Bool]()
+        func synchronizeKeys(capsLock: Bool) { synchronizedCaps.append(capsLock) }
         var disconnected = false
         func disconnect() { disconnected = true }
     }
@@ -121,9 +122,10 @@ struct NativeWorkspaceShellTests {
         }
     }
     @discardableResult
-    func attachReady(_ card: NativeTileCard, to window: NSWindow, generation: UInt64 = 1) throws -> ReadySession {
+    func attachReady(_ card: NativeTileCard, to window: NSWindow, generation: UInt64 = 1,
+                     transport: DesktopInputTarget.Transport = .rdp) throws -> ReadySession {
         let shell = try #require(window.delegate as? NativeWorkspace)
-        let session = ReadySession(id: card.tile.id, generation: generation)
+        let session = ReadySession(id: card.tile.id, generation: generation, transport: transport)
         let context = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         card.video?.presentRDP(try #require(context.makeImage()), revision: 1)

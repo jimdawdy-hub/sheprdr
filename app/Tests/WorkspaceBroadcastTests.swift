@@ -241,5 +241,26 @@ extension NativeWorkspaceShellTests {
             #expect(peers.allSatisfy { $0.pasted.isEmpty })
         }
     }
+
+    @Test func broadcastCapsLockUsesEachSelectedProtocolAndKeepsPointerInputLocal() async throws {
+        try await withWorkspace { window in
+            let cards = try broadcastCards(window)
+            let first = try attachReady(cards[0], to: window)
+            let second = try attachReady(cards[1], to: window)
+            let stream = try attachReady(cards[2], to: window, transport: .moonlight)
+            try await chooseBroadcast(cards, in: window)
+            #expect(first.synchronizedCaps.count == 1)
+            #expect(second.synchronizedCaps == first.synchronizedCaps)
+            #expect(try pressKey(57, "", in: window, type: .flagsChanged, flags: .capsLock))
+            #expect(try pressKey(57, "", in: window, type: .flagsChanged))
+            #expect(first.synchronizedCaps.suffix(2) == [true, false])
+            #expect(second.synchronizedCaps == first.synchronizedCaps)
+            #expect(stream.keys == ["57:down", "57:up", "57:down", "57:up"])
+            let click = GuestPointerEvent.button(.left, down: true, at: .init(x: 1, y: 2))
+            cards[0].video?.onPointer?(click)
+            #expect(first.pointers == [click])
+            #expect(second.pointers.isEmpty && stream.pointers.isEmpty)
+        }
+    }
 }
 #endif

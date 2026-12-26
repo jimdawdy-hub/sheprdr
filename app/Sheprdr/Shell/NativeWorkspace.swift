@@ -796,6 +796,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             select(first.id)
             guard router.target == first else { return }
             broadcast = targets
+            for target in targets.dropFirst() {
+                sessions[target.id]?.synchronizeKeys(capsLock: NSEvent.modifierFlags.contains(.capsLock))
+            }
             configureClipboard()
             for target in targets { card(target.id)?.broadcasting = true }
             banner.title = "BROADCASTING INPUT TO \(targets.count) DESKTOPS — PRESS ESC OR CLICK TO STOP"
@@ -906,11 +909,14 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let effects: [NativeInputEffect]
         if event.type == .flagsChanged {
             if event.keyCode == 0x39, let target = router.target {
-                if target.transport == .moonlight, let connection = sessions[target.id] {
-                    connection.key(event.keyCode, down: true, repeated: false)
-                    connection.key(event.keyCode, down: false, repeated: false)
-                } else {
-                    sessions[target.id]?.synchronizeKeys(capsLock: event.modifierFlags.contains(.capsLock))
+                for recipient in broadcast.isEmpty ? [target] : broadcast {
+                    guard let session = sessions[recipient.id], session.target == recipient else { continue }
+                    if recipient.transport == .moonlight {
+                        session.key(event.keyCode, down: true, repeated: false)
+                        session.key(event.keyCode, down: false, repeated: false)
+                    } else {
+                        session.synchronizeKeys(capsLock: event.modifierFlags.contains(.capsLock))
+                    }
                 }
                 return true
             }
