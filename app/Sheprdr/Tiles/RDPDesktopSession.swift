@@ -4,7 +4,7 @@ import CSheprdrRDP
 import Foundation
 
 @MainActor
-final class RDPDesktopSession: NativeDesktopSession {
+final class RDPDesktopSession: RDPClipboardSession {
     private struct Release: @unchecked Sendable {
         let handle: OpaquePointer
     }
@@ -27,6 +27,7 @@ final class RDPDesktopSession: NativeDesktopSession {
     private var handle: Handle?
     private var display: RDPDisplay
     private var pasteInProgress = false
+    private var pendingDelivery: ContinuousClock.Instant?
 
     init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?,
           dynamicResolution: Bool = true) {
@@ -145,22 +146,101 @@ final class RDPDesktopSession: NativeDesktopSession {
         if let image = image(presenting: true) { view.presentRDP(image, revision: display.revision) }
     }
 
+    var clipboardReady: Bool {
+        guard let handle else { return false }
+        return sheprdr_rdp_clipboard_connected(handle.pointer)
+    }
+
+    var canOfferClipboard: Bool {
+        guard let handle, !pasteInProgress, !waitingForDelivery(handle) else { return false }
+        return sheprdr_rdp_clipboard_ready(handle.pointer)
+    }
+
+    func setClipboardActive(_ active: Bool) {
+        if let handle { sheprdr_rdp_set_clipboard_active(handle.pointer, active) }
+    }
+
+    func takeClipboard() -> RDPClipboardPacket? {
+        guard let handle else { return nil }
+        return Self.clipboardPacket(sheprdr_rdp_take_clipboard(handle.pointer))
+    }
+
+    static func clipboardPacket(_ value: SheprdrRDPClipboardData) -> RDPClipboardPacket? {
+        guard let bytes = value.data else { return nil }
+        guard value.size > 0, value.size <= 64 * 1024 * 1024 + 124 else {
+            free(bytes)
+            return nil
+        }
+        let data = Data(bytesNoCopy: bytes, count: value.size, deallocator: .free)
+        switch value.format {
+        case SHEPRDR_RDP_CLIPBOARD_TEXT: return .unicode(data)
+        case SHEPRDR_RDP_CLIPBOARD_DIB: return .dib(data)
+        case SHEPRDR_RDP_CLIPBOARD_PNG: return .png(data)
+        default: return nil
+        }
+    }
+
+    func offerClipboard(_ value: RDPClipboardContent, manual: Bool) -> Bool {
+        guard canOfferClipboard, let handle else { return false }
+        return publish(value, on: handle, explicit: manual)
+    }
+
+    private func publish(_ value: RDPClipboardContent, on handle: Handle, explicit: Bool) -> Bool {
+        switch value {
+        case let .text(text):
+            return text.rdpData.withUnsafeBytes { raw in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                return explicit ? sheprdr_rdp_offer_text(handle.pointer, bytes.baseAddress, bytes.count)
+                    : sheprdr_rdp_sync_text(handle.pointer, bytes.baseAddress, bytes.count)
+            }
+        case let .image(image):
+            return image.png.withUnsafeBytes { png in
+                image.dib.withUnsafeBytes { dib in
+                    sheprdr_rdp_offer_image(handle.pointer, png.bindMemory(to: UInt8.self).baseAddress, png.count,
+                                            dib.bindMemory(to: UInt8.self).baseAddress, dib.count, explicit)
+                }
+            }
+        }
+    }
+
+    func pasteImage(_ image: RDPClipboardImage, terminal: Bool) async throws {
+        try await paste(.image(image), terminal: terminal)
+    }
+
     func paste(_ text: GuestPasteText, terminal: Bool) async throws {
+        try await paste(.text(text), terminal: terminal)
+    }
+
+    // Cancellation after the key chord must not replace the owner's data mid-fetch.
+    private func waitingForDelivery(_ handle: Handle) -> Bool {
+        guard let pendingDelivery else { return false }
+        return ContinuousClock.now < pendingDelivery &&
+            sheprdr_rdp_paste_result(handle.pointer) == SHEPRDR_PASTE_ACCEPTED &&
+            !sheprdr_rdp_paste_data_sent(handle.pointer)
+    }
+
+    private func paste(_ value: RDPClipboardContent, terminal: Bool) async throws {
         try Task.checkCancellation()
         guard let handle, !pasteInProgress else { throw GuestPasteError.unavailable }
         pasteInProgress = true
         defer { pasteInProgress = false }
         // xrdp can show the desktop before its clipboard service finishes connecting.
         let readyDeadline = ContinuousClock.now + .seconds(5)
-        while !sheprdr_rdp_clipboard_ready(handle.pointer) {
+        var triedPromotion = false
+        while true {
+            try Task.checkCancellation()
             guard self.handle === handle, status == .ready, ContinuousClock.now < readyDeadline else { throw GuestPasteError.unavailable }
+            if clipboardReady && !waitingForDelivery(handle) {
+                // A matching automatic offer can be promoted before its ACK arrives.
+                let ready = sheprdr_rdp_clipboard_ready(handle.pointer)
+                if ready || !triedPromotion {
+                    if publish(value, on: handle, explicit: true) { break }
+                    guard !ready else { throw GuestPasteError.unavailable }
+                    triedPromotion = true
+                }
+            }
             try await Task.sleep(for: .milliseconds(25))
         }
-        try Task.checkCancellation()
-        let offered = text.rdpData.withUnsafeBytes { buffer in
-            sheprdr_rdp_offer_text(handle.pointer, buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count)
-        }
-        guard offered else { throw GuestPasteError.unavailable }
         var sentKeys = false
         do {
             let deadline = ContinuousClock.now + .seconds(4)
@@ -172,13 +252,15 @@ final class RDPDesktopSession: NativeDesktopSession {
             guard self.handle === handle, sheprdr_rdp_paste_result(handle.pointer) == SHEPRDR_PASTE_ACCEPTED,
                   sheprdr_rdp_paste_keys(handle.pointer, terminal) else { throw GuestPasteError.unavailable }
             sentKeys = true
-            // A second paste must not replace the text while the guest is fetching the first one.
+            // A second paste must wait for the first transfer, including images.
             let deliveryDeadline = ContinuousClock.now + .seconds(4)
+            pendingDelivery = deliveryDeadline
             while !sheprdr_rdp_paste_data_sent(handle.pointer) {
                 guard sheprdr_rdp_paste_result(handle.pointer) == SHEPRDR_PASTE_ACCEPTED else { throw GuestPasteError.unavailable }
                 guard ContinuousClock.now < deliveryDeadline else { throw GuestPasteError.notRequested }
                 try await Task.sleep(for: .milliseconds(10))
             }
+            pendingDelivery = nil
         } catch {
             // After key delivery, a focus change must let the original guest finish its request.
             if !sentKeys || !Task.isCancelled { sheprdr_rdp_cancel_paste(handle.pointer) }
@@ -220,6 +302,7 @@ final class RDPDesktopSession: NativeDesktopSession {
     }
 
     func disconnect() {
+        setClipboardActive(false)
         loginForTrustRetry = nil
         handle = nil
     }

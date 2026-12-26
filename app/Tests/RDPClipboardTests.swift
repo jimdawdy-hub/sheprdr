@@ -1,10 +1,36 @@
 #if canImport(CSheprdrRDP)
 import AppKit
+import CSheprdrRDP
 import Testing
 @testable import SheprdrCompanion
 
 @MainActor @Suite(.serialized)
 struct RDPClipboardTests {
+    @Test func realSessionAdoptsOwnedClipboardBuffersAndDispatchesOnlyKnownFormats() throws {
+        let session: any RDPClipboardSession.Type = RDPDesktopSession.self
+        #expect(session == RDPDesktopSession.self)
+        func envelope(_ data: Data, _ format: UInt32) throws -> SheprdrRDPClipboardData {
+            let owned = try #require(malloc(data.count)?.assumingMemoryBound(to: UInt8.self))
+            data.copyBytes(to: owned, count: data.count)
+            return .init(data: owned, size: data.count, format: format)
+        }
+        let text = try GuestPasteText("guest", limit: 32)
+        let textValue = try envelope(text.rdpData, SHEPRDR_RDP_CLIPBOARD_TEXT)
+        #expect(RDPDesktopSession.clipboardPacket(textValue)?.text(limit: 32)?.text == "guest")
+        let dibValue = try envelope(dib, SHEPRDR_RDP_CLIPBOARD_DIB)
+        let png = try RDPClipboardImage(dib: dib).png
+        let pngValue = try envelope(png, SHEPRDR_RDP_CLIPBOARD_PNG)
+        guard case let .dib(bitmap) = RDPDesktopSession.clipboardPacket(dibValue),
+              case let .png(encoded) = RDPDesktopSession.clipboardPacket(pngValue) else {
+            Issue.record("Image format not preserved")
+            return
+        }
+        #expect(bitmap == dib && encoded == png)
+        #expect(RDPDesktopSession.clipboardPacket(.init()) == nil)
+        let files = try envelope(dib, 15)
+        #expect(RDPDesktopSession.clipboardPacket(files) == nil)
+    }
+
     final class Peer: RDPClipboardSession {
         let target: DesktopInputTarget
         var status = NativeDesktopStatus.ready
