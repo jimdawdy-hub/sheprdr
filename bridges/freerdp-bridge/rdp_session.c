@@ -50,6 +50,7 @@ struct SheprdrRDPSession {
     unsigned char pin[pin_size];
     bool has_pin;
     char first_use_sha256[pin_size * 2 + 1];
+    bool certificate_rejected;
     bool certificate_changed;
     bool certificate_outside_validity;
     pthread_t worker;
@@ -104,6 +105,7 @@ static int verify_certificate(freerdp *instance, const BYTE *data, size_t length
     const SessionContext *context = (const SessionContext *)instance->context;
     SheprdrRDPSession *session = context->owner;
     const rdpSettings *settings = context->base.settings;
+    session->certificate_rejected = true;
     if ((flags & (VERIFY_CERT_FLAG_GATEWAY | VERIFY_CERT_FLAG_REDIRECT)) != 0 ||
         length == 0 || length > max_certificate_chain ||
         host == NULL || strcasecmp(host, freerdp_settings_get_string(settings, FreeRDP_ServerHostname)) != 0 ||
@@ -127,7 +129,10 @@ static int verify_certificate(freerdp *instance, const BYTE *data, size_t length
         session->certificate_outside_validity = true;
         return 0;
     }
-    if (session->has_pin && CRYPTO_memcmp(digest, session->pin, pin_size) == 0) return 2;
+    if (session->has_pin && CRYPTO_memcmp(digest, session->pin, pin_size) == 0) {
+        session->certificate_rejected = false;
+        return 2;
+    }
     if (session->has_pin || (flags & VERIFY_CERT_FLAG_CHANGED) != 0) {
         session->certificate_changed = true;
         return 0;
@@ -572,9 +577,13 @@ bool sheprdr_rdp_paste_data_sent(SheprdrRDPSession *session) {
 }
 
 SheprdrRDPStatus sheprdr_rdp_status(const SheprdrRDPSession *session) {
+    const SheprdrRDPPhase phase = (SheprdrRDPPhase)atomic_load(&session->phase);
+    // The transport may report its own teardown error after our certificate veto.
+    // Never let that turn a rejected handshake into a retryable network failure.
+    const bool rejected = phase == SHEPRDR_RDP_FAILED && session->certificate_rejected;
     return (SheprdrRDPStatus){
-        .phase = (SheprdrRDPPhase)atomic_load(&session->phase),
-        .protocol_error = atomic_load(&session->protocol_error),
+        .phase = phase,
+        .protocol_error = rejected ? FREERDP_ERROR_TLS_CONNECT_FAILED : atomic_load(&session->protocol_error),
     };
 }
 
@@ -589,8 +598,8 @@ SheprdrRDPError sheprdr_rdp_error(uint32_t protocol_error) {
 }
 
 SheprdrRDPCertificateFailure sheprdr_rdp_certificate_failure(const SheprdrRDPSession *session) {
-    if (atomic_load(&session->phase) != SHEPRDR_RDP_FAILED ||
-        atomic_load(&session->protocol_error) != FREERDP_ERROR_TLS_CONNECT_FAILED)
+    const SheprdrRDPStatus status = sheprdr_rdp_status(session);
+    if (status.phase != SHEPRDR_RDP_FAILED || status.protocol_error != FREERDP_ERROR_TLS_CONNECT_FAILED)
         return (SheprdrRDPCertificateFailure){0};
     return (SheprdrRDPCertificateFailure){
         .first_use_sha256 = session->first_use_sha256[0] != '\0' ? session->first_use_sha256 : NULL,

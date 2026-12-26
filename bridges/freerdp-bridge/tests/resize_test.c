@@ -189,7 +189,25 @@ static void test_clipboard_session_scope(void) {
     pthread_mutex_destroy(&session.clipboard.lock);
 }
 
+static void test_certificate_rejection_dominates_a_later_transport_error(void) {
+    SheprdrRDPSession session = {.instance = freerdp_new(), .generation = 15};
+    assert(session.instance);
+    session.instance->ContextSize = sizeof(SessionContext);
+    assert(freerdp_context_new(session.instance));
+    ((SessionContext *)session.instance->context)->owner = &session;
+    atomic_init(&session.phase, SHEPRDR_RDP_CONNECTING);
+    atomic_init(&session.protocol_error, FREERDP_ERROR_CONNECT_TRANSPORT_FAILED);
+    assert(!verify_certificate(session.instance, NULL, 0, "localhost", 3389, 0));
+    atomic_store(&session.phase, SHEPRDR_RDP_FAILED);
+    assert(sheprdr_rdp_status(&session).protocol_error == FREERDP_ERROR_TLS_CONNECT_FAILED);
+    session.certificate_changed = true;
+    assert(sheprdr_rdp_certificate_failure(&session).certificate_changed);
+    freerdp_context_free(session.instance);
+    freerdp_free(session.instance);
+}
+
 int main(void) {
+    test_certificate_rejection_dominates_a_later_transport_error();
     test_clipboard_session_scope();
     test_server_resizes_without_changing_generation();
     test_resize_waits_for_caps_and_uses_the_latest_valid_request();
