@@ -41,6 +41,35 @@ final class NativeGuestView: NSView {
     var streamCanAcceptFrames: Bool { streamLayer.sampleBufferRenderer.isReadyForMoreMediaData }
     var streamNeedsReset: Bool { streamLayer.sampleBufferRenderer.requiresFlushToResumeDecoding }
 
+    func visualFingerprint() -> UInt64? {
+        guard #available(macOS 14.4, *), streamSize != nil, isVisibleForPresentation,
+              let pixels = streamLayer.sampleBufferRenderer.displayedPixelBuffer() else { return nil }
+        let format = CVPixelBufferGetPixelFormatType(pixels)
+        let bgra = format == kCVPixelFormatType_32BGRA
+        guard bgra || format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+              format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+              CVPixelBufferLockBaseAddress(pixels, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        let base = bgra ? CVPixelBufferGetBaseAddress(pixels) : CVPixelBufferGetBaseAddressOfPlane(pixels, 0)
+        let row = bgra ? CVPixelBufferGetBytesPerRow(pixels) : CVPixelBufferGetBytesPerRowOfPlane(pixels, 0)
+        let width = CVPixelBufferGetWidth(pixels)
+        let height = CVPixelBufferGetHeight(pixels)
+        guard let bytes = base?.assumingMemoryBound(to: UInt8.self), width > 0, height > 0,
+              row >= width * (bgra ? 4 : 1) else { return nil }
+        // Compare at most 96 × 54 quantized luma samples without copying a frame.
+        var signature = Hasher()
+        signature.combine(width)
+        signature.combine(height)
+        for y in stride(from: 0, to: height, by: (height + 53) / 54) {
+            let line = bytes.advanced(by: y * row)
+            for x in stride(from: 0, to: width, by: (width + 95) / 96) {
+                let luma = bgra ? (Int(line[x * 4]) + 2 * Int(line[x * 4 + 1]) + Int(line[x * 4 + 2])) / 4 : Int(line[x])
+                signature.combine(luma >> 3)
+            }
+        }
+        return UInt64(truncatingIfNeeded: signature.finalize())
+    }
+
     func nativeScreenshot() -> CGImage? {
         if let rdpFrame { return rdpFrame }
         guard #available(macOS 14.4, *), streamSize != nil,

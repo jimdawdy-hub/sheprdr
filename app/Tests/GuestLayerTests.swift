@@ -38,14 +38,23 @@ import Testing
         #expect(video.contents as AnyObject? === first)
     }
 
-    private func sample(level: UInt8, width: Int = 128, height: Int = 64) throws -> CMSampleBuffer {
+    private func sample(level: UInt8, width: Int = 128, height: Int = 64, planar: Bool = false) throws -> CMSampleBuffer {
         var buffer: CVPixelBuffer?
         let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
-        try #require(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, attributes, &buffer) == kCVReturnSuccess)
+        let type = planar ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA
+        try #require(CVPixelBufferCreate(nil, width, height, type, attributes, &buffer) == kCVReturnSuccess)
         let pixels = try #require(buffer)
         try #require(CVPixelBufferLockBaseAddress(pixels, []) == kCVReturnSuccess)
-        let base = try #require(CVPixelBufferGetBaseAddress(pixels))
-        memset(base, Int32(level), CVPixelBufferGetBytesPerRow(pixels) * height)
+        if planar {
+            for plane in 0...1 {
+                let base = try #require(CVPixelBufferGetBaseAddressOfPlane(pixels, plane))
+                let bytes = CVPixelBufferGetBytesPerRowOfPlane(pixels, plane) * CVPixelBufferGetHeightOfPlane(pixels, plane)
+                memset(base, plane == 0 ? Int32(level) : 128, bytes)
+            }
+        } else {
+            let base = try #require(CVPixelBufferGetBaseAddress(pixels))
+            memset(base, Int32(level), CVPixelBufferGetBytesPerRow(pixels) * height)
+        }
         CVPixelBufferUnlockBaseAddress(pixels, [])
         var format: CMVideoFormatDescription?
         try #require(CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pixels,
@@ -85,6 +94,42 @@ import Testing
         #expect(screenshot.width == 128 && screenshot.height == 64)
         view.clearFrame()
         #expect(view.nativeScreenshot() == nil)
+    }
+
+    @Test func moonlightVisualActivityIgnoresRepeatedImagesAndPausesWhileHidden() async throws {
+        guard #available(macOS 14.4, *) else { return }
+        _ = NSApplication.shared
+        let rect = NSRect(x: 96, y: 96, width: 256, height: 128)
+        let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = .floating
+        window.orderFrontRegardless()
+        defer { window.close() }
+        for planar in [true, false] {
+            let view = NativeGuestView(frame: rect)
+            window.contentView = view
+            #expect(view.visualFingerprint() == nil)
+            view.presentStream(try sample(level: 240, planar: planar), width: 128, height: 64, sequence: 1)
+            for _ in 0..<100 where !view.hasFrame || !view.isVisibleForPresentation {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(view.hasFrame && view.isVisibleForPresentation)
+            let first = try #require(view.visualFingerprint())
+            view.presentStream(try sample(level: 240, planar: planar), width: 128, height: 64, sequence: 2)
+            try await Task.sleep(for: .milliseconds(60))
+            #expect(view.visualFingerprint() == first)
+            view.presentStream(try sample(level: 24, planar: planar), width: 128, height: 64, sequence: 3)
+            for _ in 0..<100 where view.visualFingerprint() == first {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let changed = try #require(view.visualFingerprint())
+            #expect(changed != first)
+            view.isHidden = true
+            #expect(view.visualFingerprint() == nil)
+            view.isHidden = false
+            view.clearFrame()
+            #expect(view.visualFingerprint() == nil)
+        }
     }
 }
 #endif
