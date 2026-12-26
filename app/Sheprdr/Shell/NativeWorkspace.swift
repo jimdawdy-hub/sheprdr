@@ -171,9 +171,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifications.onOpen = { [weak self] id, generation in
             guard let self, let session = sessions[id], session.target.generation == generation,
                   session.status == .ready else { return }
-            NSApp.activate()
+            NSApp.unhide(nil)
             (detached[id] ?? self.window)?.deminiaturize(nil)
             select(id)
+            NSApp.activate()
         }
         mesh.onChange = { [weak self] in self?.renderRoster() }
         mesh.configure(config.cotal)

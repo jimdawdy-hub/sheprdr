@@ -594,8 +594,13 @@ extension NativeWorkspaceShellTests {
         #expect(!ranAfterShutdown)
     }
 
-    @Test func watchFromMenuAndPaletteFiresOnceAndOpensOnlyTheSameConnection() async throws {
+    @Test(arguments: [false, true])
+    func watchFromMenuAndPaletteFiresOnceAndOpensOnlyTheSameConnection(returnToMac: Bool) async throws {
         let app = NSApplication.shared
+        if app.activationPolicy() != .regular {
+            try #require(app.setActivationPolicy(.regular))
+            app.finishLaunching()
+        }
         var tick: TimeInterval = 1000
         let center = WatchdogCenter()
         try await withWorkspace(prepare: { shell in
@@ -637,18 +642,33 @@ extension NativeWorkspaceShellTests {
             tick += 50
             try await Task.sleep(for: .milliseconds(200))
             #expect(center.requests.count == 1 && root.focusedGuest?() == two.target)
-            window.miniaturize(nil)
+            if returnToMac {
+                try #require(buttons("Return to Mac", in: window).first).performClick(nil)
+            } else {
+                window.miniaturize(nil)
+            }
             for _ in 0..<80 where !window.isMiniaturized { try await Task.sleep(for: .milliseconds(20)) }
             try #require(window.isMiniaturized)
-            shell.notifications.open(alert, action: UNNotificationDefaultActionIdentifier)
             // The Swift test runner does not call NSApplication.run to drain window activation events.
-            for _ in 0..<80 where window.isMiniaturized || !window.isKeyWindow {
-                while let event = app.nextEvent(matching: .appKitDefined, until: .distantPast, inMode: .default, dequeue: true) {
-                    app.sendEvent(event)
+            @MainActor func settle(_ condition: () -> Bool) async throws {
+                for _ in 0..<80 {
+                    while let event = app.nextEvent(matching: .appKitDefined, until: .distantPast, inMode: .default, dequeue: true) {
+                        app.sendEvent(event)
+                    }
+                    if condition() { return }
+                    try await Task.sleep(for: .milliseconds(20))
                 }
-                try await Task.sleep(for: .milliseconds(20))
             }
+            if returnToMac {
+                // Without NSApplication.run the test host can remain active even with no visible windows.
+                try await settle { !window.isVisible && !window.isKeyWindow }
+                try #require(!window.isVisible && !window.isKeyWindow)
+                #expect(root.focusedGuest?() == nil)
+            }
+            shell.notifications.open(alert, action: UNNotificationDefaultActionIdentifier)
+            try await settle { !window.isMiniaturized && window.isKeyWindow && app.isActive && !app.isHidden }
             #expect(!window.isMiniaturized)
+            #expect(!app.isHidden)
             #expect(window.isKeyWindow)
             #expect(NSApp.isActive)
             #expect(root.focusedGuest?() == one.target)
