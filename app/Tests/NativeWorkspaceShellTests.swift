@@ -298,6 +298,31 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func poppedDesktopOwnsItsResponderChainAndRestoresZoom() async throws {
+        try await withWorkspace { window in
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let content = try #require(window.contentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 1"))
+            cards[0].zoomButton.performClick(nil)
+            #expect(cards[2].window == nil)
+            cards[0].popOutButton.performClick(nil)
+            let other = try #require(cards[0].window)
+            try #require(other !== window)
+            defer { other.close() }
+            #expect(cards[0].isDetached && cards[2].window === window)
+            let host = try #require(other.contentView as? WorkspaceContentView)
+            #expect(host.focusedGuest != nil && host.onPaste != nil)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 2"))
+            #expect(window.firstResponder === content)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 1"))
+            #expect(other.firstResponder === host)
+            cards[0].popOutButton.performClick(nil)
+            #expect(!cards[0].isDetached && cards[0].window === window)
+        }
+    }
+
     @Test func rejectedRDPLoginOffersFreshSignIn() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView)

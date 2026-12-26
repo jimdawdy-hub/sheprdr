@@ -71,9 +71,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.fullScreenPrimary)
-        let content = WorkspaceContentView()
-        content.focusedGuest = { [weak self] in self?.router.target }
-        content.onPaste = { [weak self] in self?.pasteToGuest($0, terminal: false) }
+        let content = workspaceContent()
         window.contentView = content
         divider.boxType = .separator
         for view in [sidebar, divider, grid, empty] as [NSView] {
@@ -146,6 +144,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    private func workspaceContent() -> WorkspaceContentView {
+        let content = WorkspaceContentView()
+        content.focusedGuest = { [weak self] in self?.router.target }
+        content.onPaste = { [weak self] in self?.pasteToGuest($0, terminal: false) }
+        return content
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         clearInput()
         clipboard?.stop()
@@ -198,6 +203,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             card.updateProfile(tile, pendingReconnect: pending)
             for (button, action) in [(card.primary, #selector(connectCard(_:))), (card.trustButton, #selector(trustDesktop(_:))),
                                      (card.focusButton, #selector(selectCard(_:))),
+                                     (card.zoomButton, #selector(zoomCard(_:))),
+                                     (card.popOutButton, #selector(popOutCard(_:))),
                                      (card.removeButton, #selector(removeCard(_:))), (card.sendClipboard, #selector(sendClipboard(_:)))] {
                 button.target = self
                 button.action = action
@@ -253,6 +260,18 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         layoutGrid()
     }
 
+    @objc private func zoomCard(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        select(id)
+        toggleZoom()
+    }
+
+    @objc private func popOutCard(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        selected = id
+        popOutSelection()
+    }
+
     @objc private func popOutSelection() {
         guard let id = selected,
               let card = card(id) else { return }
@@ -260,6 +279,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             other.close()
             return
         }
+        clearInput()
+        zoomed = nil
         let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 620),
                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         other.title = card.tile.label
@@ -267,16 +288,26 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         other.delegate = self
         other.minSize = NSSize(width: 320, height: 220)
         detached[id] = other
+        card.isDetached = true
         layoutGrid()
-        other.contentView = card
+        let content = workspaceContent()
+        other.contentView = content
+        card.frame = content.bounds
+        card.autoresizingMask = [.width, .height]
+        content.addSubview(card)
         other.center()
         other.makeKeyAndOrderFront(nil)
+        select(id)
     }
 
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow,
               let id = detached.first(where: { $0.value === closing })?.key else { return }
+        if router.target?.id == id { clearInput() }
         detached[id] = nil
+        card(id)?.isDetached = false
+        card(id)?.autoresizingMask = []
+        card(id)?.removeFromSuperview()
         closing.contentView = nil
         layoutGrid()
     }
@@ -490,11 +521,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         selected = id
         if zoomed != nil { zoomed = id }
         if layoutMode != .grid || zoomed != nil { layoutGrid() }
+        guard let owner = card.window else { clearInput(); return }
+        if !owner.isKeyWindow { owner.makeKeyAndOrderFront(nil) }
         let session = sessions[id]
         let target = session.flatMap { $0.status == .ready && card.video?.hasFrame == true ? $0.target : nil }
         let changed = router.target != target
         if changed { cancelPaste() }
-        window?.makeFirstResponder(window?.contentView)
+        owner.makeFirstResponder(owner.contentView)
         apply(router.focus(target))
         if changed, target != nil { session?.synchronizeKeys(capsLock: NSEvent.modifierFlags.contains(.capsLock)) }
         clipboard?.setFocus(router.target?.id)
