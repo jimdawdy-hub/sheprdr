@@ -37,6 +37,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
     private var rdpRows: [NSView] = []
     private var sunshineRows: [NSView] = []
     private var profile: WorkspaceProfile
+    private var usernameEdited = false
     private var task: Task<Void, Never>?
     private var lastCheck: String?
 
@@ -156,8 +157,8 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         host.stringValue = profile.host
         port.stringValue = String(profile.port)
         username.stringValue = profile.username
-        password.stringValue = ""
-        remember.state = .off
+        usernameEdited = false
+        discardPassword()
         displayTrust()
         application.stringValue = profile.app
         width.stringValue = String(profile.width)
@@ -173,8 +174,18 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         adjustProtocolRows()
     }
 
+    private var atSavedRDPEndpoint: Bool {
+        guard let saved = profile.original, saved.kind == .rdp else { return false }
+        return saved.host == profile.host && saved.port == profile.port
+    }
+
+    private func discardPassword() {
+        password.stringValue = ""
+        remember.state = .off
+    }
+
     private func displayTrust() {
-        let saved = !profile.certificateSHA256.isEmpty
+        let saved = atSavedRDPEndpoint && !profile.certificateSHA256.isEmpty
         trustLabel.stringValue = saved ? "Remembered" : "Checked when you connect"
         trustLabel.toolTip = saved ? profile.certificateSHA256 : nil
         forgetCertificate.isHidden = !saved
@@ -183,6 +194,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
     @objc private func forgetTrust() {
         cancelTest()
         lastCheck = nil
+        discardPassword()
         profile.certificateSHA256 = ""
         displayTrust()
         status.stringValue = "Save the profile to forget its certificate. Reconnect to trust the replacement."
@@ -217,8 +229,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         cancelTest()
         lastCheck = nil
         status.stringValue = ""
-        password.stringValue = ""
-        remember.state = .off
+        discardPassword()
         adjustProtocolRows()
     }
 
@@ -234,8 +245,8 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         lastCheck = nil
         status.stringValue = ""
         if let field = notification.object as? NSTextField, field === host || field === username || field === port {
-            password.stringValue = ""
-            remember.state = .off
+            if field === username { usernameEdited = true }
+            discardPassword()
         }
     }
 
@@ -260,25 +271,30 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
     }
 
     private func applyRDPEndpoint() throws {
+        if profile.original?.kind == .rdp, host.stringValue != profile.host || port.stringValue != String(profile.port) {
+            discardPassword()
+        }
         guard let endpoint = Self.rdpEndpoint(host.stringValue) else {
             throw SetupInputError(message: "Enter a hostname or IP address, optionally with a port from 1 to 65535. Use [IPv6]:port for IPv6.")
         }
         guard let number = endpoint.port ?? Int(port.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
               (1...65535).contains(number) else { throw DiscoveryError.invalidPort }
-        host.stringValue = endpoint.host
-        port.stringValue = String(number)
-        // Preserve the stored spelling and its login for equivalent IPv6 addresses.
-        guard profile.port != number || DesktopDiscovery.normalizedAddress(profile.host) != endpoint.host else { return }
-        profile.host = endpoint.host
-        profile.port = number
-        guard profile.original?.kind == .rdp else { return }
-        if username.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == profile.username {
-            username.stringValue = ""
+        // Preserve the original login binding across DNS case changes and equivalent IPv6 spellings.
+        if let saved = profile.original, saved.kind == .rdp, saved.port == number, let address = saved.host,
+           DesktopDiscovery.normalizedAddress(address)?.lowercased() == endpoint.host.lowercased() {
+            host.stringValue = address
+        } else {
+            host.stringValue = endpoint.host
         }
-        profile.username = ""
-        password.stringValue = ""
-        remember.state = .off
-        profile.certificateSHA256 = ""
+        port.stringValue = String(number)
+        guard profile.host != host.stringValue || profile.port != number else { return }
+        let automaticLogin = atSavedRDPEndpoint ? profile.username : ""
+        if username.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) != automaticLogin {
+            usernameEdited = true
+        }
+        profile.host = host.stringValue
+        profile.port = number
+        if !usernameEdited { username.stringValue = atSavedRDPEndpoint ? profile.username : "" }
         displayTrust()
     }
 
@@ -296,6 +312,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         value.kind = service.indexOfSelectedItem == 1 ? .moonlight : .rdp
         value.autoReconnect = [1: true, 2: false][autoReconnect.indexOfSelectedItem]
         if value.kind == .rdp {
+            if !atSavedRDPEndpoint { value.certificateSHA256 = "" }
             value.dynamicResolution = dynamicResolution.state == .off ? false : profile.dynamicResolution.map { _ in true }
             value.username = username.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !password.stringValue.isEmpty && value.username.isEmpty {
@@ -432,7 +449,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
 
     func stop() {
         cancelTest()
-        password.stringValue = ""
+        discardPassword()
         discovery.cancel()
     }
 }

@@ -4,6 +4,59 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsTests {
+    @Test @MainActor func returningToTheOriginalRDPEndpointRestoresOnlyUntouchedIdentity() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try WorkspaceSettingsStore(url: url)
+        var profile = WorkspaceProfile(host: "Desk.example")
+        profile.username = "alice"
+        profile.certificateSHA256 = String(repeating: "ab", count: 32)
+        try store.save(profile: profile)
+        let settings = WorkspaceSettingsController(store: store) { _ in }
+        settings.showVMSetup(profileID: profile.id)
+        defer { settings.window.close() }
+        let root = try #require(settings.window.contentView)
+        let address = try #require(root.setupControl("Address", as: NSTextField.self))
+        let user = try #require(root.setupControl("User name", as: NSTextField.self))
+        let password = try #require(root.findSettingsView("vm.password", type: NSSecureTextField.self))
+        let forget = try #require(root.findSettingsView("vm.forgetCertificate", type: NSButton.self))
+        let save = try #require(root.findSettingsView("vm.save", type: NSButton.self))
+        func editAddress(_ value: String) {
+            address.stringValue = value
+            address.delegate?.controlTextDidEndEditing?(Notification(name: NSControl.textDidEndEditingNotification, object: address))
+        }
+        password.stringValue = "discard"
+        editAddress("desk.example:3390")
+        #expect(user.stringValue.isEmpty && password.stringValue.isEmpty && forget.isHidden)
+        editAddress("desk.example:3389")
+        #expect(user.stringValue == "alice" && !forget.isHidden)
+        save.performClick(nil)
+        let restored = try #require(store.config.tiles.last)
+        #expect(restored.host == "Desk.example" && restored.port == 3389)
+        #expect(restored.username == "alice" && restored.certificateSHA256 == profile.certificateSHA256)
+        #expect(settings.takeRDPCredentials(for: restored) == nil)
+
+        password.stringValue = "discard"
+        editAddress("DESK.example")
+        #expect(password.stringValue.isEmpty && user.stringValue == "alice" && !forget.isHidden)
+        user.stringValue = "bob"
+        user.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: user))
+        editAddress("different.example")
+        editAddress("desk.example")
+        #expect(user.stringValue == "bob" && !forget.isHidden)
+        password.stringValue = "discard"
+        forget.performClick(nil)
+        #expect(password.stringValue.isEmpty)
+        user.stringValue = ""
+        user.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: user))
+        editAddress("different.example")
+        editAddress("desk.example")
+        #expect(user.stringValue.isEmpty && forget.isHidden)
+        save.performClick(nil)
+        let forgotten = try #require(store.config.tiles.last)
+        #expect(forgotten.host == "Desk.example" && forgotten.username == nil && forgotten.certificateSHA256 == nil)
+    }
+
     @Test @MainActor func pastingANewEndpointDropsThePreviousLoginAndCertificate() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
