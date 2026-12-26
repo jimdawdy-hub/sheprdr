@@ -6,9 +6,7 @@ import Testing
 extension NativeWorkspaceShellTests {
     @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
     func coalescedPresentationReadsOnlyNewVisibleDesktopRevisions() async throws {
-        try await withWorkspace { window in
-            window.level = .floating
-            window.orderFrontRegardless()
+        try await withWorkspace(controlledVisibility: true) { window in
             let root = try #require(window.contentView)
             let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
             let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
@@ -54,14 +52,12 @@ extension NativeWorkspaceShellTests {
 
     @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
     func enlargedRDPUsesSettledBackingPixelsAndHonorsFixedProfiles() async throws {
-        try await withWorkspace(configure: { file in
+        try await withWorkspace(controlledVisibility: true, configure: { file in
             let store = try WorkspaceSettingsStore(url: file)
             var fixed = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.id == "vm104" }))
             fixed.dynamicResolution = false
             try store.save(profile: fixed)
         }) { window in
-            window.level = .floating
-            window.orderFrontRegardless()
             let root = try #require(window.contentView)
             let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
             let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
@@ -90,8 +86,6 @@ extension NativeWorkspaceShellTests {
             let other = try #require(cards[0].window)
             try #require(other !== window)
             defer { other.close() }
-            other.level = .floating
-            other.orderFrontRegardless()
             for width in [610, 710, 811] {
                 other.setContentSize(.init(width: width, height: 502))
                 try await Task.sleep(for: .milliseconds(65))

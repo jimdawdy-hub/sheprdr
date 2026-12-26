@@ -3,6 +3,12 @@ import AppKit
 import Testing
 @testable import SheprdrCompanion
 
+// WindowServer can cover every window during a test run. Drive both states explicitly.
+final class PresentationTestWindow: NSWindow {
+    var covered = false
+    override var occlusionState: NSWindow.OcclusionState { covered ? [] : .visible }
+}
+
 @Suite(.serialized) @MainActor
 struct NativeWorkspaceShellTests {
     final class ReadySession: NativeDesktopSession {
@@ -46,9 +52,7 @@ struct NativeWorkspaceShellTests {
 
     @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
     func guestFramesFollowVisibility() async throws {
-        try await withWorkspace { window in
-            window.level = .floating
-            window.orderFrontRegardless()
+        try await withWorkspace(controlledVisibility: true) { window in
             let content = try #require(window.contentView)
             let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
             let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
@@ -94,6 +98,47 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func presentationTracksTheActualWindowServerState() async throws {
+        try await withWorkspace { window in
+            let root = try #require(window.contentView)
+            root.layoutSubtreeIfNeeded()
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let video = try #require(cards.first?.video)
+            try #require(!(window is PresentationTestWindow) && window.isVisible)
+            try #require(!video.visibleRect.intersection(video.bounds).isEmpty)
+            #expect(video.isVisibleForPresentation == window.occlusionState.contains(.visible))
+            window.orderOut(nil)
+            #expect(!video.isVisibleForPresentation)
+        }
+    }
+
+    @Test func coveringAnOrderedWindowPausesAudioAndFramesUntilUncovered() async throws {
+        try await withWorkspace(controlledVisibility: true) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let card = try #require(cards.first)
+            let peer = try attachReady(card, to: window)
+            shell.frames?.fire()
+            card.speakerButton.performClick(nil)
+            try #require(peer.audioEvents == [true])
+            let fixture = try #require(window as? PresentationTestWindow)
+            let count = peer.presentations
+            fixture.covered = true
+            peer.revision += 1
+            shell.frames?.fire()
+            #expect(window.isVisible && !window.isMiniaturized)
+            #expect(peer.audioEvents == [true, false])
+            #expect(peer.presentations == count)
+            fixture.covered = false
+            shell.frames?.fire()
+            #expect(peer.audioEvents == [true, false, true])
+            #expect(peer.presentations == count + 1)
+        }
+    }
+
     @Test func guestPasteChecksUtf8LimitAndEncodesRDPUnicodeText() throws {
         let sample = "é\r\n🖥\rB\n"
         let value = try GuestPasteText(sample, limit: sample.utf8.count)
@@ -136,7 +181,8 @@ struct NativeWorkspaceShellTests {
         return session
     }
 
-    func withWorkspace(observer: String = "/usr/bin/false", configure: (URL) throws -> Void = { _ in },
+    func withWorkspace(observer: String = "/usr/bin/false", controlledVisibility: Bool = false,
+                       configure: (URL) throws -> Void = { _ in },
                        prepare: (NativeWorkspace) -> Void = { _ in },
                        _ run: @MainActor (NSWindow) async throws -> Void) async throws {
         let app = NSApplication.shared
@@ -157,6 +203,9 @@ struct NativeWorkspaceShellTests {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let shell = try NativeWorkspace(store: WorkspaceSettingsStore(url: file), defaults: defaults, pasteboard: board)
+        if controlledVisibility {
+            shell.makeWindow = PresentationTestWindow.init(contentRect:styleMask:backing:defer:)
+        }
         shell.lookupPassword = { _, _ in nil }
         shell.savePassword = { _, _, _ in Issue.record("Unexpected password write"); return -1 }
         shell.workspaceEvents = NotificationCenter()
@@ -679,26 +728,28 @@ struct NativeWorkspaceShellTests {
           arguments: [false, true])
     func minimizeAndRestore(fullscreen: Bool) async throws {
         try await withWorkspace { window in
-            func waitFor(_ condition: () -> Bool) async throws {
+            @MainActor func waitFor(_ transition: String, _ condition: () -> Bool) async throws {
                 for _ in 0..<100 {
                     if condition() { return }
                     try await Task.sleep(for: .milliseconds(60))
                 }
-                try #require(condition())
+                try #require(condition(), "Timed out waiting for \(transition)")
             }
             if fullscreen {
                 window.toggleFullScreen(nil)
-                try await waitFor { window.styleMask.contains(.fullScreen) }
+                try await waitFor("full screen") { window.styleMask.contains(.fullScreen) }
                 // Wait for the entry animation before exercising a second transition.
                 try await Task.sleep(for: .seconds(1))
+                try #require(window.styleMask.contains(.fullScreen),
+                             "macOS cancelled full-screen entry. Run in an unlocked graphical session.")
             }
             let before = buttons("Remove", in: window)
             let button = try #require(buttons("Return to Mac", in: window).first)
             button.performClick(nil)
-            try await waitFor { window.isMiniaturized }
+            try await waitFor("minimize") { window.isMiniaturized }
             NSApp.unhide(nil)
             window.deminiaturize(nil)
-            try await waitFor { !window.isMiniaturized && window.styleMask.contains(.fullScreen) == fullscreen }
+            try await waitFor("restore") { !window.isMiniaturized && window.styleMask.contains(.fullScreen) == fullscreen }
             #expect(buttons("Remove", in: window) == before)
             if fullscreen { window.toggleFullScreen(nil) }
         }

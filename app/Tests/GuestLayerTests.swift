@@ -100,10 +100,9 @@ import Testing
         guard #available(macOS 14.4, *) else { return }
         _ = NSApplication.shared
         let rect = NSRect(x: 96, y: 96, width: 256, height: 128)
-        let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        let window = PresentationTestWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.level = .floating
-        window.orderFrontRegardless()
+        window.orderFront(nil)
         defer { window.close() }
         for planar in [true, false] {
             let view = NativeGuestView(frame: rect)

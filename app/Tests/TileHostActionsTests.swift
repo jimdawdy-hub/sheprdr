@@ -414,7 +414,7 @@ extension NativeWorkspaceShellTests {
         """)
         defer { fixture.remove() }
         var now = 1000.0
-        try await withWorkspace(prepare: { shell in
+        try await withWorkspace(controlledVisibility: true, prepare: { shell in
             shell.hostOperations = fixture.operations
             shell.uptime = { now }
         }) { window in
@@ -438,8 +438,6 @@ extension NativeWorkspaceShellTests {
             telemetry.state = .on
             save.performClick(nil)
             editor.orderOut(nil)
-            window.level = .floating
-            window.orderFrontRegardless()
             try await fixture.wait { card.video?.isVisibleForPresentation == true }
             shell.frames?.fire()
             #expect(card.tile.sshTarget == "guest@new" && !peer.disconnected)

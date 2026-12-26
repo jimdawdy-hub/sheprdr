@@ -22,10 +22,9 @@ extension NativeWorkspaceShellTests {
     func tileCardCanSkipAnUnchangedFrameWithoutLosingTheDesktop() async throws {
         let card = try testCard()
         let video = try #require(card.video)
-        let window = NSWindow(contentRect: card.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let window = PresentationTestWindow(contentRect: card.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = card
-        window.level = .floating
-        window.orderFrontRegardless()
+        window.orderFront(nil)
         defer { window.orderOut(nil) }
         for _ in 0..<100 where !video.isVisibleForPresentation {
             try await Task.sleep(for: .milliseconds(20))

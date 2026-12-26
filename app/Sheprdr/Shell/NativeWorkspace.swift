@@ -47,6 +47,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var splitPair: [String] = []
     private var generation: UInt64 = 0
     private var window: NSWindow?
+    var makeWindow = NSWindow.init(contentRect:styleMask:backing:defer:)
     private var detached: [String: NSWindow] = [:]
     private(set) var frames: Timer?
     private var presentation: [String: DesktopPresentation] = [:]
@@ -89,12 +90,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         super.init()
     }
 
+    private func desktopWindow(width: CGFloat, height: CGFloat) -> NSWindow {
+        makeWindow(NSRect(x: 0, y: 0, width: width, height: height),
+                   [.titled, .closable, .miniaturizable, .resizable], .buffered, false)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 1080, height: 720),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered, defer: false
-        )
+        let window = desktopWindow(width: 1080, height: 720)
         window.title = "Sheprdr"
         window.minSize = CGSize(width: 760, height: 530)
         window.delegate = self
@@ -438,8 +440,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         clearInput()
         zoomed = nil
-        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 620),
-                             styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        let other = desktopWindow(width: 960, height: 620)
         other.title = card.tile.label
         other.isReleasedWhenClosed = false
         other.delegate = self

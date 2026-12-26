@@ -6,9 +6,7 @@ import Testing
 extension NativeWorkspaceShellTests {
     @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
     func tileAudioRequiresALiveVisibleOptedInConnectionAndResetsOnDisconnect() async throws {
-        try await withWorkspace { window in
-            window.level = .floating
-            window.orderFrontRegardless()
+        try await withWorkspace(controlledVisibility: true) { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
             let root = try #require(window.contentView)
             let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
@@ -57,9 +55,7 @@ extension NativeWorkspaceShellTests {
           arguments: ["failed", "replace", "quit"])
     func audioPermissionCannotFollowAFailedOrReplacedConnectionOrSurviveQuit(_ reason: String) async throws {
         var previous: ReadySession?
-        try await withWorkspace { window in
-            window.level = .floating
-            window.orderFrontRegardless()
+        try await withWorkspace(controlledVisibility: true) { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
             let content = try #require(window.contentView)
             let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
@@ -90,9 +86,7 @@ extension NativeWorkspaceShellTests {
     @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
     func workspaceAudioFollowsOnlyTheFocusedTileWhenExplicitlyEnabled() async throws {
         var file: URL?
-        try await withWorkspace(configure: { file = $0 }) { window in
-            window.level = .floating
-            window.orderFrontRegardless()
+        try await withWorkspace(controlledVisibility: true, configure: { file = $0 }) { window in
             let url = try #require(file)
             let shell = try #require(window.delegate as? NativeWorkspace)
             let root = try #require(window.contentView as? WorkspaceContentView)
