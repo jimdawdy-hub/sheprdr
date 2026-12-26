@@ -158,5 +158,35 @@ extension NativeWorkspaceShellTests {
             #expect(card.primary.title == "Connect" && NSApp.modalWindow == nil)
         }
     }
+
+    @Test func sunshineControlRecoversFromNetworkLossButStopsAtIdentityChange() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .moonlight })
+            var attempts = 0
+            shell.startMoonlight(card) {
+                attempts += 1
+                throw attempts == 1 ? SunshineControlError.networkUnavailable : SunshineControlError.changedIdentity
+            }
+            for _ in 0..<80 where !card.status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(card.status.stringValue.contains("2s") && card.primary.title == "Cancel")
+            for _ in 0..<150 where attempts < 2 { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(attempts == 2)
+            #expect(card.status.toolTip == SunshineControlError.changedIdentity.localizedDescription)
+            #expect(card.primary.title == "Reconnect")
+            shell.startMoonlight(card) {
+                attempts += 1
+                throw SunshineControlError.networkUnavailable
+            }
+            for _ in 0..<80 where !card.status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(card.status.stringValue.contains("2s"))
+            if card.primary.title == "Cancel" { card.primary.performClick(nil) }
+            try await Task.sleep(for: .milliseconds(2200))
+            #expect(attempts == 3 && card.primary.title == "Connect")
+        }
+    }
 }
 #endif

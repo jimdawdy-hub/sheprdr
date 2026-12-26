@@ -1034,19 +1034,25 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 } else {
                     card.showEnded(status)
                 }
-                let id = card.tile.id
-                if canRecover(card.tile), let seconds = recovery[id]?.schedule.retry(after: status, transient: transient) {
-                    card.primary.title = "Cancel"
-                    card.status.stringValue = "Retrying in \(seconds)s"
-                    connecting[id] = Task { [weak self] in
-                        do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-                        self?.connecting[id] = nil
-                        self?.recovery[id]?.restart()
-                    }
-                }
+                scheduleRetry(card, status: status, transient: transient)
             }
         }
         scheduleFrameSample()
+    }
+
+    private func scheduleRetry(_ card: NativeTileCard, status: NativeDesktopStatus, transient: Bool) {
+        let id = card.tile.id
+        guard canRecover(card.tile), let seconds = recovery[id]?.schedule.retry(after: status, transient: transient) else {
+            recovery[id] = nil
+            return
+        }
+        card.primary.title = "Cancel"
+        card.status.stringValue = "Retrying in \(seconds)s"
+        connecting[id] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            self?.connecting[id] = nil
+            self?.recovery[id]?.restart()
+        }
     }
 
     private func scheduleFrameSample() {
@@ -1107,6 +1113,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         card.status.stringValue = "Connecting to Sunshine…"
         connectionProfiles[tile.id] = tile
         updateState(tile.id, .connecting)
+        if recovery[tile.id] == nil {
+            recovery[tile.id] = Recovery(profile: tile) { [weak self, weak card] in
+                guard let card else { return }
+                self?.startMoonlight(card, prepare: prepare)
+            }
+        }
         connecting[tile.id] = Task { [weak self] in
             do {
                 let prepared = try await prepare()
@@ -1122,8 +1134,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.connectionProfiles.removeValue(forKey: tile.id)
                 self?.configureClipboard()
                 card.updateProfile(card.tile, pendingReconnect: false)
-                card.showEnded(.failed(error.localizedDescription))
+                let status = NativeDesktopStatus.failed(error.localizedDescription)
+                card.showEnded(status)
                 self?.updateState(tile.id, .disconnected)
+                self?.scheduleRetry(card, status: status, transient: error as? SunshineControlError == .networkUnavailable)
             }
         }
     }
