@@ -159,4 +159,40 @@ private func testCard(kind: WorkspaceConfig.Kind = .rdp, ssh: Bool = false) thro
     card.showAgents([], stale: false)
     #expect(card.subviews == base)
 }
+
+@Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
+@MainActor func tileCardDoubleClickEditsOnlyTheTitleAndCommitsOnce() throws {
+    let card = try testCard()
+    let window = NSWindow(contentRect: card.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = card
+    defer { window.orderOut(nil) }
+    var labels: [String] = []
+    card.onRename = { labels.append($0) }
+    let title = try #require(card.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == card.tile.label })
+    func begin() throws -> NSTextView {
+        let point = NSPoint(x: title.frame.midX, y: title.frame.midY)
+        let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: card.convert(point, to: nil),
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 1, clickCount: 2, pressure: 1))
+        let hit = try #require(card.hitTest(card.convert(point, to: card.superview)))
+        hit.mouseDown(with: click)
+        return try #require(window.firstResponder as? NSTextView)
+    }
+    let editor = try begin()
+    editor.string = "  Build Mac  "
+    window.makeFirstResponder(nil)
+    #expect(labels == ["Build Mac"])
+    #expect(!title.isEditable)
+    let blank = try begin()
+    blank.string = "  "
+    window.makeFirstResponder(nil)
+    #expect(labels == ["Build Mac"])
+    #expect(title.stringValue == card.tile.label)
+    let cancelled = try begin()
+    cancelled.string = "Dismissed"
+    cancelled.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(labels == ["Build Mac"])
+    #expect(!title.isEditable)
+    #expect(title.stringValue == card.tile.label)
+}
 #endif

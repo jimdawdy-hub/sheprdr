@@ -16,6 +16,7 @@ final class NativeTileCard: NSView {
     let removeButton = icon("xmark", "Remove")
     private let moreButton = icon("ellipsis", "More")
     var makeMenu: (() -> NSMenu)?
+    var onRename: ((String) -> Void)?
     private let dot = NSView()
     private let heading = NSTextField(labelWithString: "")
     private let transport = pill()
@@ -121,6 +122,8 @@ final class NativeTileCard: NSView {
         dot.layer?.backgroundColor = NSColor.systemGray.cgColor
         heading.font = .systemFont(ofSize: 12, weight: .semibold)
         heading.lineBreakMode = .byTruncatingTail
+        heading.usesSingleLineMode = true
+        heading.delegate = self
         moreButton.target = self
         moreButton.action = #selector(showMenu)
         focusButton.isEnabled = false
@@ -153,6 +156,24 @@ final class NativeTileCard: NSView {
     }
 
     required init?(coder: NSCoder) { return nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if hit === dot || hit === transport || hit === agentPill || (hit === heading && !heading.isEditable) {
+            return self
+        }
+        return hit
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard event.clickCount == 2, heading.frame.contains(point), onRename != nil else {
+            super.mouseDown(with: event)
+            return
+        }
+        heading.isEditable = true
+        heading.selectText(nil)
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         makeMenu?() ?? super.menu(for: event)
@@ -257,7 +278,7 @@ final class NativeTileCard: NSView {
             sendClipboard.toolTip = profile.sshTarget == nil ? "Paste Mac text with ⌘V" : "Connecting clipboard…"
         }
         tile = profile
-        heading.stringValue = profile.label
+        if !heading.isEditable { heading.stringValue = profile.label }
         heading.toolTip = profile.label
         transport.stringValue = profile.kind == .rdp ? "RDP" : "SUNSHINE"
         self.pendingReconnect = pendingReconnect
@@ -361,6 +382,25 @@ final class NativeTileCard: NSView {
         }
         sendClipboard.isEnabled = hasLiveDesktop && clipboardConnected
         sendClipboard.contentTintColor = clipboardConnected ? .controlAccentColor : .secondaryLabelColor
+    }
+}
+
+extension NativeTileCard: NSTextFieldDelegate {
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        textView.string = tile.label
+        window?.makeFirstResponder(nil)
+        return true
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard heading.isEditable else { return }
+        let label = heading.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        heading.isEditable = false
+        heading.isSelectable = false
+        heading.stringValue = tile.label
+        guard !label.isEmpty, label != tile.label, label.rangeOfCharacter(from: .controlCharacters) == nil else { return }
+        onRename?(label)
     }
 }
 #endif
