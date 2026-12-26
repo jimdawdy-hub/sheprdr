@@ -336,6 +336,7 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
                                     CLIPRDR_FLAG_LOCAL_TO_REMOTE | CLIPRDR_FLAG_REMOTE_TO_LOCAL) &&
         freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, options->dynamic_resolution) &&
         freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, options->dynamic_resolution) &&
+        freerdp_settings_set_bool(settings, FreeRDP_SupportErrorInfoPdu, TRUE) &&
         freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE) &&
         freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE) &&
         // FreeRDP omits all RDPGFX 10.x capabilities when limited to AVC420.

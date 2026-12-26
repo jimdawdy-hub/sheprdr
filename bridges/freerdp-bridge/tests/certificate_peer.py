@@ -9,6 +9,25 @@ import sys
 import tempfile
 
 
+def check_client_setup(secure, first_byte):
+    # Inspect MCS Connect Initial, before the server sends a login challenge.
+    with secure.makefile("rb") as request:
+        header = first_byte + request.read(3)
+        assert header[:2] == b"\x03\x00"
+        packet = request.read(int.from_bytes(header[2:], "big") - 4)
+    # Client-to-server H.221 key, two-byte PER length, then TS_UD_CS_CORE.
+    core = packet.index(b"Duca") + 6
+    assert packet[core:core + 2] == b"\x01\xc0"
+    flags = int.from_bytes(packet[core + 144:core + 146], "little")
+    assert flags & 0x0002  # RNS_UD_CS_WANT_32BPP_SESSION
+    assert flags & 0x0100 and b"drdynvc\0" in packet  # Graphics pipeline transport
+    assert flags & 0x0001  # RNS_UD_CS_SUPPORT_ERRINFO_PDU
+    # TS_UD_CS_CLUSTER advertises the secure redirection path for remote login brokers.
+    cluster = packet.index(b"\x04\xc0\x0c\x00", core)
+    flags = int.from_bytes(packet[cluster + 4:cluster + 8], "little")
+    assert flags & 1 and (flags >> 2) & 0xf == 5  # REDIRECTION_SUPPORTED, REDIRECTION_VERSION6
+
+
 def check_handshake(listener, context, client, fingerprint, mode, protocol):
     port = listener.getsockname()[1]
     command = [client, str(port), fingerprint, mode, protocol]
@@ -27,8 +46,10 @@ def check_handshake(listener, context, client, fingerprint, mode, protocol):
                                selected.to_bytes(4, "little"))
             try:
                 with context.wrap_socket(connection, server_side=True) as secure:
-                    # Only inspect the message type. Never issue an authentication challenge.
+                    # Only inspect the message type for NLA. Never issue an authentication challenge.
                     application_data = secure.recv(1)
+                    if mode == "trusted" and protocol == "tls":
+                        check_client_setup(secure, application_data)
             except (ssl.SSLError, ConnectionResetError):
                 application_data = b""
             if mode == "missing":
