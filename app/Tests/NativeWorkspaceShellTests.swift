@@ -6,12 +6,16 @@ import Testing
 @Suite(.serialized) @MainActor
 struct NativeWorkspaceShellTests {
     private final class ReadySession: NativeDesktopSession {
-        let target = DesktopInputTarget(id: "test", generation: 1, transport: .rdp)
-        let status = NativeDesktopStatus.ready
+        let target: DesktopInputTarget
+        var status = NativeDesktopStatus.ready
+        var keys: [String] = []
+        init(id: String = "test", generation: UInt64 = 1) {
+            target = DesktopInputTarget(id: id, generation: generation, transport: .rdp)
+        }
         var presentations = 0
         func present(in view: NativeGuestView) { presentations += 1 }
         func paste(_ text: GuestPasteText, terminal: Bool) async throws {}
-        func key(_ code: UInt16, down: Bool, repeated: Bool) {}
+        func key(_ code: UInt16, down: Bool, repeated: Bool) { keys.append("\(code):\(down ? "down" : "up")") }
         func pointer(_ event: GuestPointerEvent) {}
         func synchronizeKeys(capsLock: Bool) {}
         func disconnect() {}
@@ -96,6 +100,18 @@ struct NativeWorkspaceShellTests {
             #expect(received == [target])
         }
     }
+    @discardableResult
+    private func attachReady(_ card: NativeTileCard, to window: NSWindow, generation: UInt64 = 1) throws -> ReadySession {
+        let shell = try #require(window.delegate as? NativeWorkspace)
+        let session = ReadySession(id: card.tile.id, generation: generation)
+        let context = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        card.video?.presentRDP(try #require(context.makeImage()), revision: 1)
+        card.hasLiveDesktop = true
+        shell.attach(session, profile: card.tile)
+        return session
+    }
+
     private func withWorkspace(observer: String = "/usr/bin/false",
                                _ run: @MainActor (NSWindow) async throws -> Void) async throws {
         let app = NSApplication.shared
@@ -321,6 +337,40 @@ struct NativeWorkspaceShellTests {
             #expect(other.firstResponder === host)
             cards[0].popOutButton.performClick(nil)
             #expect(!cards[0].isDetached && cards[0].window === window)
+        }
+    }
+
+    @Test func detachedInputIsScopedToTheWindowShowingThatSession() async throws {
+        try await withWorkspace { window in
+            let main = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(main.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let session = try attachReady(cards[0], to: window)
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            cards[0].popOutButton.performClick(nil)
+            let other = try #require(cards[0].window)
+            defer { other.close() }
+            let host = try #require(other.contentView as? WorkspaceContentView)
+            cards[0].focusButton.performClick(nil)
+            #expect(main.focusedGuest?() == nil)
+            #expect(host.focusedGuest?() == session.target)
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: other.windowNumber, context: nil, characters: "a",
+                charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+            #expect(event.window === other)
+            #expect(shell.keyboard(event))
+            #expect(session.keys == ["0:down"])
+            shell.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: other))
+            #expect(session.keys == ["0:down", "0:up"])
+            #expect(host.focusedGuest?() == nil)
+            cards[1].zoomButton.performClick(nil)
+            cards[0].focusButton.performClick(nil)
+            #expect(cards[1].window === window)
+            let oldFrame = other.frame
+            cards[0].zoomButton.performClick(nil)
+            for _ in 0..<50 where other.frame == oldFrame { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(other.frame != oldFrame)
+            #expect(cards[2].window == nil && cards[1].window === window)
         }
     }
 

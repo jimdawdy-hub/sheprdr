@@ -146,7 +146,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func workspaceContent() -> WorkspaceContentView {
         let content = WorkspaceContentView()
-        content.focusedGuest = { [weak self] in self?.router.target }
+        content.focusedGuest = { [weak self, weak content] in
+            guard let self, let target = router.target, let owner = content?.window,
+                  card(target.id)?.window === owner else { return nil }
+            return target
+        }
         content.onPaste = { [weak self] in self?.pasteToGuest($0, terminal: false) }
         return content
     }
@@ -354,6 +358,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func toggleZoom() {
+        if let selected, let other = detached[selected] { other.zoom(nil); return }
         zoomed = zoomed == nil ? selected ?? cards.first(where: { !removed.contains($0.tile.id) })?.tile.id : nil
         layoutGrid()
     }
@@ -402,7 +407,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func monitorInput() {
         keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) { [weak self] event in
-            let handled = MainActor.assumeIsolated { self?.keyboard(event) ?? false }
+            let handled = MainActor.assumeIsolated {
+                event.window?.isKeyWindow == true && self?.keyboard(event) == true
+            }
             return handled ? nil : event
         }
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
@@ -413,8 +420,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func keyboard(_ event: NSEvent) -> Bool {
-        guard let window, window.isKeyWindow, window.attachedSheet == nil, event.window === window else { return false }
+    func keyboard(_ event: NSEvent) -> Bool {
+        guard let window = event.window, window.attachedSheet == nil,
+              window === self.window || detached.values.contains(window) else { return false }
         if window.firstResponder is NSTextView {
             if router.target != nil { clearInput() }
             return false
@@ -519,7 +527,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func select(_ id: String) {
         guard let card = card(id) else { return }
         selected = id
-        if zoomed != nil { zoomed = id }
+        if zoomed != nil && detached[id] == nil { zoomed = id }
         if layoutMode != .grid || zoomed != nil { layoutGrid() }
         guard let owner = card.window else { clearInput(); return }
         if !owner.isKeyWindow { owner.makeKeyAndOrderFront(nil) }
