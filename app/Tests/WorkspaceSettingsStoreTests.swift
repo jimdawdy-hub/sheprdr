@@ -3,6 +3,24 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsStoreTests {
+    @Test func profilesKeepRecoveryAndResolutionChoicesWithoutRewritingDefaults() throws {
+        try withConfig { url in
+            let store = try WorkspaceSettingsStore(url: url)
+            let initial = try #require(try store.save(profile: WorkspaceProfile(host: "host.test")).tiles.last)
+            #expect(initial.dynamicResolution == nil && initial.autoReconnect == nil)
+            let source = try String(contentsOf: url, encoding: .utf8)
+            try (source + "dynamic_resolution = false\nauto_reconnect = true\n").write(to: url, atomically: true, encoding: .utf8)
+            let tile = try #require(try WorkspaceSettingsStore(url: url).config.tiles.last)
+            var profile = WorkspaceProfile(tile: tile)
+            #expect(profile.fields["auto_reconnect"] == "true")
+            #expect(profile.fields["dynamic_resolution"] == "false")
+            profile.kind = .moonlight
+            let updated = try #require(try store.save(profile: profile).tiles.last)
+            #expect(updated.dynamicResolution == nil && updated.autoReconnect == true)
+            #expect(WorkspaceProfile(tile: updated).fields["auto_reconnect"] == "true")
+        }
+    }
+
     @Test func rememberingCorrectedLoginKeepsTheAccountBoundToItsDesktop() throws {
         try withConfig { url in
             let store = try WorkspaceSettingsStore(url: url)

@@ -17,6 +17,8 @@ struct WorkspaceProfile {
     var sshTarget = ""
     var clipboardSession = ""
     var sessionType: String?
+    var dynamicResolution: Bool?
+    var autoReconnect: Bool?
 
     init(host: String = "", kind: WorkspaceConfig.Kind = .rdp) {
         id = UUID().uuidString.lowercased()
@@ -44,6 +46,8 @@ struct WorkspaceProfile {
         sshTarget = tile.sshTarget ?? ""
         clipboardSession = tile.clipboardSession ?? ""
         sessionType = tile.sessionType
+        dynamicResolution = tile.dynamicResolution
+        autoReconnect = tile.autoReconnect
     }
 
     /// Only fields owned by the editor. The source document retains other keys and comments.
@@ -54,7 +58,9 @@ struct WorkspaceProfile {
         ]
         var optional = ["ssh_target": sshTarget, "clipboard_session": clipboardSession,
                         "session_type": sessionType ?? ""]
+        result["auto_reconnect"] = autoReconnect.map(String.init)
         if kind == .rdp {
+            result["dynamic_resolution"] = dynamicResolution.map(String.init)
             result["port"] = String(port)
             optional["username"] = username
             optional["certificate_sha256"] = certificateSHA256
