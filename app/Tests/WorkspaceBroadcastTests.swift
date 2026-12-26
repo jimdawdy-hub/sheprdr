@@ -315,5 +315,39 @@ extension NativeWorkspaceShellTests {
             #expect(peers.flatMap(\.keys).isEmpty)
         }
     }
+
+    @Test(arguments: ["q", ",", "f"])
+    func applicationMenuShortcutsNeverReachFocusedOrBroadcastGuests(_ key: String) async throws {
+        let flags: NSEvent.ModifierFlags = key == "f" ? [.control, .command] : .command
+        let code: UInt16 = key == "q" ? 0x0c : key == "," ? 0x2b : 0x03
+        try await withWorkspace { window in
+            let cards = try broadcastCards(window)
+            let peers = try cards.map { try attachReady($0, to: window) }
+            for group in [false, true] {
+                if group { try await chooseBroadcast(Array(cards.prefix(2)), in: window) }
+                else { cards[0].focusButton.performClick(nil) }
+                // Returning false allows AppKit to perform its menu action, including Quit.
+                #expect(try !pressKey(code, key, in: window, flags: flags))
+                try pressKey(code, key, in: window, type: .keyUp, flags: flags)
+                try pressKey(55, "", in: window, type: .flagsChanged)
+                #expect(cards.allSatisfy { !$0.broadcasting })
+                #expect(peers.flatMap(\.keys).isEmpty)
+            }
+        }
+        guard key != "," else { return }
+        try await withWorkspace(configure: { file in
+            try WorkspaceSettingsStore(url: file).save(zoomHotkey: key == "f" ? "ctrl+cmd+f" : "cmd+q",
+                                                        macHotkey: "ctrl+opt+shift+m")
+        }) { window in
+            let title = key == "f" ? "Toggle Full Screen" : "Quit Sheprdr"
+            let items = try #require(NSApp.mainMenu).items.compactMap(\.submenu).flatMap(\.items)
+            #expect(items.first { $0.title == title }?.keyEquivalent == "")
+            let cards = try broadcastCards(window)
+            try attachReady(cards[0], to: window)
+            cards[0].focusButton.performClick(nil)
+            #expect(try pressKey(code, key, in: window, flags: flags))
+            #expect(cards[1].window == nil)
+        }
+    }
 }
 #endif

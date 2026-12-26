@@ -946,6 +946,15 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return false
         }
         guard broadcastIsCurrent else { clearInput(); return true }
+        if event.type == .keyDown, event.modifierFlags.contains(.command),
+           let key = event.charactersIgnoringModifiers?.lowercased(), !key.isEmpty {
+            let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
+            if (modifiers == .command && (key == "," || key == available("q"))) ||
+               (modifiers == [.control, .command] && key == available("f", ["ctrl", "cmd"])) {
+                clearInput()
+                return false
+            }
+        }
         let captured = router.target != nil || router.isConsumedKey(event.keyCode)
         // Release every recipient before interpreting a configured host shortcut such as Control-Escape.
         if !broadcast.isEmpty, event.keyCode == 53, event.type == .keyDown { clearInput() }
@@ -1639,6 +1648,11 @@ final class WorkspaceContentView: NSView, NSUserInterfaceValidations {
 }
 
 extension NativeWorkspace {
+    private func available(_ key: String, _ modifiers: Set<String> = ["cmd"]) -> String {
+        let reserved = [config.window.zoomHotkey, config.window.macHotkey]
+        return reserved.contains { $0.key == key && $0.modifiers == modifiers } ? "" : key
+    }
+
     private func installMenus() {
         let main = NSMenu()
         func submenu(_ title: String) -> NSMenu {
@@ -1653,17 +1667,13 @@ extension NativeWorkspace {
         app.addItem(.separator())
         app.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         app.addItem(.separator())
-        app.addItem(withTitle: "Quit Sheprdr", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "Quit Sheprdr", action: #selector(NSApplication.terminate(_:)), keyEquivalent: available("q"))
         let edit = submenu("Edit")
         for (label, action, key) in [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"),
                                       ("Select All", "selectAll:", "a")] {
             edit.addItem(withTitle: label, action: Selector(action), keyEquivalent: key)
         }
         let view = submenu("View")
-        func available(_ key: String, _ modifiers: Set<String> = ["cmd"]) -> String {
-            let reserved = [config.window.zoomHotkey, config.window.macHotkey]
-            return reserved.contains { $0.key == key && $0.modifiers == modifiers } ? "" : key
-        }
         view.addItem(withTitle: "Command Palette…", action: #selector(showPalette), keyEquivalent: available("k")).target = self
         for (index, mode) in GuestGridLayout.Mode.allCases.enumerated() {
             let item = view.addItem(withTitle: mode.rawValue, action: #selector(changeLayout(_:)),
@@ -1697,7 +1707,8 @@ extension NativeWorkspace {
         }
         view.addItem(.separator())
         view.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "").target = self
-        let full = view.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        let full = view.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)),
+                                keyEquivalent: available("f", ["ctrl", "cmd"]))
         full.target = window
         full.keyEquivalentModifierMask = [.control, .command]
         for (label, action, hotkey) in [("Overview / Zoom", #selector(toggleZoom), config.window.zoomHotkey),
