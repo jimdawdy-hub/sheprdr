@@ -37,3 +37,30 @@ import Testing
     #expect(frames[0].width < 550)
     #expect(frames.allSatisfy { $0.size == frames[0].size })
 }
+
+@Test func filmstripPreservesReadableThumbnailsWhenTheRowMustScroll() {
+    let size = CGSize(width: 510, height: 460)
+    for count in [2, 5, 80] {
+        let frames = GuestGridLayout.frames(count: count, available: size, mode: .hero)
+        #expect(frames.count == count)
+        #expect(frames[0].width == size.width)
+        #expect(frames[0].height > size.height * 0.68)
+        #expect(frames[0].height <= size.height * 0.75)
+        #expect(frames.dropFirst().allSatisfy {
+            $0.size.width >= 180 && $0.height >= 120 && $0.minY > frames[0].maxY && $0.maxY <= size.height
+        })
+        #expect(zip(frames.dropFirst(), frames.dropFirst(2)).allSatisfy { $0.maxX < $1.minX })
+        if count >= 5 { #expect((frames.last?.maxX ?? 0) > size.width) }
+    }
+    #expect(GuestGridLayout.frames(count: 1, available: size, mode: .hero) == [CGRect(origin: .zero, size: size)])
+}
+
+@Test func filmstripAndSplitNeverProduceNegativeOrOverlappingFramesAtTinySizes() {
+    let tiny = CGSize(width: 4, height: 5)
+    let split = GuestGridLayout.frames(count: 2, available: tiny, mode: .split)
+    #expect(split.allSatisfy { $0.size.width > 0 && $0.minX >= 0 && $0.maxX <= tiny.width })
+    #expect(split[0].maxX <= split[1].minX)
+    let hero = GuestGridLayout.frames(count: 4, available: tiny, mode: .hero)
+    #expect(hero.allSatisfy { $0.size.width > 0 && $0.size.height > 0 && $0.minY >= 0 && $0.maxY <= tiny.height })
+    #expect(hero[0].maxY <= hero[1].minY)
+}

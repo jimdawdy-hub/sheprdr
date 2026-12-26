@@ -18,13 +18,18 @@ enum GuestGridLayout {
 
     static func frames(count: Int, available: CGSize, mode: Mode = .grid) -> [CGRect] {
         guard count > 0, available.width > 0, available.height > 0 else { return [] }
-        let gap: CGFloat = 10
+        let gap = min(10, available.width / 4, available.height / 4)
         if mode == .hero, count > 1 {
-            let height = floor(available.height * 0.74)
-            let width = (available.width + gap) / CGFloat(count - 1) - gap
-            return [CGRect(x: 0, y: 0, width: available.width, height: height)] + (0..<(count - 1)).map {
-                CGRect(x: CGFloat($0) * (width + gap), y: height + gap, width: width,
-                       height: max(0, available.height - height - gap))
+            let thumbnails = count - 1
+            let space = available.height - gap
+            let strip = min(space * 0.4, max(120, space - floor(available.height * 0.74)))
+            let hero = CGRect(x: 0, y: 0, width: available.width, height: space - strip)
+            let fitted = (available.width + gap) / CGFloat(thumbnails) - gap
+            let width = max(180, floor(min(fitted, strip * 1.6)))
+            let rowWidth = CGFloat(thumbnails) * (width + gap) - gap
+            let left = max(0, floor((available.width - rowWidth) / 2))
+            return [hero] + (0..<thumbnails).map {
+                CGRect(x: left + CGFloat($0) * (width + gap), y: hero.maxY + gap, width: width, height: strip)
             }
         }
         if mode == .split, count == 2 {

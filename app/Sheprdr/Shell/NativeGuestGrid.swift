@@ -1,10 +1,11 @@
 #if canImport(CSheprdrRDP)
 import AppKit
 
-/// Scroll only when a guest would otherwise be too short to use.
 final class NativeGuestGrid: NSScrollView {
     private final class Canvas: NSView { override var isFlipped: Bool { true } }
     private let canvas = Canvas()
+    private let strip = NSScrollView()
+    private let thumbnails = Canvas()
     private var guests: [NSView] = []
     private var mode: GuestGridLayout.Mode = .grid
 
@@ -14,14 +15,35 @@ final class NativeGuestGrid: NSScrollView {
         hasVerticalScroller = true
         autohidesScrollers = true
         documentView = canvas
+        strip.drawsBackground = false
+        strip.hasHorizontalScroller = true
+        strip.autohidesScrollers = true
+        strip.scrollerStyle = .overlay
+        strip.verticalScrollElasticity = .none
+        strip.documentView = thumbnails
     }
 
     required init?(coder: NSCoder) { return nil }
 
     func show(_ views: [NSView], mode: GuestGridLayout.Mode) {
+        if self.mode != mode { contentView.scroll(to: .zero) }
         self.mode = mode
-        for view in guests where !views.contains(view) { view.removeFromSuperview() }
-        for view in views where view.superview !== canvas { canvas.addSubview(view) }
+        for view in guests where !views.contains(view) {
+            (view as? NativeTileCard)?.isThumbnail = false
+            view.removeFromSuperview()
+        }
+        if mode == .hero && views.count > 1 {
+            if strip.superview == nil { canvas.addSubview(strip) }
+        } else if strip.superview != nil {
+            strip.contentView.scroll(to: .zero)
+            strip.removeFromSuperview()
+        }
+        for (index, view) in views.enumerated() {
+            let thumbnail = mode == .hero && index > 0
+            (view as? NativeTileCard)?.isThumbnail = thumbnail
+            let destination = thumbnail ? thumbnails : canvas
+            if view.superview !== destination { destination.addSubview(view) }
+        }
         guests = views
         needsLayout = true
     }
@@ -32,7 +54,20 @@ final class NativeGuestGrid: NSScrollView {
         let frames = GuestGridLayout.frames(count: guests.count, available: size, mode: mode)
         let extent = NSSize(width: size.width, height: max(size.height, frames.last?.maxY ?? 0))
         if canvas.frame.size != extent { canvas.setFrameSize(extent) }
-        for (view, frame) in zip(guests, frames) where view.frame != frame { view.frame = frame }
+        if mode == .hero, frames.count > 1, let last = frames.last {
+            let viewport = NSRect(x: 0, y: last.minY, width: size.width, height: last.height)
+            if strip.frame != viewport { strip.frame = viewport }
+            let rowSize = NSSize(width: max(size.width, last.maxX), height: strip.contentSize.height)
+            if thumbnails.frame.size != rowSize { thumbnails.setFrameSize(rowSize) }
+        }
+        for (view, frame) in zip(guests, frames) {
+            var local = frame
+            if view.superview === thumbnails {
+                local.origin.y = 0
+                local.size.height = thumbnails.bounds.height
+            }
+            if view.frame != local { view.frame = local }
+        }
     }
 }
 #endif
