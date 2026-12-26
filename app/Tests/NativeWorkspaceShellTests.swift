@@ -38,6 +38,8 @@ struct NativeWorkspaceShellTests {
         func pointer(_ event: GuestPointerEvent) { pointers.append(event) }
         var synchronizedCaps = [Bool]()
         func synchronizeKeys(capsLock: Bool) { synchronizedCaps.append(capsLock) }
+        var audioEvents = [Bool]()
+        func setAudioEnabled(_ enabled: Bool) { audioEvents.append(enabled) }
         var disconnected = false
         func disconnect() { disconnected = true }
     }

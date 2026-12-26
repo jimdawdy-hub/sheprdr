@@ -48,6 +48,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var detached: [String: NSWindow] = [:]
     private(set) var frames: Timer?
     private var presentation: [String: DesktopPresentation] = [:]
+    private var unmuted = Set<String>()
     var notifications = DesktopNotifications()
     var activateApplication: () -> Void = { NSApp.activate() }
     var uptime: () -> TimeInterval = { TimeInterval(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000 }
@@ -303,6 +304,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             for (button, action) in [(card.primary, #selector(connectCard(_:))), (card.trustButton, #selector(trustDesktop(_:))),
                                      (card.focusButton, #selector(selectCard(_:))),
+                                     (card.speakerButton, #selector(toggleAudio(_:))),
                                      (card.zoomButton, #selector(zoomCard(_:))),
                                      (card.popOutButton, #selector(popOutCard(_:))),
                                      (card.doctorButton, #selector(diagnose(_:))),
@@ -877,6 +879,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     if name != NSWorkspace.didWakeNotification { self.clearInput() }
                     guard name != NSWorkspace.sessionDidResignActiveNotification else { return }
                     self.asleep = name == NSWorkspace.willSleepNotification
+                    if self.asleep {
+                        for card in self.cards where card.audible { self.updateAudio(card, visible: false) }
+                    }
                     self.recoverConnections()
                 }
             }
@@ -1082,6 +1087,20 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         select(id)
     }
 
+    @objc private func toggleAudio(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, let card = card(id), sessions[id]?.status == .ready else { return }
+        if !unmuted.insert(id).inserted { unmuted.remove(id) }
+        updateAudio(card, visible: card.video?.isVisibleForPresentation == true)
+    }
+
+    private func updateAudio(_ card: NativeTileCard, visible: Bool) {
+        let id = card.tile.id
+        let play = visible && !asleep && unmuted.contains(id)
+        guard play != card.audible else { return }
+        sessions[id]?.setAudioEnabled(play)
+        card.audible = play
+    }
+
     @objc private func sendClipboard(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let card = card(id), card.hasLiveDesktop, card.clipboardConnected else { return }
         if sessions[id] is any RDPClipboardSession {
@@ -1205,6 +1224,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func disconnect(_ id: String) {
         if router.target?.id == id || card(id)?.broadcasting == true { clearInput() }
+        unmuted.remove(id)
+        if let card = card(id) { updateAudio(card, visible: false) }
         recovery[id] = nil
         connecting.removeValue(forKey: id)?.cancel()
         sessions.removeValue(forKey: id)?.disconnect()
@@ -1259,6 +1280,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let id = card.tile.id
                 guard var display = presentation[id] else { continue }
                 let visible = card.video?.isVisibleForPresentation == true
+                updateAudio(card, visible: visible)
                 let present = display.shouldPresent(revision: session.frameRevision,
                     visible: visible, thumbnail: card.isThumbnail,
                     streaming: session.target.transport == .moonlight, now: now)
