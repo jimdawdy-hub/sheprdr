@@ -67,7 +67,11 @@ In **VM Setup**, choose **RDP** and enter the host and port shown by the compute
 
 For a self-signed certificate, compare the full SHA-256 fingerprint with a trusted copy from the host before choosing **Trust & Connect**. GNOME shows it under **Verify Encryption**. Sheprdr saves the fingerprint for that profile and blocks a changed certificate. After verifying a replacement independently, use **Forget Certificate** in VM Setup, save and reconnect.
 
-The native client supports TLS and NLA. The bundled build omits Kerberos. Local protocol tests cover negotiation, graphics capabilities and certificate handling. Server-specific login and session handoff still need testing on your hosts.
+After a rejected login, choose **Sign In…** on the tile to try another password. To update a saved password, choose **Edit Profile**, enter the new password, check **Save password in Keychain** and click **Save Profile**. Choose **Reconnect** when you’re ready to try again.
+
+The native client supports TLS and NLA. The bundled build omits Kerberos. On disposable Debian VMs, the native client connected to xrdp and to a headless GNOME Remote Desktop session, sent keyboard input and captured full-size screenshots. The xrdp tests also covered live resizing and two-way clipboard text.
+
+Local FreeRDP peers exercised NLA with both plain and domain-qualified user names. A Windows host and GNOME’s handoff from Remote Login to a user session still need separate checks.
 
 ## Use the workspace
 
