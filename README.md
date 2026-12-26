@@ -68,9 +68,23 @@ Choose a layout in the toolbar or the **View** menu. The menu also offers full s
 
 Use **Settings → Keybindings** to change the default zoom and Return to Mac shortcuts. Turn off numbered shortcuts there if the guest needs **⌘1** through **⌘9**.
 
+On servers with RDP Display Control, **Zoom**, **Hero** and pop-out windows request the view’s pixel dimensions once the size settles. For a fixed desktop, clear **Fit resolution to zoom, Hero and pop-out windows** in VM Setup or set `dynamic_resolution = false` on the RDP tile. Reconnect to apply the change.
+
+### Watch or copy a desktop
+
+Use **Copy Screenshot** from a connected tile’s menu, or select the desktop and use **⌘K**. Sheprdr copies a full-resolution PNG without the window frame or controls. On older macOS versions a Sunshine screenshot can take a few seconds while the next complete frame arrives.
+
+The footer shows **Active** or the time since the last visual change. Choose **Watchdog → Notify when idle (30s)** or **Notify on screen change**. Allow notifications on the Mac. Each alert fires once, and clicking it focuses the same connection. You can also use the palette to set an alert or **Toggle Watchdog** to switch between idle monitoring and off.
+
+Visual activity measures changes to the screen, so it can include a blinking cursor or miss a small update. RDP uses framebuffer damage. On macOS 14.4 and later, visible Sunshine tiles compare samples of the displayed picture. Hidden tiles and earlier systems use the timing information available in the stream.
+
 ### Check a failed connection
 
 Click the stethoscope on a failed tile to open **Connection Doctor**. It checks ping, the configured RDP port (default 3389), Sunshine port 47989, and SSH port 22. It also reports the Tailscale path when available. A firewall can block ping while the service still answers. Choose **Retry** or **Edit Profile**. If a saved RDP certificate changed, verify the replacement before choosing **Forget Certificate**.
+
+**View → Auto-Reconnect** is on by default. Override it per desktop in VM Setup. After a network failure, eligible desktops retry after 2, 4, 8, 16 and then 30 seconds. **Cancel** stops retries. A one-use password requires manual sign-in. Authentication and certificate errors stop automatic attempts.
+
+After wake or a network change, Sheprdr probes previously active, eligible desktops before reconnecting. To start over manually, choose **Reconnect All** in **View** or **⌘K**. This includes offline hosts in the workspace and can prompt for credentials.
 
 ### Enable Cotal
 
@@ -116,7 +130,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 
 ## Known issues and limits
 
-- This alpha targets Intel macOS. The acceptance run covered macOS 14.8.7. Sleep and wake remain untested.
+- This alpha targets Intel macOS. The earlier acceptance run covered macOS 14.8.7. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
 - A saved Sunshine identity may prompt for Keychain access. If the stream times out while the prompt is open, approve it in the foreground and reconnect.
 - Sunshine clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
 - One Moonlight stream can run at a time. Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
