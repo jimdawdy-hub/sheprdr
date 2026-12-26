@@ -5,26 +5,9 @@ import Foundation
 final class CotalWatch {
     private struct Child {
         let id: UUID
-        let process: PipeProcess
+        var process: PipeProcess
         let reader: DispatchSourceRead
-        var handoff: (exit: siginfo_t, writers: [Writer])?
-    }
-
-    // The writer can redirect stdout after handoff. Check its start time before trusting its PID again.
-    private struct Writer: Equatable {
-        let pid: pid_t
-        let seconds: UInt64
-        let microseconds: UInt64
-
-        init?(_ pid: pid_t, in group: pid_t) {
-            var info = proc_bsdinfo()
-            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
-                  info.pbi_pgid == UInt32(group) else { return nil }
-            self.pid = pid
-            seconds = info.pbi_start_tvsec
-            microseconds = info.pbi_start_tvusec
-        }
+        var handoff: (exit: siginfo_t, keepAlive: FileHandle)?
     }
 
     private let executable: URL
@@ -114,34 +97,32 @@ final class CotalWatch {
         }
     }
 
-    // A wrapper can hand the live stream to a child. Reap it early only with proof of that handoff.
     private func wrapperExited(id: UUID, fd: Int32) {
         guard let child, child.id == id else { return }
-        let writers = Self.writers(in: child.process.pid, readFD: fd)
-        guard !writers.isEmpty, let exit = child.process.status(reap: true), exit.si_pid == child.process.pid else { return }
-        self.child?.handoff = (exit, writers)
-    }
+        var stream = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        if poll(&stream, 1, 0) > 0 && stream.revents & Int16(POLLHUP) != 0 { return }
 
-    private nonisolated static func writers(in group: pid_t, readFD: Int32) -> [Writer] {
-        var read = pipe_fdinfo()
-        let size = Int32(MemoryLayout<pipe_fdinfo>.size)
-        guard proc_pidfdinfo(getpid(), readFD, PROC_PIDFDPIPEINFO, &read, size) == size,
-              read.pipeinfo.pipe_peerhandle != 0 else { return [] }
-        let filter = UInt32(PROC_PGRP_ONLY)
-        let stride = MemoryLayout<pid_t>.stride
-        let bytes = proc_listpids(filter, UInt32(group), nil, 0)
-        guard bytes > 0, Int(bytes).isMultiple(of: stride) else { return [] }
-        var pids = [pid_t](repeating: 0, count: Int(bytes) / stride)
-        let written = proc_listpids(filter, UInt32(group), &pids, bytes)
-        guard written > 0 else { return [] }
-        var writers: [Writer] = []
-        for pid in pids.prefix(Int(written) / stride) where pid > 1 && pid != group {
-            var write = pipe_fdinfo()
-            if proc_pidfdinfo(pid, STDOUT_FILENO, PROC_PIDFDPIPEINFO, &write, size) == size,
-               write.pipeinfo.pipe_handle == read.pipeinfo.pipe_peerhandle,
-               let writer = Writer(pid, in: group) { writers.append(writer) }
+        // Writers can leave redirected descendants. Keep a waitable member in the group before reaping its leader.
+        let hold = Pipe()
+        guard let owner = PipeProcess(executable: URL(fileURLWithPath: "/bin/cat"), arguments: [],
+                                      input: hold.fileHandleForReading.fileDescriptor, output: nil,
+                                      joining: child.process, onExit: { [weak self] in
+            guard let self, self.child?.id == id else { return }
+            self.retireChild()
+            self.unavailable(.observerEnded)
+        }) else {
+            retireChild()
+            unavailable(.launchFailed)
+            return
         }
-        return writers
+        guard let exit = child.process.status(reap: true), exit.si_pid == child.process.pid else {
+            owner.terminate()
+            retireChild()
+            unavailable(.observerEnded)
+            return
+        }
+        self.child?.process = owner
+        self.child?.handoff = (exit, hold.fileHandleForWriting)
     }
 
     private func retireChild() {
@@ -151,15 +132,8 @@ final class CotalWatch {
     }
 
     private nonisolated static func terminate(_ child: Child) {
-        defer { child.reader.cancel() }
-        guard let handoff = child.handoff else { return child.process.terminate() }
-        let pid = child.process.pid
-        for signal in [SIGTERM, SIGKILL] {
-            guard pid != getpgrp(), handoff.writers.contains(where: { Writer($0.pid, in: pid) == $0 }) ||
-                    !writers(in: pid, readFD: Int32(child.reader.handle)).isEmpty,
-                  kill(pid, 0) == -1, errno == ESRCH else { return }
-            kill(-pid, signal)
-        }
+        child.reader.cancel()
+        child.process.terminate()
     }
 
     private func unavailable(_ issue: CotalRoster.Issue) {

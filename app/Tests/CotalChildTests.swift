@@ -93,6 +93,35 @@ struct CotalChildTests {
         for pid in pids { #expect(kill(pid, 0) == -1 && errno == ESRCH) }
     }
 
+    @Test func exitingWriterLeavesNoRedirectedWorkerBeforeRetryOrAfterStop() async throws {
+        let file = try observer("""
+        trap '' TERM
+        (while kill -0 $$ 2>/dev/null; do /bin/sleep 0.02; done
+         /bin/sleep 12 </dev/null >/dev/null 2>&1 &
+         echo $$ $!
+         exit 0) &
+        exit 23
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var output = Data()
+        var unavailable = false
+        let watch = CotalWatch(executable: file, space: "main", onOutput: { output.append($0) },
+                               onUnavailable: { unavailable = true })
+        watch.start()
+        defer { watch.stop() }
+        for _ in 0..<150 where !unavailable { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(unavailable && watch.lastIssue == .watchExited(23))
+        let pids = String(decoding: output, as: UTF8.self).split(whereSeparator: \.isWhitespace).compactMap { Int32($0) }
+        try #require(pids.count == 2 && pids.allSatisfy { $0 > 1 })
+        let worker = pids[1]
+        defer { if getpgid(worker) == pids[0] { kill(worker, SIGKILL) } }
+        for _ in 0..<40 where kill(-pids[0], 0) != -1 || errno != ESRCH { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(kill(worker, 0) == -1 && errno == ESRCH)
+        #expect(kill(-pids[0], 0) == -1 && errno == ESRCH)
+        watch.stop()
+        #expect(kill(worker, 0) == -1 && errno == ESRCH)
+    }
+
     @Test(arguments: [true, false])
     func stoppingOrReleasingReapsARedirectedChildEvenIfTheWrapperAcceptsTERM(stop: Bool) async throws {
         let file = try observer("""
