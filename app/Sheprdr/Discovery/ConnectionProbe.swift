@@ -69,30 +69,11 @@ enum ConnectionProbe {
         }
     }
 
-    static func ping(host: String) async -> Bool {
+    static func ping(host: String, executable: URL? = nil, notifications: NotificationCenter = .default) async -> Bool {
         guard !Task.isCancelled, let address = DesktopDiscovery.normalizedAddress(host) else { return false }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: IPv6Address(address) == nil ? "/sbin/ping" : "/sbin/ping6")
-        process.arguments = ["-n", "-c", "1", address]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        let (results, response) = AsyncStream<Bool>.makeStream()
-        process.terminationHandler = { child in
-            response.yield(child.terminationStatus == 0)
-            response.finish()
-        }
-        do { try process.run() } catch { return false }
-        let timeout = Task {
-            try await Task.sleep(for: .seconds(2))
-            response.finish()
-        }
-        defer {
-            timeout.cancel()
-            if process.isRunning { process.terminate() }
-        }
-        for await reply in results { return reply }
-        return false
+        let command = executable ?? URL(fileURLWithPath: IPv6Address(address) == nil ? "/sbin/ping" : "/sbin/ping6")
+        return (try? await HostCommand.diagnostic(command, arguments: ["-n", "-c", "1", address],
+                                                  timeout: .seconds(2), notifications: notifications)) != nil
     }
 
     static func tcp(host: String, port: UInt16) async -> TCP {

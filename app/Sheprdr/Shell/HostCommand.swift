@@ -1,5 +1,5 @@
+import AppKit
 import Darwin
-import Foundation
 
 enum HostCommand {
     // Each workspace shares one lifetime across its value copies. Spawn, status checks and
@@ -72,6 +72,21 @@ enum HostCommand {
             if errno != EINTR { throw HostOperationError.commandFailed }
         }
         return info
+    }
+
+    /// A diagnostic can outlive its popover or settings window. Register before spawning.
+    static func diagnostic(_ executable: URL, arguments: [String], timeout: Duration,
+                           notifications: NotificationCenter) async throws -> Data {
+        let lifetime = Lifetime()
+        let observer = notifications.addObserver(forName: NSApplication.willTerminateNotification,
+                                                 object: nil, queue: nil) { _ in lifetime.stop() }
+        defer { notifications.removeObserver(observer) }
+        return try await withTaskCancellationHandler {
+            let data = try await run(executable, arguments: arguments, timeout: timeout, lifetime: lifetime)
+            return try lifetime.whileRunning { data }
+        } onCancel: {
+            lifetime.stop()
+        }
     }
 
     @discardableResult

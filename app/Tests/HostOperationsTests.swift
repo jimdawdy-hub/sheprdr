@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import SheprdrCompanion
 
@@ -47,6 +47,40 @@ private struct HostFixture {
     }
 
     func remove() { try? FileManager.default.removeItem(at: directory) }
+}
+
+@Test(arguments: [true, false])
+func diagnosticsReapPingBeforeQuitOrCancellationReturns(quit: Bool) async throws {
+    let fixture = try HostFixture("""
+    [ "$*" = "-n -c 1 127.0.0.1" ] || exit 2
+    trap '' TERM
+    /bin/sleep 20 &
+    echo "$$ $!" > "$0.pids"
+    /bin/mv "$0.pids" "$0.record"
+    wait
+    """)
+    defer { fixture.remove() }
+    let center = NotificationCenter()
+    let task = Task {
+        await ConnectionProbe.ping(host: "127.0.0.1", executable: fixture.executable, notifications: center)
+    }
+    defer { task.cancel() }
+    for _ in 0..<150 where !FileManager.default.fileExists(atPath: fixture.record.path) {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let record = try String(contentsOf: fixture.record, encoding: .utf8)
+    let pids = record.split(whereSeparator: \.isWhitespace).compactMap { Int32($0) }
+    try #require(pids.count == 2 && pids.allSatisfy { $0 > 1 && getpgid($0) == pids[0] })
+    defer { for pid in pids where getpgid(pid) == pids[0] { kill(pid, SIGKILL) } }
+    if quit {
+        center.post(name: NSApplication.willTerminateNotification, object: nil)
+    } else {
+        task.cancel()
+    }
+    #expect(kill(pids[0], 0) == -1 && errno == ESRCH)
+    #expect(await !task.value)
+    for _ in 0..<50 where kill(pids[1], 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(kill(pids[1], 0) == -1 && errno == ESRCH)
 }
 
 @Test(arguments: [true, false])
