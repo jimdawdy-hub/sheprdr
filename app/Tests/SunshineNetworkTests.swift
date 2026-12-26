@@ -1,9 +1,36 @@
 #if canImport(CSheprdrMoonlight)
+import CFNetwork
 import Foundation
 import Testing
 @testable import SheprdrCompanion
 
 struct SunshineNetworkTests {
+    @Test func underlyingNetworkCodesMustAlsoBeTransient() {
+        let trust = SunshineConnectionTrust(host: "desktop.invalid", port: 47984, credential: nil)
+        let cfNetwork = kCFErrorDomainCFNetwork as String
+        let blocked = [
+            NSError(domain: cfNetwork, code: -1205), // Client certificate rejected
+            NSError(domain: cfNetwork, code: -1202), // Untrusted server certificate
+            NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES)),
+            NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)),
+            NSError(domain: "UnknownCause", code: URLError.timedOut.rawValue)
+        ]
+        for cause in blocked {
+            let wrapped = URLError(.networkConnectionLost, userInfo: [NSUnderlyingErrorKey: cause])
+            #expect(trust.failure(wrapped, pairing: false) == .connectionUnavailable)
+        }
+        let reset = NSError(domain: NSPOSIXErrorDomain, code: Int(ECONNRESET))
+        let network = NSError(domain: cfNetwork, code: URLError.networkConnectionLost.rawValue,
+                              userInfo: [NSUnderlyingErrorKey: reset])
+        let wrapped = URLError(.networkConnectionLost, userInfo: [NSUnderlyingErrorKey: network])
+        #expect(trust.failure(wrapped, pairing: false) == .networkUnavailable)
+        for code in [CFNetworkErrors.cfHostErrorHostNotFound, .cfErrorHTTPConnectionLost] {
+            let cause = NSError(domain: cfNetwork, code: Int(code.rawValue))
+            let outer = URLError(.cannotConnectToHost, userInfo: [NSUnderlyingErrorKey: cause])
+            #expect(trust.failure(outer, pairing: false) == .networkUnavailable)
+        }
+    }
+
     @Test func networkWrappersDoNotHideCancellationOrSecurityFailures() {
         let trust = SunshineConnectionTrust(host: "desktop.invalid", port: 47984, credential: nil)
         let causes: [Error] = [

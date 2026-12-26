@@ -1,4 +1,5 @@
 #if canImport(CSheprdrMoonlight)
+import CFNetwork
 import CSheprdrMoonlight
 import Foundation
 import Security
@@ -267,17 +268,31 @@ final class SunshineConnectionTrust: NSObject, URLSessionTaskDelegate, @unchecke
         // Fail closed if a malformed NSError chain is cyclic or unusually deep.
         for _ in 0..<8 {
             let ns = cause as NSError
-            if cause is CancellationError || cause is SunshineControlError || ns.domain == NSOSStatusErrorDomain ||
-                ns.userInfo[NSURLErrorFailingURLPeerTrustErrorKey] != nil { return .connectionUnavailable }
-            if let urlError = cause as? URLError, !Self.isNetworkFailure(urlError.code) { return .connectionUnavailable }
-            guard let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error else { return .networkUnavailable }
-            cause = underlying
+            guard ns.userInfo[NSURLErrorFailingURLPeerTrustErrorKey] == nil,
+                  Self.isNetworkFailure(ns) else { return .connectionUnavailable }
+            guard let underlying = ns.userInfo[NSUnderlyingErrorKey] else { return .networkUnavailable }
+            guard let next = underlying as? Error else { return .connectionUnavailable }
+            cause = next
         }
         return .connectionUnavailable
     }
 
-    private static func isNetworkFailure(_ code: URLError.Code) -> Bool {
-        switch code {
+    private static func isNetworkFailure(_ error: NSError) -> Bool {
+        if error.domain == NSPOSIXErrorDomain {
+            guard let code = Int32(exactly: error.code) else { return false }
+            switch code {
+            case ECONNRESET, ECONNABORTED, ECONNREFUSED, EHOSTDOWN, EHOSTUNREACH,
+                 ENETDOWN, ENETUNREACH, ENETRESET, ENOTCONN, EPIPE, ETIMEDOUT:
+                return true
+            default: return false
+            }
+        }
+        // CFNetwork wraps URL errors in its own domain, including TLS and authentication failures.
+        if error.domain == kCFErrorDomainCFNetwork as String {
+            if error.code == CFNetworkErrors.cfHostErrorHostNotFound.rawValue ||
+                error.code == CFNetworkErrors.cfErrorHTTPConnectionLost.rawValue { return true }
+        } else if error.domain != NSURLErrorDomain { return false }
+        switch URLError.Code(rawValue: error.code) {
         case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
              .notConnectedToInternet, .networkConnectionLost, .timedOut:
             return true
