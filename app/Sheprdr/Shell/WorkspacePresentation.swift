@@ -24,11 +24,11 @@ enum GuestGridLayout {
         let columns = (1...min(count, maximumColumns)).max { videoWidth(columns: $0) < videoWidth(columns: $1) } ?? 1
         let rows = (count + columns - 1) / columns
         let height = max(205, (available.height + gap) / CGFloat(rows) - gap)
+        let width = (available.width + gap) / CGFloat(columns) - gap
         return (0..<count).map { index in
             let row = index / columns
-            let inRow = min(columns, count - row * columns)
-            let width = (available.width + gap) / CGFloat(inRow) - gap
-            return CGRect(x: CGFloat(index % columns) * (width + gap), y: CGFloat(row) * (height + gap),
+            let column = index % columns + max(0, (row + 1) * columns - count)
+            return CGRect(x: CGFloat(column) * (width + gap), y: CGFloat(row) * (height + gap),
                           width: width, height: height)
         }
     }

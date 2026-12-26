@@ -30,3 +30,10 @@ import Testing
     #expect(narrow.allSatisfy { $0.width == 420 })
     #expect((narrow.last?.maxY ?? 0) > 380)
 }
+
+@Test func incompleteRowsKeepTheGridColumnWidth() {
+    let frames = GuestGridLayout.frames(count: 5, available: CGSize(width: 1100, height: 720))
+    #expect(frames.count == 5)
+    #expect(frames[0].width < 550)
+    #expect(frames.allSatisfy { $0.size == frames[0].size })
+}
