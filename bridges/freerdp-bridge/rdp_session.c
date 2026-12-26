@@ -95,6 +95,16 @@ static BOOL audio_supported(rdpsndDevicePlugin *device, const AUDIO_FORMAT *form
         format->nSamplesPerSec >= 8000 && format->nSamplesPerSec <= 96000;
 }
 
+static UINT audio_filter_formats(rdpsndDevicePlugin *device, const AUDIO_FORMAT *formats, size_t count) {
+    // FreeRDP 3.33.1 passes its writable server list as const just before applying format:1.
+    // Exclude unsupported PCM here because its DSP accepts all PCM without asking the device.
+    for (size_t i = 0; i < count; ++i) {
+        if (formats[i].wFormatTag == WAVE_FORMAT_PCM && !audio_supported(device, &formats[i]))
+            ((AUDIO_FORMAT *)formats)[i].wFormatTag = WAVE_FORMAT_UNKNOWN;
+    }
+    return CHANNEL_RC_OK;
+}
+
 static BOOL audio_open(rdpsndDevicePlugin *device, const AUDIO_FORMAT *format, UINT32 latency) {
     (void)device;
     (void)format;
@@ -140,6 +150,7 @@ static UINT VCAPITYPE audio_entry(PFREERDP_RDPSND_DEVICE_ENTRY_POINTS entry) {
     AudioDevice *audio = calloc(1, sizeof(*audio));
     if (!audio) return CHANNEL_RC_NO_MEMORY;
     audio->volume = UINT32_MAX;
+    audio->device.ServerFormatAnnounce = audio_filter_formats;
     audio->device.FormatSupported = audio_supported;
     audio->device.Open = audio_open;
     audio->device.GetVolume = audio_volume;
