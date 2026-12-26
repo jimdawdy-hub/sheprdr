@@ -195,6 +195,43 @@ extension NativeWorkspaceShellTests {
         }
     }
 
+    @Test func multipleSunshineTilesPrepareWhileAnotherIsStreamingAndCancelIndependently() async throws {
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            for host in ["two.invalid", "three.invalid"] {
+                try store.save(profile: WorkspaceProfile(host: host, kind: .moonlight))
+            }
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .filter { $0.tile.kind == .moonlight })
+            try #require(cards.count == 3)
+            let stream = DesktopScreenshotTests.Stream()
+            stream.target = .init(id: cards[0].tile.id, generation: 1, transport: .moonlight)
+            shell.attach(stream, profile: cards[0].tile)
+            var preparing = Set<Int>()
+            var attempts = [Int]()
+            for index in [1, 2, 1, 0] {
+                shell.startMoonlight(cards[index]) {
+                    attempts.append(index)
+                    preparing.insert(index)
+                    defer { preparing.remove(index) }
+                    try await Task.sleep(for: .seconds(10))
+                    throw SunshineControlError.connectionUnavailable
+                }
+            }
+            for _ in 0..<80 where preparing.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(attempts.sorted() == [1, 2])
+            try #require(preparing == [1, 2])
+            cards[1].primary.performClick(nil)
+            for _ in 0..<80 where preparing.contains(1) { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(preparing == [2] && cards[2].primary.title == "Cancel")
+            #expect(stream.status == .ready)
+        }
+    }
+
     @Test func aSunshineRetryLeavesNoStaleCancelActionWhileAnotherStreamIsPreparing() async throws {
         try await withWorkspace(configure: { file in
             try WorkspaceSettingsStore(url: file).save(profile: WorkspaceProfile(host: "second.invalid", kind: .moonlight))

@@ -1362,18 +1362,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func startMoonlight(_ card: NativeTileCard,
                         prepare: @escaping @MainActor () async throws -> SunshinePreparedStream) {
         let tile = card.tile
-        let otherStream = sessions.values.contains {
-            $0.target.transport == .moonlight && ($0.status == .connecting || $0.status == .ready)
-        }
-        let preparing = connecting.keys.contains { connectionProfiles[$0]?.kind == .moonlight }
-        guard !otherStream && !preparing else {
-            if recovery[tile.id] != nil && connectionProfiles[tile.id] == nil { disconnect(tile.id) }
-            card.status.stringValue = "Disconnect the other Moonlight stream first."
-            return
-        }
+        guard sessions[tile.id] == nil, connecting[tile.id] == nil else { return }
         generation += 1
         let generation = generation
-        sessions.removeValue(forKey: tile.id)?.disconnect()
         card.showConnecting()
         card.status.stringValue = "Connecting to Sunshine…"
         connectionProfiles[tile.id] = tile

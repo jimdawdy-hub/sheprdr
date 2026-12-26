@@ -29,6 +29,8 @@ The first save creates `~/.config/sheprdr/config.toml`. For manual setup, copy t
 
 For Sunshine, enter the displayed PIN on the server during first pairing. For RDP, choose **Save in Keychain** at sign-in to reuse a password.
 
+You can connect several Sunshine desktops at once. Each tile runs a separate signed Moonlight helper over a private local socket. Disconnecting one tile leaves the others running. The number of smooth streams depends on the Mac's video decoder, network capacity and the selected resolutions and frame rates.
+
 Check an existing configuration with the bundled executable.
 
 ```sh
@@ -155,7 +157,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 - This alpha targets Intel macOS. The earlier acceptance run covered macOS 14.8.7. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
 - A saved Sunshine identity may prompt for Keychain access. If the stream times out while the prompt is open, approve it in the foreground and reconnect.
 - Sunshine clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
-- One Moonlight stream can run at a time. Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
+- Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
 - The optional Thincast companion can miss the first keystroke after VM100 reconnects. Click inside the guest terminal first when using that companion. The native xrdp route passed the reconnect check. [Companion findings](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7254012154)
 - The native and stock benchmarks used different window sizes. The runs record CPU and frame behavior under those conditions. [Benchmark results](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)
 
