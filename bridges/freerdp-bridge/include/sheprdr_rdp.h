@@ -33,6 +33,11 @@ typedef struct {
 } SheprdrRDPStatus;
 
 typedef struct {
+    const char *message;
+    const char *category;
+} SheprdrRDPError;
+
+typedef struct {
     // Set only after verification rejected the certificate and the worker finished.
     // The fingerprint belongs to the session and is offered only on first use.
     const char *first_use_sha256;
@@ -47,6 +52,8 @@ SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options);
 void sheprdr_rdp_stop(SheprdrRDPSession *session);
 void sheprdr_rdp_destroy(SheprdrRDPSession *session);
 SheprdrRDPStatus sheprdr_rdp_status(const SheprdrRDPSession *session);
+// Both strings belong to FreeRDP, independently of the lifetime of the session.
+SheprdrRDPError sheprdr_rdp_error(uint32_t protocol_error);
 SheprdrRDPCertificateFailure sheprdr_rdp_certificate_failure(const SheprdrRDPSession *session);
 SheprdrFrame *sheprdr_rdp_snapshot(SheprdrRDPSession *session, uint64_t after_revision);
 

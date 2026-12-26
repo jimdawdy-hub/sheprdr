@@ -24,6 +24,17 @@ static double monotonic_seconds(void) {
     return now.tv_sec + now.tv_nsec / 1e9;
 }
 
+static void test_error_details_without_a_live_session(void) {
+    const SheprdrRDPError failure = sheprdr_rdp_error(0x00020005); // DNS_NAME_NOT_FOUND
+    CHECK(failure.message && strstr(failure.message, "DNS"));
+    CHECK(failure.category && strcmp(failure.category, "config") == 0);
+}
+
+static void test_unknown_error_classes_have_no_shared_diagnostic(void) {
+    const SheprdrRDPError unknown = sheprdr_rdp_error(UINT32_MAX);
+    CHECK(!unknown.message && !unknown.category);
+}
+
 static void test_connect_can_be_canceled_before_handshake(void) {
     const int listener = socket(AF_INET, SOCK_STREAM, 0);
     CHECK(listener >= 0);
@@ -114,6 +125,8 @@ int main(int argc, char **argv) {
         check_certificate(atoi(argv[1]), argv[2], argv[3]);
         return 0;
     }
+    test_error_details_without_a_live_session();
+    test_unknown_error_classes_have_no_shared_diagnostic();
     test_connect_can_be_canceled_before_handshake();
     test_invalid_connection_options_are_rejected();
     return 0;

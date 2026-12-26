@@ -447,6 +447,16 @@ SheprdrRDPStatus sheprdr_rdp_status(const SheprdrRDPSession *session) {
     };
 }
 
+SheprdrRDPError sheprdr_rdp_error(uint32_t protocol_error) {
+    // FreeRDP uses a mutable process-wide RPC buffer outside its three native error classes.
+    if (GET_FREERDP_ERROR_CLASS(protocol_error) > FREERDP_ERROR_CONNECT_CLASS)
+        return (SheprdrRDPError){0};
+    return (SheprdrRDPError){
+        .message = freerdp_get_last_error_string(protocol_error),
+        .category = freerdp_get_last_error_category(protocol_error),
+    };
+}
+
 SheprdrRDPCertificateFailure sheprdr_rdp_certificate_failure(const SheprdrRDPSession *session) {
     if (atomic_load(&session->phase) != SHEPRDR_RDP_FAILED ||
         atomic_load(&session->protocol_error) != FREERDP_ERROR_TLS_CONNECT_FAILED)
