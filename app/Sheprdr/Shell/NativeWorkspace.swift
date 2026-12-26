@@ -208,7 +208,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func workspaceContent() -> WorkspaceContentView {
         let content = WorkspaceContentView()
         content.focusedGuest = { [weak self, weak content] in
-            guard let self, let target = router.target, let owner = content?.window,
+            guard let self, config.clipboard.mode != "none", let target = router.target, let owner = content?.window,
                   card(target.id)?.window === owner else { return nil }
             return target
         }
@@ -283,6 +283,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let pending = old.map { WorkspaceProfile(tile: $0).fields.filter { $0.key != "label" } !=
                 WorkspaceProfile(tile: tile).fields.filter { $0.key != "label" } } ?? false
             card.updateProfile(tile, pendingReconnect: pending)
+            card.clipboardDisabled = config.clipboard.mode == "none"
+            card.oneWayClipboard = config.clipboard.mode == "mac_to_guest"
             detached[tile.id]?.title = tile.label
             card.onRename = { [weak self] label in
                 guard let self else { return }
@@ -910,7 +912,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             }
             effects = router.key(code: event.keyCode, down: keyDown, repeat: keyDown && event.isARepeat,
-                                 pasteKey: event.characters(byApplyingModifiers: .command)?.lowercased() == "v")
+                                 pasteKey: config.clipboard.mode != "none" &&
+                                    event.characters(byApplyingModifiers: .command)?.lowercased() == "v")
         }
         apply(effects)
         return captured || !effects.isEmpty

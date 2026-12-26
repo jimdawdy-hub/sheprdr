@@ -69,5 +69,30 @@ extension NativeWorkspaceShellTests {
             #expect(try !pressKey(1, "s", in: window))
         }
     }
+
+    @Test(arguments: ["none", "mac_to_guest"])
+    func releasedClipboardPolicyControlsEveryTileAndLeavesGuestShortcutsUsable(_ mode: String) async throws {
+        try await withWorkspace(configure: { file in
+            try WorkspaceSettingsStore(url: file).save(clipboardMode: mode)
+        }) { window in
+            let cards = try broadcastCards(window)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            for card in cards {
+                let session = try attachReady(card, to: window)
+                card.focusButton.performClick(nil)
+                card.layoutSubtreeIfNeeded()
+                #expect(card.sendClipboard.isHidden == (mode == "none"))
+                #expect(card.oneWayClipboard == (mode == "mac_to_guest"))
+                #expect((root.focusedGuest?() == nil) == (mode == "none"))
+                if mode == "none" {
+                    #expect(!card.sendClipboard.isEnabled)
+                    #expect(try pressKey(9, "v", in: window, flags: .command))
+                    try pressKey(9, "v", in: window, type: .keyUp, flags: .command)
+                    try pressKey(55, "", in: window, type: .flagsChanged)
+                    #expect(session.keys == ["55:down", "9:down", "9:up", "55:up"])
+                }
+            }
+        }
+    }
 }
 #endif
