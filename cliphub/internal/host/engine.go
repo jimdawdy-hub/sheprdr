@@ -35,8 +35,9 @@ type Board interface {
 }
 
 type Command struct {
-	Kind   string `json:"kind"`
-	Target string `json:"target,omitempty"`
+	Kind     string `json:"kind"`
+	Target   string `json:"target,omitempty"`
+	Revision *int64 `json:"revision,omitempty"`
 }
 
 type Status struct {
@@ -119,8 +120,8 @@ func Run(ctx context.Context, mode clipboard.Mode, maxBytes int, local string, p
 			switch command.Kind {
 			case "focus":
 				loop.applyControls(loop.focus.Select(command.Target))
-			case "send":
-				loop.sendCurrent(command.Target)
+			case "send_at":
+				loop.sendCurrent(command.Target, command.Revision)
 			default:
 				return errors.New("unknown clipboard control command")
 			}
@@ -226,10 +227,14 @@ func (e *engine) pollMac() bool {
 	return true
 }
 
-func (e *engine) sendCurrent(target string) {
+func (e *engine) sendCurrent(target string, revision *int64) {
 	sample, err := e.board.Read(e.maxBytes, true)
 	if err != nil || !usable(sample, e.maxBytes) {
 		e.post(target, "no_text")
+		return
+	}
+	if revision == nil || sample.Revision != *revision {
+		e.post(target, "send_failed")
 		return
 	}
 	deliveries, err := e.focus.router.SendCurrent(target, e.localUpdate(sample))

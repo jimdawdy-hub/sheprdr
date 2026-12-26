@@ -54,8 +54,16 @@ func TestPrivatePasteboardSkipsMarkedTextForAutomaticSharing(t *testing.T) {
 }
 
 func TestPrivatePasteboardExplicitSendAllowsMarkedTextButSkipsFiles(t *testing.T) {
-	for _, marker := range []string{"org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "public.file-url"} {
-		t.Run(marker, func(t *testing.T) {
+	for _, test := range []struct {
+		marker string
+		stale  bool
+	}{
+		{"org.nspasteboard.ConcealedType", true},
+		{"org.nspasteboard.ConcealedType", false},
+		{"org.nspasteboard.TransientType", false},
+		{"public.file-url", false},
+	} {
+		t.Run(fmt.Sprintf("%s/stale=%t", test.marker, test.stale), func(t *testing.T) {
 			runtime.LockOSThread()
 			defer runtime.UnlockOSThread()
 			name := fmt.Sprintf("org.sheprdr.test.%d.%d", os.Getpid(), time.Now().UnixNano())
@@ -64,7 +72,14 @@ func TestPrivatePasteboardExplicitSendAllowsMarkedTextButSkipsFiles(t *testing.T
 				t.Fatal(err)
 			}
 			defer board.Close()
-			revision := copyMarkedText(t, name, marker)
+			clicked := copyMarkedText(t, name, test.marker)
+			revision := clicked
+			if test.stale {
+				revision = copyMarkedText(t, name, test.marker)
+				if revision == clicked {
+					t.Fatal("new copy must have a distinct change count")
+				}
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			mac, guest := net.Pipe()
@@ -80,7 +95,7 @@ func TestPrivatePasteboardExplicitSendAllowsMarkedTextButSkipsFiles(t *testing.T
 			host.Run(ctx, clipboard.MacToGuest, 1024, "mac", []string{"guest"}, board,
 				func(context.Context, string) (host.Link, error) { return mac, nil }, commands, func(status host.Status) {
 					if status.State == "connected" {
-						commands <- host.Command{Kind: "send", Target: "guest"}
+						commands <- host.Command{Kind: "send_at", Target: "guest", Revision: &clicked}
 						return
 					}
 					state = status.State
@@ -88,7 +103,11 @@ func TestPrivatePasteboardExplicitSendAllowsMarkedTextButSkipsFiles(t *testing.T
 				})
 			mac.Close()
 			p := <-packet
-			if marker == "public.file-url" {
+			if test.stale {
+				if state != "send_failed" || p.Kind == clipboard.Deliver {
+					t.Errorf("stale click exposed a later concealed copy: %s", state)
+				}
+			} else if test.marker == "public.file-url" {
 				if state != "no_text" || p.Kind == clipboard.Deliver {
 					t.Error("file URL was offered as text")
 				}

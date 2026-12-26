@@ -42,10 +42,11 @@ func (b *testBoard) Write(expected int64, text string) (int64, bool, error) {
 	return b.sample.Revision, true, nil
 }
 
-func (b *testBoard) userCopy(text string) {
+func (b *testBoard) userCopy(text string) int64 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sample = Sample{Revision: b.sample.Revision + 1, Text: text, PlainText: true}
+	return b.sample.Revision
 }
 
 type testGuest struct {
@@ -87,7 +88,7 @@ func TestHostEngineRoutesRealFramesAcrossTwoFocusedGuestLinks(t *testing.T) {
 		awaitStatus(t, ctx, statuses, "connected", "")
 	}
 	assertUnchanged(t, vm100.writes, vm104.writes)
-	board.userCopy("Mac copy before selection")
+	clicked := board.userCopy("Mac copy before selection")
 	commands <- Command{Kind: "focus", Target: "vm100"}
 	awaitStatus(t, ctx, statuses, "focused", "vm100")
 	select {
@@ -96,7 +97,7 @@ func TestHostEngineRoutesRealFramesAcrossTwoFocusedGuestLinks(t *testing.T) {
 	case <-time.After(2 * pasteboardInterval):
 	}
 	assertUnchanged(t, vm100.writes, vm104.writes)
-	commands <- Command{Kind: "send", Target: "vm100"}
+	commands <- Command{Kind: "send_at", Target: "vm100", Revision: &clicked}
 	awaitText(t, ctx, vm100.writes, "Mac copy before selection")
 	board.userCopy("Mac to VM100")
 	awaitText(t, ctx, vm100.writes, "Mac to VM100")

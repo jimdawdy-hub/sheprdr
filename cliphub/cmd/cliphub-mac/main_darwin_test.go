@@ -1,10 +1,30 @@
 package main
 
 import (
+	"context"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/jimdawdy-hub/sheprdr/cliphub/internal/host"
 )
+
+func TestExplicitPushRequiresClickRevision(t *testing.T) {
+	for input, valid := range map[string]bool{
+		`{"kind":"send_at","target":"guest","revision":42}`: true,
+		`{"kind":"send_at","target":"guest"}`:               false,
+		`{"kind":"send","target":"guest"}`:                  false,
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		commands := make(chan host.Command, 1)
+		readCommands(ctx, cancel, strings.NewReader(input), []string{"guest"}, commands)
+		command, ok := <-commands
+		cancel()
+		if ok != valid || ok && (command.Revision == nil || *command.Revision != 42) {
+			t.Errorf("unexpected clipboard push authorization for %s", input)
+		}
+	}
+}
 
 func TestHelperAcceptsOneWayModeAndRejectsDisabledBeforeOpeningClipboard(t *testing.T) {
 	for mode, want := range map[string]string{

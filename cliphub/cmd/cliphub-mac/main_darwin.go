@@ -98,7 +98,7 @@ func readCommands(ctx context.Context, cancel context.CancelFunc, input io.Reade
 		var next host.Command
 		if json.Unmarshal(scanner.Bytes(), &next) != nil ||
 			(!slices.Contains(ids, next.Target) && next != (host.Command{Kind: "focus"})) ||
-			(next.Kind != "focus" && next.Kind != "send") {
+			(next.Kind != "focus" && (next.Kind != "send_at" || next.Revision == nil)) {
 			cancel()
 			return
 		}

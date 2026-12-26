@@ -1182,7 +1182,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             do { try rdpClipboard.sendCurrent(to: id) }
             catch { card.showPasteError(error.localizedDescription) }
         } else {
-            clipboard?.sendCurrent(to: id)
+            clipboard?.sendCurrent(to: id, revision: pasteboard.changeCount)
         }
     }
 

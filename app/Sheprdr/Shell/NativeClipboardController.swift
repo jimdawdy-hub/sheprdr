@@ -81,9 +81,10 @@ final class NativeClipboardController {
         send(.init(kind: "focus", target: id))
     }
 
-    func sendCurrent(to id: String) {
+    func sendCurrent(to id: String, revision: Int) {
         guard peers.contains(id) else { return }
-        send(.init(kind: "send", target: id))
+        // Older helpers must reject the command instead of ignoring the revision.
+        send(.init(kind: "send_at", target: id, revision: revision))
     }
 
     private func launch() {

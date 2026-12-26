@@ -54,6 +54,24 @@ struct NativeClipboardChildTests {
         }
     }
 
+    @Test func explicitPushSendsOnlyTheTargetAndClickRevision() async throws {
+        let fixture = try Fixture(#"""
+        IFS= read -r command || exit 3
+        printf '%s\n' "$command" > "$0.pids"
+        echo '{"target":"peer","state":"sent"}'
+        exec /bin/sleep 10
+        """#)
+        defer { fixture.remove() }
+        var states: [String] = []
+        let controller = try fixture.controller { states.append($0.state) }
+        controller.start()
+        defer { controller.stop() }
+        controller.sendCurrent(to: "peer", revision: 42)
+        for _ in 0..<100 where states.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        let command = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture.log)) as? NSDictionary
+        #expect(command == ["kind": "send_at", "target": "peer", "revision": 42])
+    }
+
     @Test(arguments: [true, false])
     func stoppingOrReleasingReapsAStubbornHelperAndItsPrivateSSHChild(explicitStop: Bool) async throws {
         let fixture = try Fixture("""
