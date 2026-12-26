@@ -163,5 +163,60 @@ extension NativeWorkspaceShellTests {
             #expect(first.keys.isEmpty && second.keys.isEmpty)
         }
     }
+
+    @Test func numberShortcutPreferencePersistsAndRespectsCustomBindings() async throws {
+        try await withWorkspace(configure: { file in
+            try WorkspaceSettingsStore(url: file).save(zoomHotkey: "cmd+k", macHotkey: "ctrl+cmd+p")
+        }) { _ in
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            #expect(menu.item(withTitle: "Command Palette…")?.keyEquivalent == "")
+            #expect(menu.item(withTitle: "Pop Out / Snap Back")?.keyEquivalent == "")
+            #expect(menu.item(withTitle: "Overview / Zoom")?.keyEquivalent == "k")
+            #expect(menu.item(withTitle: "Return to Mac")?.keyEquivalent == "p")
+        }
+        var url: URL?
+        try await withWorkspace(configure: { file in
+            url = file
+            try WorkspaceSettingsStore(url: file).save(zoomHotkey: "cmd+2", macHotkey: "ctrl+cmd+g", numberShortcuts: false)
+        }) { window in
+            let file = try #require(url)
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let content = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let session = try attachReady(cards[0], to: window)
+            cards[0].focusButton.performClick(nil)
+            @MainActor func viewMenu() throws -> NSMenu {
+                try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            }
+            @MainActor func pressThree() throws {
+                for (type, code) in [(NSEvent.EventType.flagsChanged, UInt16(0x37)), (.keyDown, 0x14),
+                                     (.keyUp, 0x14), (.flagsChanged, 0x37)] {
+                    let event = try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .command,
+                        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "3",
+                        charactersIgnoringModifiers: "3", isARepeat: false, keyCode: code))
+                    _ = shell.keyboard(event)
+                }
+            }
+            try pressThree()
+            #expect(session.keys == ["55:down", "20:down", "20:up", "55:up"])
+            let menu = try viewMenu()
+            #expect(menu.item(withTitle: "Focus Desktop 3")?.keyEquivalent == "")
+            #expect(menu.item(withTitle: "Grid")?.keyEquivalent == "")
+            let toggle = try #require(menu.item(withTitle: "Use ⌘1–9 to Focus Desktops"))
+            #expect(toggle.state == .off)
+            menu.performActionForItem(at: menu.index(of: toggle))
+            let on = try viewMenu()
+            #expect(on.item(withTitle: "Focus Desktop 3")?.keyEquivalent == "3")
+            #expect(on.item(withTitle: "Focus Desktop 2")?.keyEquivalent == "")
+            #expect(try WorkspaceSettingsStore(url: file).config.window.numberShortcuts)
+            try runCommand("Use ⌘1–9", from: on)
+            #expect(try !WorkspaceSettingsStore(url: file).config.window.numberShortcuts)
+            cards[0].focusButton.performClick(nil)
+            session.keys = []
+            try pressThree()
+            #expect(session.keys.count == 4)
+        }
+    }
 }
 #endif

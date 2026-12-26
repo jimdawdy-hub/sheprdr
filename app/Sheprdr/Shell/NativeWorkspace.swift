@@ -55,7 +55,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             throw CompanionLaunchError.invalidConfig
         }
         self.config = config
-        self.router = NativeInputRouter(zoom: zoom, mac: mac)
+        self.router = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: config.window.numberShortcuts)
         self.rosterStream = CotalRosterStream(space: config.cotal.space)
         super.init()
     }
@@ -271,7 +271,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         config = updated
         if let zoom = NativeKeyboard.shortcut(from: updated.window.zoomHotkey),
            let mac = NativeKeyboard.shortcut(from: updated.window.macHotkey) {
-            router = NativeInputRouter(zoom: zoom, mac: mac)
+            router = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: updated.window.numberShortcuts)
         }
         if changedMesh {
             watch?.stop()
@@ -371,6 +371,16 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let visible = orderedCards
         guard visible.indices.contains(index) else { return }
         select(visible[index].tile.id)
+    }
+
+    private static let numberPreference = "Use ⌘1–9 to Focus Desktops"
+
+    @objc private func toggleNumbers() {
+        let keys = config.window
+        do {
+            applySettings(try store.save(zoomHotkey: keys.zoomHotkey.displayString, macHotkey: keys.macHotkey.displayString,
+                                         numberShortcuts: !keys.numberShortcuts))
+        } catch { NSAlert(error: error).runModal() }
     }
 
     @objc private func toggleOffline() {
@@ -502,6 +512,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         add("Zoom", "Layout") { $0.toggleZoom() }
         add("Pop Out / Snap Back", "Layout") { $0.popOutSelection() }
+        add(Self.numberPreference, config.window.numberShortcuts ? "On" : "Off") { $0.toggleNumbers() }
         add("Reconnect All", "Desktops") { $0.reconnectAll() }
         add("Disconnect All", "Desktops") { $0.disconnectAll() }
         add("Open Settings", "⌘,") { $0.showSettings() }
@@ -1024,21 +1035,29 @@ extension NativeWorkspace {
             edit.addItem(withTitle: label, action: Selector(action), keyEquivalent: key)
         }
         let view = submenu("View")
-        view.addItem(withTitle: "Command Palette…", action: #selector(showPalette), keyEquivalent: "k").target = self
+        func available(_ key: String, _ modifiers: Set<String> = ["cmd"]) -> String {
+            let reserved = [config.window.zoomHotkey, config.window.macHotkey]
+            return reserved.contains { $0.key == key && $0.modifiers == modifiers } ? "" : key
+        }
+        view.addItem(withTitle: "Command Palette…", action: #selector(showPalette), keyEquivalent: available("k")).target = self
         for (index, mode) in GuestGridLayout.Mode.allCases.enumerated() {
             let item = view.addItem(withTitle: mode.rawValue, action: #selector(changeLayout(_:)),
-                                    keyEquivalent: ["g", "h", "s"][index])
+                                    keyEquivalent: available(["g", "h", "s"][index], ["ctrl", "cmd"]))
             item.keyEquivalentModifierMask = [.control, .command]
             item.tag = index
             item.target = self
         }
-        let popOut = view.addItem(withTitle: "Pop Out / Snap Back", action: #selector(popOutSelection), keyEquivalent: "p")
+        let popOut = view.addItem(withTitle: "Pop Out / Snap Back", action: #selector(popOutSelection),
+                                  keyEquivalent: available("p", ["ctrl", "cmd"]))
         popOut.target = self
         popOut.keyEquivalentModifierMask = [.control, .command]
         view.addItem(.separator())
+        let numbers = view.addItem(withTitle: Self.numberPreference, action: #selector(toggleNumbers), keyEquivalent: "")
+        numbers.target = self
+        numbers.state = config.window.numberShortcuts ? .on : .off
         for number in 1...9 {
             let item = view.addItem(withTitle: "Focus Desktop \(number)", action: #selector(focusNumber(_:)),
-                                    keyEquivalent: String(number))
+                                    keyEquivalent: config.window.numberShortcuts ? available(String(number)) : "")
             item.tag = number - 1
             item.target = self
         }
