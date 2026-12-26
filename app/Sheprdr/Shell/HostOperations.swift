@@ -5,6 +5,7 @@ enum HostOperationError: String, LocalizedError {
     case invalidTarget = "Enter an SSH alias or user@host destination."
     case invalidDirectory = "Choose an upload folder such as ~/Downloads or /srv/drop."
     case invalidFiles = "Choose readable local files. Folders and symbolic links can’t be uploaded."
+    case duplicateUploadName = "Rename files with matching names. Capitalization alone isn’t enough."
     case uploadFailed = "Upload failed. Check SSH trust, sign-in and write access to the destination folder."
     case terminalFailed = "Couldn’t open the SSH session in Terminal."
     case commandFailed = "The host command failed. Check SSH access and host trust."
@@ -102,6 +103,7 @@ struct HostOperations: Sendable {
 
     static func uploadIdentities(_ files: [URL]) async throws -> [UploadIdentity] {
         guard !files.isEmpty else { throw HostOperationError.invalidFiles }
+        var names = Set<String>()
         return try files.map { file in
             try Task.checkCancellation()
             let path = file.path
@@ -110,6 +112,10 @@ struct HostOperations: Sendable {
                   path.hasPrefix("/"), path.rangeOfCharacter(from: .controlCharacters) == nil,
                   lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
                   FileManager.default.isReadableFile(atPath: path) else { throw HostOperationError.invalidFiles }
+            let name = (path as NSString).lastPathComponent
+            guard names.insert(name.folding(options: .caseInsensitive, locale: nil)).inserted else {
+                throw HostOperationError.duplicateUploadName
+            }
             return UploadIdentity(device: info.st_dev, inode: info.st_ino)
         }
     }

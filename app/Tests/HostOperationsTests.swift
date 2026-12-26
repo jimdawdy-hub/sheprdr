@@ -338,6 +338,23 @@ func hostOperationsRejectsReplacedFilesBeforeTheirTurn(symlink: Bool) async thro
     #expect(try String(contentsOf: fixture.record, encoding: .utf8) == "first")
 }
 
+@Test(arguments: ["report.pdf", "REPORT.PDF"])
+func hostOperationsRejectsDuplicateUploadNamesBeforeSendingAnyFiles(secondName: String) async throws {
+    let fixture = try HostFixture(#"echo attempted >> "$0.record""#)
+    defer { fixture.remove() }
+    let other = fixture.directory.appendingPathComponent("other")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+    let first = fixture.directory.appendingPathComponent("report.pdf")
+    let second = other.appendingPathComponent(secondName)
+    try Data("first".utf8).write(to: first)
+    try Data("second".utf8).write(to: second)
+    let operations = HostOperations(sftp: fixture.executable)
+    await #expect(throws: HostOperationError.duplicateUploadName) {
+        try await operations.upload(files: [first, second], to: "test") { _, _ in Issue.record("Unexpected progress") }
+    }
+    #expect(!FileManager.default.fileExists(atPath: fixture.record.path))
+}
+
 @Test func hostOperationsRejectsInvalidUploadsBeforeSendingAnyFiles() async throws {
     let fixture = try HostFixture(#"echo attempted > "$0.record""#)
     defer { fixture.remove() }
@@ -372,9 +389,11 @@ func hostOperationsRejectsReplacedFilesBeforeTheirTurn(symlink: Bool) async thro
     """)
     defer { fixture.remove() }
     let operations = HostOperations(sftp: fixture.executable)
+    let files = ["first", "second", "third"].map { fixture.directory.appendingPathComponent($0) }
+    for file in files { try Data("test".utf8).write(to: file) }
     var completed: [Int] = []
     do {
-        try await operations.upload(files: Array(repeating: fixture.executable, count: 3), to: "test") { done, _ in completed.append(done) }
+        try await operations.upload(files: files, to: "test") { done, _ in completed.append(done) }
         Issue.record("The second upload failed")
     } catch {
         #expect(error.localizedDescription.lowercased().contains("upload"))

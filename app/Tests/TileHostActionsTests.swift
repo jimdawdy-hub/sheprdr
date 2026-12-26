@@ -232,6 +232,15 @@ extension NativeWorkspaceShellTests {
 
         settings.sshTarget = "guest@synthetic"
         actions.update(profile: try fixture.store.preview(profile: settings), target: target, visible: true, now: 0.5)
+        let other = fixture.directory.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        let duplicate = other.appendingPathComponent("LOCAL FILE.txt")
+        try Data("different".utf8).write(to: duplicate)
+        drop([second, duplicate])
+        try await fixture.wait { owner.attachedSheet != nil || pill.title.lowercased().contains("rename") }
+        try #require(owner.attachedSheet == nil && fixture.record.isEmpty)
+        #expect(pill.title.lowercased().contains("capitalization"))
+
         drop(files)
         // Change destinations before the first preflight can present its prompt.
         settings.uploadDirectory = "/srv/inbox"
