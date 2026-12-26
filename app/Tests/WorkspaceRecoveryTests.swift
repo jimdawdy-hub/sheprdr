@@ -366,5 +366,76 @@ extension NativeWorkspaceShellTests {
             #expect(cards[1].primary.title == "Disconnect" && !replacement.disconnected)
         }
     }
+
+    @Test func sleepAndNetworkRecoveryProbeOnlyReusableSessionsAndRespectManualStop() async throws {
+        let (fd, port) = try closedPort()
+        defer { close(fd) }
+        var accepting = false
+        var update: (@MainActor @Sendable (WorkspaceNetwork.Path) -> Void)?
+        var stopped = false
+        var probes = [String: UInt16]()
+        var restarts: [String] = []
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.host = "127.0.0.1"
+            profile.port = port
+            try store.save(profile: profile)
+        }, prepare: { shell in
+            shell.network = WorkspaceNetwork(observe: { receive in
+                update = receive
+                return { stopped = true }
+            }, schedule: { _, send in send(); return {} })
+            let tcp = shell.recoveryProbe
+            shell.recoveryProbe = { host, service in
+                probes[host] = service
+                if host == "127.0.0.1" {
+                    let result = await tcp(host, service)
+                    #expect(result == accepting)
+                    return result
+                }
+                return service == 47989
+            }
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let sessions = try cards.map { try attachReady($0, to: window) }
+            for (card, session) in zip(cards, sessions) {
+                session.allowsAutomaticReconnect = true
+                shell.attach(session, profile: card.tile, reconnect: { restarts.append(card.tile.id) })
+            }
+            update?(.online([], []))
+            cards[0].focusButton.performClick(nil)
+            try #require(root.focusedGuest?() == sessions[0].target)
+            sessions[2].status = .failed("transport interrupted")
+            for _ in 0..<80 where !cards[2].status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(cards[2].status.stringValue.contains("2s"))
+            #expect(probes.isEmpty)
+            shell.workspaceEvents.post(name: NSWorkspace.willSleepNotification, object: nil)
+            #expect(root.focusedGuest?() == nil)
+            update?(.offline)
+            cards[1].primary.performClick(nil)
+            shell.workspaceEvents.post(name: NSWorkspace.didWakeNotification, object: nil)
+            try await Task.sleep(for: .milliseconds(2200))
+            #expect(restarts.isEmpty && probes.isEmpty)
+            #expect(cards[2].status.stringValue.contains("Waiting"))
+            update?(.online([], []))
+            for _ in 0..<320 where !cards[0].status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(cards[0].status.stringValue.contains("2s"))
+            #expect(restarts == [cards[2].tile.id])
+            #expect(probes == ["127.0.0.1": UInt16(port), cards[2].tile.host!: 47989])
+            try #require(listen(fd, 1) == 0)
+            accepting = true
+            update?(.offline)
+            update?(.online([], []))
+            for _ in 0..<320 where restarts.count < 2 { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(restarts == [cards[2].tile.id, cards[0].tile.id])
+            #expect(sessions.allSatisfy { $0.disconnected })
+            #expect(cards[1].primary.title == "Connect")
+        }
+        #expect(stopped)
+    }
 }
 #endif

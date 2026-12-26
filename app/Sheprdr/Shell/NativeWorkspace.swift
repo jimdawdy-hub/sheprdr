@@ -49,6 +49,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var frameSampling: Task<Void, Never>?
     private var keyboardMonitor: Any?
     private var workspaceObservers: [NSObjectProtocol] = []
+    var workspaceEvents = NSWorkspace.shared.notificationCenter
+    var network = WorkspaceNetwork()
+    var recoveryProbe: (String, UInt16) async -> Bool = { host, port in
+        await ConnectionProbe.tcp(host: host, port: port) == .open
+    }
+    private var asleep = false
+    private var online = true
     private let mesh = WorkspaceMesh()
     private var clipboard: NativeClipboardController?
     private var pendingPaste: Task<Void, Never>?
@@ -186,9 +193,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         frames?.invalidate()
         frameSampling?.cancel()
         mesh.stop()
+        network.stop()
         for connection in connecting.values { connection.cancel() }
+        recovery.removeAll()
         if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
-        for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        for observer in workspaceObservers { workspaceEvents.removeObserver(observer) }
         for connection in sessions.values { connection.disconnect() }
     }
 
@@ -718,11 +727,21 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return handled ? nil : event
         }
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
-            let observer = NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.clearInput() }
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            let observer = workspaceEvents.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if name != NSWorkspace.didWakeNotification { self.clearInput() }
+                    guard name != NSWorkspace.sessionDidResignActiveNotification else { return }
+                    self.asleep = name == NSWorkspace.willSleepNotification
+                    self.recoverConnections()
+                }
             }
             workspaceObservers.append(observer)
+        }
+        network.start { [weak self] available in
+            self?.online = available
+            self?.recoverConnections()
         }
     }
 
@@ -1052,6 +1071,34 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         scheduleFrameSample()
     }
 
+    private func recoverConnections() {
+        for card in cards {
+            let tile = card.tile, id = tile.id
+            guard canRecover(tile), let host = tile.host,
+                  let port = UInt16(exactly: tile.kind == .moonlight ? 47989 : tile.port ?? 3389),
+                  sessions[id]?.status == .ready || (connecting[id] != nil && connectionProfiles[id] == nil) else { continue }
+            connecting[id]?.cancel()
+            guard !asleep && online else {
+                if sessions[id] == nil { card.status.stringValue = "Waiting for network…" }
+                continue
+            }
+            let original = sessions[id]?.target
+            connecting[id] = Task { [weak self, recoveryProbe] in
+                let reachable = await recoveryProbe(host, port)
+                guard !Task.isCancelled, let self, let job = recovery[id],
+                      sessions[id]?.target == original, canRecover(card.tile) else { return }
+                connecting[id] = nil
+                if original != nil {
+                    guard sessions[id]?.status == .ready else { return }
+                    disconnect(id)
+                    recovery[id] = job
+                }
+                if reachable { job.restart() }
+                else { scheduleRetry(card, status: .failed("Host unreachable."), transient: true) }
+            }
+        }
+    }
+
     private func scheduleRetry(_ card: NativeTileCard, status: NativeDesktopStatus, transient: Bool) {
         let id = card.tile.id
         guard canRecover(card.tile), let seconds = recovery[id]?.schedule.retry(after: status, transient: transient) else {
@@ -1059,8 +1106,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         card.primary.title = "Cancel"
-        card.status.stringValue = "Retrying in \(seconds)s"
+        card.status.stringValue = asleep || !online ? "Waiting for network…" : "Retrying in \(seconds)s"
         connecting[id] = Task { [weak self] in
+            guard self?.asleep == false, self?.online == true else { return }
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             self?.connecting[id] = nil
             self?.recovery[id]?.restart()

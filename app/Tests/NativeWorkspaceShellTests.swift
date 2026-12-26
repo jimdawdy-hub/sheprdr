@@ -117,6 +117,7 @@ struct NativeWorkspaceShellTests {
     }
 
     func withWorkspace(observer: String = "/usr/bin/false", configure: (URL) throws -> Void = { _ in },
+                       prepare: (NativeWorkspace) -> Void = { _ in },
                        _ run: @MainActor (NSWindow) async throws -> Void) async throws {
         let app = NSApplication.shared
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -136,6 +137,9 @@ struct NativeWorkspaceShellTests {
         let shell = try NativeWorkspace(store: WorkspaceSettingsStore(url: file), defaults: defaults)
         shell.lookupPassword = { _, _ in nil }
         shell.savePassword = { _, _, _ in Issue.record("Unexpected password write"); return -1 }
+        shell.workspaceEvents = NotificationCenter()
+        shell.network = WorkspaceNetwork(observe: { _ in {} }, schedule: { _, _ in {} })
+        prepare(shell)
         let notification = Notification(name: NSApplication.didFinishLaunchingNotification)
         shell.applicationDidFinishLaunching(notification)
         #expect(!WorkspaceFirstUse.shouldOpenSetup(at: file.resolvingSymlinksInPath(), hasGuests: false, defaults: defaults))
