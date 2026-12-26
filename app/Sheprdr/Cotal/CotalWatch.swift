@@ -5,9 +5,9 @@ import Foundation
 final class CotalWatch {
     private struct Child {
         let id: UUID
-        let process: Process
+        let process: PipeProcess
         let reader: DispatchSourceRead
-        let exited: DispatchSemaphore
+        var inheritedExit: siginfo_t?
     }
 
     private let executable: URL
@@ -57,29 +57,23 @@ final class CotalWatch {
             return
         }
 
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = ["watch", "--space", space, "--view", "roster", "--json"]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        let exited = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exited.signal() }
-        do {
-            try process.run()
-        } catch {
+        let id = UUID()
+        let arguments = ["watch", "--space", space, "--view", "roster", "--json"]
+        guard let process = PipeProcess(executable: executable, arguments: arguments,
+                                        output: pipe.fileHandleForWriting.fileDescriptor, onExit: { [weak self] in
+            self?.wrapperExited(id: id, fd: fd)
+        }) else {
             unavailable(.launchFailed)
             return
         }
         try? pipe.fileHandleForWriting.close()
 
-        let id = UUID()
         let reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
         reader.setEventHandler { [weak self] in
             MainActor.assumeIsolated { self?.read(fd: fd, childID: id) }
         }
         reader.setCancelHandler { try? handle.close() }
-        child = Child(id: id, process: process, reader: reader, exited: exited)
+        child = Child(id: id, process: process, reader: reader)
         reader.resume()
     }
 
@@ -90,21 +84,21 @@ final class CotalWatch {
         if count > 0 {
             onOutput(Data(buffer.prefix(count)))
         } else if count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-            // EOF can precede the exit callback. Do not report a signal sent by our own cleanup.
-            if count == 0 && child.process.isRunning {
-                _ = child.exited.wait(timeout: .now() + .milliseconds(100))
-            }
-            let finished = !child.process.isRunning
+            let exit = count == 0 ? child.inheritedExit ?? child.process.exitAtEOF() : nil
             retireChild()
             guard count == 0 else { return unavailable(.readFailed) }
-            guard finished else { return unavailable(.observerEnded) }
-            let code = child.process.terminationStatus
-            unavailable(child.process.terminationReason == .exit ? .watchExited(code) : .watchSignalled(code))
+            guard let exit else { return unavailable(.observerEnded) }
+            unavailable(exit.si_code == CLD_EXITED ? .watchExited(exit.si_status) : .watchSignalled(exit.si_status))
         }
     }
 
-    // Foundation can reap a fast wrapper before getpgid. Only accept an inherited group
-    // if a member's stdout is the other end of this particular watcher's pipe.
+    // A wrapper can hand the live stream to a child. Reap it early only with proof of that handoff.
+    private func wrapperExited(id: UUID, fd: Int32) {
+        guard let child, child.id == id, Self.ownsWriter(in: child.process.pid, readFD: fd),
+              let exit = child.process.status(reap: true), exit.si_pid == child.process.pid else { return }
+        self.child?.inheritedExit = exit
+    }
+
     private static func ownsWriter(in group: pid_t, readFD: Int32) -> Bool {
         var read = pipe_fdinfo()
         let size = Int32(MemoryLayout<pipe_fdinfo>.size)
@@ -117,7 +111,7 @@ final class CotalWatch {
         var pids = [pid_t](repeating: 0, count: Int(bytes) / stride)
         let written = proc_listpids(filter, UInt32(group), &pids, bytes)
         guard written > 0 else { return false }
-        for pid in pids.prefix(Int(written) / stride) where pid > 1 {
+        for pid in pids.prefix(Int(written) / stride) where pid > 1 && pid != group {
             var write = pipe_fdinfo()
             if proc_pidfdinfo(pid, STDOUT_FILENO, PROC_PIDFDPIPEINFO, &write, size) == size,
                write.pipeinfo.pipe_handle == read.pipeinfo.pipe_peerhandle,
@@ -126,32 +120,16 @@ final class CotalWatch {
         return false
     }
 
-    private static func ownedTarget(for child: Child) -> pid_t? {
-        let pid = child.process.processIdentifier
-        guard pid > 1 else { return nil }
-        let group = getpgid(pid)
-        if group > 0 {
-            guard child.process.isRunning else { return nil }
-            return group == pid && group != getpgrp() ? -pid : pid
-        }
-        guard errno == ESRCH, pid != getpgrp(), kill(-pid, 0) == 0,
-              ownsWriter(in: pid, readFD: Int32(child.reader.handle)),
-              kill(pid, 0) == -1, errno == ESRCH else { return nil }
-        return -pid
-    }
-
     private func retireChild() {
         guard let child else { return }
         self.child = nil
         defer { child.reader.cancel() }
-        guard let target = Self.ownedTarget(for: child) else { return }
-        kill(target, SIGTERM)
-        let timedOut = child.exited.wait(timeout: .now() + .milliseconds(100)) == .timedOut
-        if Self.ownedTarget(for: child) == target {
-            kill(target, SIGKILL)
-        }
-        if timedOut {
-            _ = child.exited.wait(timeout: .now() + .milliseconds(250))
+        guard child.inheritedExit != nil else { return child.process.terminate() }
+        let pid = child.process.pid
+        for signal in [SIGTERM, SIGKILL] {
+            guard pid != getpgrp(), Self.ownsWriter(in: pid, readFD: Int32(child.reader.handle)),
+                  kill(pid, 0) == -1, errno == ESRCH else { return }
+            kill(-pid, signal)
         }
     }
 

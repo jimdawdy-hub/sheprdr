@@ -13,11 +13,9 @@ final class NativeClipboardController {
 
     private struct Child {
         let id: UUID
-        let pid: pid_t
+        let process: PipeProcess
         let writer: FileHandle
         let reader: DispatchSourceRead
-        let monitor: DispatchSourceProcess
-        let exited: DispatchSemaphore
     }
 
     private let executable: URL
@@ -98,59 +96,29 @@ final class NativeClipboardController {
             unavailable()
             return
         }
-        guard let pid = spawn(input: input.fileHandleForReading.fileDescriptor,
-                              output: output.fileHandleForWriting.fileDescriptor) else {
+        let id = UUID()
+        guard let process = PipeProcess(executable: executable, arguments: arguments,
+                                        input: input.fileHandleForReading.fileDescriptor,
+                                        output: output.fileHandleForWriting.fileDescriptor, onExit: { [weak self] in
+            guard let self, self.child?.id == id else { return }
+            self.unavailable()
+        }) else {
             unavailable()
             return
         }
         try? input.fileHandleForReading.close()
         try? output.fileHandleForWriting.close()
 
-        let id = UUID()
         let fd = reader.fileDescriptor
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
         source.setEventHandler { [weak self] in
             MainActor.assumeIsolated { self?.read(fd: fd, id: id) }
         }
         source.setCancelHandler { try? reader.close() }
-        let exited = DispatchSemaphore(value: 0)
-        let monitor = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
-        monitor.setEventHandler { [weak self] in
-            exited.signal()
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.child?.id == id else { return }
-                self.unavailable()
-            }
-        }
         statuses = ClipboardHelperStatusStream()
-        child = Child(id: id, pid: pid, writer: writer, reader: source, monitor: monitor, exited: exited)
+        child = Child(id: id, process: process, writer: writer, reader: source)
         source.resume()
-        monitor.resume()
         if let focus { send(.init(kind: "focus", target: focus)) }
-    }
-
-    // Keep the helper in its own group and own its wait status even if a wrapper exits first.
-    private func spawn(input: Int32, output: Int32) -> pid_t? {
-        var attributes: posix_spawnattr_t?
-        var actions: posix_spawn_file_actions_t?
-        guard posix_spawnattr_init(&attributes) == 0 else { return nil }
-        defer { posix_spawnattr_destroy(&attributes) }
-        guard posix_spawn_file_actions_init(&actions) == 0 else { return nil }
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        let flags = Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)
-        guard posix_spawnattr_setflags(&attributes, flags) == 0,
-              posix_spawnattr_setpgroup(&attributes, 0) == 0,
-              posix_spawn_file_actions_adddup2(&actions, input, STDIN_FILENO) == 0,
-              posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO) == 0,
-              posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0
-        else { return nil }
-        var argv = ([executable.path] + arguments).map { strdup($0) }
-        defer { for argument in argv { free(argument) } }
-        guard !argv.contains(nil) else { return nil }
-        argv.append(nil)
-        var pid: pid_t = 0
-        guard posix_spawn(&pid, executable.path, &actions, &attributes, &argv, environ) == 0, pid > 1 else { return nil }
-        return pid
     }
 
     private func setNonblocking(_ fd: Int32) -> Bool {
@@ -188,24 +156,7 @@ final class NativeClipboardController {
     private nonisolated static func terminate(_ child: Child) {
         try? child.writer.close()
         child.reader.cancel()
-        defer { child.monitor.cancel() }
-        let pid = child.pid
-        guard pid != getpgrp() else { return }
-        var status = siginfo_t()
-        while waitid(P_PID, id_t(pid), &status, WEXITED | WNOHANG | WNOWAIT) < 0 {
-            if errno != EINTR { return }
-        }
-        // The unreaped leader reserves this group ID while we stop any surviving SSH children.
-        kill(-pid, SIGTERM)
-        let timedOut = child.exited.wait(timeout: .now() + .milliseconds(100)) == .timedOut
-        kill(-pid, SIGKILL)
-        if timedOut { _ = child.exited.wait(timeout: .now() + .milliseconds(250)) }
-        let result = waitpid(pid, nil, WNOHANG)
-        if result == 0 || (result < 0 && errno == EINTR) {
-            DispatchQueue.global(qos: .utility).async {
-                while waitpid(pid, nil, 0) < 0 && errno == EINTR {}
-            }
-        }
+        child.process.terminate()
     }
 
     private func unavailable() {

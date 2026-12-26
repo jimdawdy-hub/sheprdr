@@ -66,6 +66,29 @@ struct CotalChildTests {
         #expect(!unavailable)
     }
 
+    @Test func wrapperExitReapsAWatcherWithRedirectedOutputBeforeRetry() async throws {
+        let file = try observer("""
+        trap '' TERM
+        /bin/sleep 12 </dev/null >/dev/null 2>&1 &
+        echo $$ $!
+        exit 23
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var output = Data()
+        var unavailable = false
+        let watch = CotalWatch(executable: file, space: "main", onOutput: { output.append($0) },
+                               onUnavailable: { unavailable = true })
+        watch.start()
+        defer { watch.stop() }
+        for _ in 0..<150 where !unavailable { try await Task.sleep(for: .milliseconds(20)) }
+        let pids = String(decoding: output, as: UTF8.self).split(whereSeparator: \.isWhitespace).compactMap { Int32($0) }
+        try #require(pids.count == 2 && pids.allSatisfy { $0 > 1 })
+        defer { for pid in pids where getpgid(pid) == pids[0] { kill(pid, SIGKILL) } }
+        #expect(watch.lastIssue == .watchExited(23))
+        for _ in 0..<40 where kill(pids[1], 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        for pid in pids { #expect(kill(pid, 0) == -1 && errno == ESRCH) }
+    }
+
     @Test(arguments: ["exit 23", "exec 1>&-\n/bin/sleep 0.02\nexit 23"])
     func realExitAndMissingExecutableReachTheRosterAsDistinctFailures(script: String) async throws {
         let file = try observer(script)
