@@ -19,6 +19,9 @@ final class NativeTileCard: NSView {
     var makeMenu: (() -> NSMenu)?
     var onRename: ((String) -> Void)?
     var onReorder: ((String) -> Void)?
+    var onFiles: (([URL]) -> Void)? {
+        didSet { if onFiles == nil { dropHint.isHidden = true } }
+    }
     var onSelectThumbnail: (() -> Void)?
     private static let tileIDType = NSPasteboard.PasteboardType("org.sheprdr.tile-id")
     private static let rdpClipboardHint = "RDP clipboard · Two-way text and images"
@@ -27,6 +30,7 @@ final class NativeTileCard: NSView {
     private let heading = NSTextField(labelWithString: "")
     private let transport = pill()
     private let telemetry = pill()
+    private let dropHint = pill()
     private var agentPill: NSTextField?
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let pending = NSTextField(labelWithString: "↻")
@@ -68,7 +72,11 @@ final class NativeTileCard: NSView {
     }
 
     private var ready = false {
-        didSet { if ready != oldValue { speakerButton.isEnabled = ready } }
+        didSet {
+            guard ready != oldValue else { return }
+            speakerButton.isEnabled = ready
+            if !ready { dropHint.isHidden = true }
+        }
     }
 
     var hasLiveDesktop = false {
@@ -189,6 +197,14 @@ final class NativeTileCard: NSView {
         telemetry.textColor = .systemTeal
         telemetry.layer?.backgroundColor = NSColor.systemTeal.withAlphaComponent(0.13).cgColor
         telemetry.isHidden = true
+        dropHint.stringValue = "Drop files to send"
+        dropHint.font = .systemFont(ofSize: 12, weight: .semibold)
+        dropHint.textColor = .white
+        dropHint.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
+        dropHint.layer?.borderColor = NSColor.systemTeal.withAlphaComponent(0.8).cgColor
+        dropHint.layer?.borderWidth = 1
+        dropHint.layer?.cornerRadius = 9
+        dropHint.isHidden = true
         moreButton.target = self
         moreButton.action = #selector(showMenu)
         focusButton.isEnabled = false
@@ -214,13 +230,16 @@ final class NativeTileCard: NSView {
         status.textColor = .secondaryLabelColor
         pasteError.textColor = .systemOrange
         pasteError.isHidden = true
-        if let video { addSubview(video) }
+        if let video {
+            video.registerForDraggedTypes([.fileURL])
+            addSubview(video)
+        }
         for item in [dot, heading, transport, telemetry, zoomButton, speakerButton, sendClipboard, popOutButton,
                      moreButton, status, pasteError, pending, doctorButton, focusButton, primary, removeButton,
-                     notice, trustButton] {
+                     notice, trustButton, dropHint] {
             addSubview(item)
         }
-        registerForDraggedTypes([Self.tileIDType])
+        registerForDraggedTypes([Self.tileIDType, .fileURL])
         updateProfile(tile, pendingReconnect: false)
     }
 
@@ -236,6 +255,7 @@ final class NativeTileCard: NSView {
             (hit === heading && !heading.isEditable) {
             return self
         }
+        if hit === dropHint { return video }
         return hit
     }
 
@@ -286,12 +306,40 @@ final class NativeTileCard: NSView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        sourceID(sender) == nil ? [] : .move
+        let reorder = sourceID(sender) != nil
+        let files = !reorder && acceptsFiles(sender)
+        dropHint.isHidden = !files
+        return files ? .copy : (reorder ? .move : [])
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingEntered(sender)
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        dropHint.isHidden = true
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        dropHint.isHidden = true
+    }
+
+    private func acceptsFiles(_ sender: any NSDraggingInfo) -> Bool {
+        ready && onFiles != nil && sender.draggingSourceOperationMask.contains(.copy) &&
+            sender.draggingPasteboard.availableType(from: [.fileURL]) != nil
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let id = sourceID(sender), let onReorder else { return false }
-        onReorder(id)
+        dropHint.isHidden = true
+        if let id = sourceID(sender), let onReorder {
+            onReorder(id)
+            return true
+        }
+        guard acceptsFiles(sender), let onFiles,
+              let urls = sender.draggingPasteboard.readObjects(
+                forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+              ) as? [URL], !urls.isEmpty else { return false }
+        onFiles(urls)
         return true
     }
 
@@ -336,6 +384,8 @@ final class NativeTileCard: NSView {
         let footer: CGFloat = isThumbnail ? 0 : 28
         let body = NSRect(x: 2, y: header, width: max(0, width - 4), height: max(0, bounds.height - header - footer - 2))
         video?.frame = body
+        let hintWidth = min(max(0, body.width - 12), dropHint.intrinsicContentSize.width + 20)
+        dropHint.frame = NSRect(x: body.midX - hintWidth / 2, y: body.midY - 10, width: hintWidth, height: 20)
         layoutHeader(height: header)
         layoutFooter(height: footer)
         layoutNotice(in: body)

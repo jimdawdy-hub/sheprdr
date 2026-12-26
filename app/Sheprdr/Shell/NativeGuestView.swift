@@ -107,6 +107,27 @@ final class NativeGuestView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // The card owns file transfer policy, including drops directly over the video.
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        superview?.draggingEntered(sender) ?? []
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        superview?.draggingUpdated(sender) ?? []
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        superview?.draggingExited(sender)
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        superview?.draggingEnded(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        superview?.performDragOperation(sender) ?? false
+    }
+
     override func layout() {
         super.layout()
         if rdpFrame != nil { rdpLayer.frame = bounds }

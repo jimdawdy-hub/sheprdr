@@ -116,4 +116,65 @@ private func accessoryCard(_ kind: WorkspaceConfig.Kind = .rdp, width: CGFloat =
     card.layoutSubtreeIfNeeded()
     #expect(telemetry.isHidden && title.toolTip == card.tile.label)
 }
+
+@MainActor
+private final class AccessoryDrop: NSObject, NSDraggingInfo {
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    var draggingSource: Any?
+    var draggingDestinationWindow: NSWindow?
+    var draggingSourceOperationMask: NSDragOperation = .copy
+    let draggingLocation = NSPoint.zero
+    let draggedImageLocation = NSPoint.zero
+    nonisolated var draggedImage: NSImage? { nil }
+    let draggingSequenceNumber = 1
+    var draggingFormation: NSDraggingFormation = .none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight = .none
+    func resetSpringLoading() {}
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?,
+        classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+        using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+}
+
+@Test @MainActor func tileAccessoriesAcceptFileCopiesThroughVideoOnlyWhileReady() throws {
+    let card = try accessoryCard()
+    let video = try #require(card.video)
+    let drop = AccessoryDrop()
+    let board = drop.draggingPasteboard
+    defer { board.releaseGlobally() }
+    let urls = ["File One.txt", "Report.pdf"].map { FileManager.default.temporaryDirectory.appendingPathComponent($0) }
+    #expect(board.writeObjects(urls as [NSURL]))
+    #expect(card.registeredDraggedTypes.contains(.fileURL))
+    #expect(video.registeredDraggedTypes.contains(.fileURL))
+    var deliveries: [[URL]] = []
+    card.onFiles = { deliveries.append($0) }
+    #expect(card.draggingEntered(drop).isEmpty && !video.performDragOperation(drop))
+    card.showReady(NativeWorkspaceShellTests.ReadySession(), present: false)
+    #expect(video.draggingEntered(drop) == .copy)
+    card.layoutSubtreeIfNeeded()
+    let hint = try #require(card.subviews.compactMap { $0 as? NSTextField }.first {
+        !$0.isHidden && $0.stringValue.contains("Drop files")
+    })
+    #expect(video.frame.contains(hint.frame))
+    video.draggingExited(drop)
+    #expect(hint.isHidden)
+    drop.draggingSourceOperationMask = .move
+    #expect(video.draggingEntered(drop).isEmpty && !video.performDragOperation(drop))
+    drop.draggingSourceOperationMask = .copy
+    #expect(video.draggingUpdated(drop) == .copy && !hint.isHidden)
+    #expect(video.performDragOperation(drop) && hint.isHidden)
+    card.isThumbnail = true
+    card.hasLiveDesktop = true
+    #expect(card.draggingEntered(drop) == .copy && card.performDragOperation(drop))
+    #expect(card.draggingEntered(drop) == .copy)
+    card.showEnded(.disconnected)
+    #expect(hint.isHidden && !card.performDragOperation(drop))
+    card.hasLiveDesktop = true
+    board.clearContents()
+    board.setString("https://example.invalid/document", forType: .URL)
+    #expect(card.draggingEntered(drop).isEmpty && !video.performDragOperation(drop))
+    #expect(deliveries == [urls, urls])
+}
 #endif
