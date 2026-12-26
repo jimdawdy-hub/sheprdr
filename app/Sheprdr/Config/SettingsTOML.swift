@@ -19,7 +19,11 @@ enum WorkspaceEditError: LocalizedError {
     }
 }
 
-/// Retains original text around the small set of scalar fields the Settings editor owns.
+func tomlArray(_ values: [String]) -> String {
+    "[" + values.map(tomlString).joined(separator: ", ") + "]"
+}
+
+/// Retains original text around the fields the Settings editor owns.
 struct SettingsTOML {
     enum Section: Equatable { case window, tile(Int), table(String), other }
 
@@ -40,7 +44,8 @@ struct SettingsTOML {
                 // A present field whose statement could not be located must never be duplicated or silently dropped.
                 guard before[key] == nil, let value = after[key] else { throw WorkspaceEditError.layout }
                 if output.last?.isNewline != true { output += newline }
-                let field = section == .table("cotal.agent_tiles") ? tomlString(key) : key
+                let named = section == .table("cotal.agent_tiles") || section == .table("workspaces")
+                let field = named ? tomlString(key) : key
                 output += "\(field) = \(value)\(newline)"
             }
             pending.removeAll()

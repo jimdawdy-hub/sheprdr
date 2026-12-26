@@ -29,6 +29,13 @@ space = "main"
 "codex" = "vm100"
 "mac-codex" = "mac"
 
+# Optional. Drag tiles or save a workspace to write these sections.
+# [navigator]
+# order = ["vm104", "vm100", "omarchy"]
+# hidden = ["omarchy"]
+# [workspaces]
+# "Compare" = ["vm104", "vm100"]
+
 [[tiles]]
 id = "mac"
 label = "Mac"

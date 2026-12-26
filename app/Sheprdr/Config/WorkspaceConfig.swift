@@ -213,12 +213,26 @@ struct WorkspaceConfig: Decodable {
         }
     }
 
+    struct Navigator: Decodable, Equatable {
+        let order: [String]?
+        let hidden: [String]?
+
+        var fields: [String: String] {
+            ["order": order, "hidden": hidden].compactMapValues { $0 }.mapValues(tomlArray)
+        }
+    }
+
     let window: Window
     let clipboard: Clipboard
     let tiles: [Tile]
     let cotal: Cotal
+    let navigator: Navigator?
+    let workspaces: [String: [String]]
 
-    private enum CodingKeys: CodingKey { case window, clipboard, tiles, cotal }
+    var desktopOrder: [String] { navigator?.order ?? [] }
+    var hiddenTiles: [String] { navigator?.hidden ?? [] }
+
+    private enum CodingKeys: CodingKey { case window, clipboard, tiles, cotal, navigator, workspaces }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -226,6 +240,8 @@ struct WorkspaceConfig: Decodable {
         clipboard = try values.decode(Clipboard.self, forKey: .clipboard)
         tiles = try values.decode([Tile].self, forKey: .tiles)
         cotal = try values.decodeIfPresent(Cotal.self, forKey: .cotal) ?? Cotal()
+        navigator = try values.decodeIfPresent(Navigator.self, forKey: .navigator)
+        workspaces = try values.decodeIfPresent([String: [String]].self, forKey: .workspaces) ?? [:]
     }
 
     func tile(forAgent name: String) -> Tile? {
@@ -289,6 +305,18 @@ struct WorkspaceConfig: Decodable {
         }
         for (agent, id) in cotal.agentTiles where !ids.contains(id) {
             throw InvalidSetting("cotal.agent_tiles.\(agent)", "references an unknown tile.")
+        }
+        let desktops = Set(tiles.filter { $0.kind != .macAnchor }.map(\.id))
+        func validateIDs(_ list: [String], field: String) throws {
+            guard Set(list).count == list.count, desktops.isSuperset(of: list) else {
+                throw InvalidSetting(field, "must list each configured desktop ID at most once.")
+            }
+        }
+        try validateIDs(desktopOrder, field: "navigator.order")
+        try validateIDs(hiddenTiles, field: "navigator.hidden")
+        for (name, ids) in workspaces {
+            guard Self.hasText(name) else { throw InvalidSetting("workspaces", "requires a nonempty name.") }
+            try validateIDs(ids, field: "workspaces.\(name)")
         }
     }
 

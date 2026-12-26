@@ -102,6 +102,29 @@ final class WorkspaceSettingsStore {
         }
     }
 
+    @discardableResult
+    func saveArrangement(order: [String], hidden: [String]) throws -> WorkspaceConfig {
+        try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8)).navigator
+            guard current == config.navigator else { throw WorkspaceEditError.changed("Desktop arrangement") }
+            let updated = WorkspaceConfig.Navigator(order: order, hidden: hidden)
+            return try SettingsTOML.update(source, section: .table("navigator"),
+                before: current?.fields ?? [:], after: updated.fields)
+        }
+    }
+
+    @discardableResult
+    func saveWorkspace(name: String, tiles: [String]?) throws -> WorkspaceConfig {
+        try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8)).workspaces
+            guard current[name] == config.workspaces[name] else { throw WorkspaceEditError.changed("Workspace") }
+            var updated = current
+            updated[name] = tiles
+            return try SettingsTOML.update(source, section: .table("workspaces"),
+                before: current.mapValues(tomlArray), after: updated.mapValues(tomlArray))
+        }
+    }
+
     private static func edit(_ profile: WorkspaceProfile, in text: String) throws -> String {
         guard profile.kind != .macAnchor else { throw WorkspaceEditError.noProfile }
         let current = try WorkspaceConfig.load(Data(text.utf8))
