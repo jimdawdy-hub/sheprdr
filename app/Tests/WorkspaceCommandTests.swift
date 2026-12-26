@@ -311,5 +311,27 @@ extension NativeWorkspaceShellTests {
             #expect(card.doctorButton.isHidden)
         }
     }
+
+    @Test func helpExplainsHowToRestorePersistentlyHiddenTiles() async throws {
+        try await withWorkspace { _ in
+            let help = try #require(NSApp.helpMenu)
+            var instructions = ""
+            let close = Timer(timeInterval: 0.15, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    func text(_ view: NSView) -> String {
+                        ((view as? NSTextField)?.stringValue ?? "") + view.subviews.map(text).joined()
+                    }
+                    if let form = NSApp.modalWindow?.contentView { instructions = text(form) }
+                    NSApp.abortModal()
+                }
+            }
+            RunLoop.main.add(close, forMode: .modalPanel)
+            defer { close.invalidate() }
+            help.performActionForItem(at: help.indexOfItem(withTitle: "Sheprdr Help"))
+            #expect(!instructions.contains("for this run"))
+            #expect(instructions.contains("Add Back") && instructions.contains("across launches"))
+            #expect(instructions.contains("Command Palette") && instructions.contains("Pin for Split"))
+        }
+    }
 }
 #endif

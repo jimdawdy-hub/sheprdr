@@ -1179,7 +1179,8 @@ extension NativeWorkspace {
         Click a connected guest or its Focus button to send keyboard and pointer input there.
         Overview / Zoom (\(config.window.zoomHotkey.displayString)) expands the selected desktop.
         Return to Mac (\(config.window.macHotkey.displayString)) minimizes the workspace. Restore it from the Dock and click Focus to resume typing.
-        Remove detaches a guest for this run. Use Add Back in the sidebar to restore the tile.
+        Use View → Command Palette to find a host or change layout. Choose Pin for Split on two tile headers to compare them.
+        Remove disconnects a desktop and keeps it hidden across launches. Use Add Back in the sidebar to restore it.
         Open Settings to set up VMs, test a connection, or edit keybindings. Shift–Control–Option–Q detaches a focused Moonlight stream.
         """
         alert.runModal()

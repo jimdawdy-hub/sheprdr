@@ -58,7 +58,7 @@ Choose a layout in the toolbar or the **View** menu. The menu also offers full s
 | --- | --- |
 | **⌃⌘G** | **Grid** shows equal-sized tiles. |
 | **⌃⌘H** | **Hero + Filmstrip** enlarges one desktop. Scroll the thumbnail row and click another desktop to enlarge it. |
-| **⌃⌘S** | **2-Up Split** shows two desktops side by side. |
+| **⌃⌘S** | **2-Up Split** shows two desktops side by side. Right-click each tile header and choose **Pin for Split** to keep a specific pair. |
 | **⌃⌘P** | **Pop Out / Snap Back** moves the selected tile into a resizable window. Close the window to return the tile. |
 | **⌘1** through **⌘9** | Focus a desktop by position, with connected desktops first. In **Hero + Filmstrip**, the selected desktop becomes the large view. |
 | **⌘K** | Open the **Command Palette**. Type part of a desktop name or command. Use the arrow keys to select, Return to run, or Escape to close. |
