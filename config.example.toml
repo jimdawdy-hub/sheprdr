@@ -12,10 +12,13 @@ zoom_hotkey = "ctrl+opt+shift+z"
 mac_hotkey = "ctrl+opt+shift+m"
 number_shortcuts = true  # Set false to send Command + 1 through 9 to the guest.
 # auto_reconnect = true  # Retry transport failures. Individual tiles can override this.
+# follow_focus_audio = false  # Play only the focused desktop when enabled.
 
 [clipboard]
 # "focused" connects the Mac clipboard to the selected remote desktop.
 # "shared" includes all connected RDP clipboards and Sunshine desktops with a working SSH relay.
+# "mac_to_guest" sends new Mac copies to connected peers and keeps guest copies local.
+# "none" stops clipboard transfers, including manual Mac paste.
 mode = "focused"
 max_bytes = 1048576  # UTF-8 bytes per change, in each direction
 
@@ -52,6 +55,9 @@ port = 3389
 width = 1280
 height = 800
 ssh_target = "vm100"
+# upload_directory = "~/Downloads"  # Existing directory on the SSH host.
+# telemetry = false  # Opt in to Linux CPU, memory and optional GPU usage over SSH.
+# wake_mac = "02:00:00:00:00:01"  # Set this to the physical adapter’s address for Wake-on-LAN.
 # dynamic_resolution = false  # Keep the initial width and height when enlarging a desktop.
 # auto_reconnect = false  # Always wait for a manual connection on this desktop.
 # username = "jim"

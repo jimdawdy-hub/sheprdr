@@ -6,7 +6,7 @@ Sheprdr puts RDP and Sunshine desktops in one Intel Mac workspace. Switch layout
 
 ## Install on the Mac
 
-You need an Intel Mac with macOS 14 or later, an Apple toolchain with Swift 6, Go 1.25 or later, Python 3.9 or later, Git, Make, CMake, pkg-config, and OpenSSL 3. Use Xcode or compatible Command Line Tools. The build detects Homebrew's `openssl@3` or uses `OPENSSL_ROOT_DIR` if set.
+You need an Intel Mac with macOS 14 or later, an Apple toolchain with Swift 6, Go 1.25 or later, Python 3.9 or later, Git, Make, CMake, pkg-config, OpenSSL 3 and Opus. Use Xcode or compatible Command Line Tools. The build detects Homebrew's `openssl@3` or uses `OPENSSL_ROOT_DIR` if set. Install `opus` with Homebrew to provide `libopus.a`, its pkg-config file and the license notice.
 
 From the checkout containing the workspace changes, build and verify the bundle.
 
@@ -17,7 +17,7 @@ make package-mac
 codesign --verify --deep --strict app/.build/Sheprdr.app
 ```
 
-`make native-deps` builds the pinned FreeRDP and Moonlight dependencies. `make package-mac` produces the ad-hoc-signed Intel bundle at `app/.build/Sheprdr.app` with the Mac clipboard helper and runtime libraries.
+`make native-deps` builds the pinned FreeRDP and Moonlight dependencies. Rerun it when upgrading to pick up the embedded audio and display channels. `make package-mac` produces the ad-hoc-signed Intel bundle at `app/.build/Sheprdr.app` with the Mac clipboard helper, a signed Moonlight helper and the runtime libraries.
 
 ### Configure and launch
 
@@ -113,6 +113,15 @@ Click the **Cotal Mesh** health badge to open **Mesh Inspector**. The inspector 
 
 ### Paste from the Mac
 
+The `mode` field in `[clipboard]` accepts all four v.0.0.2 settings. Existing choices survive profile edits.
+
+| Mode | What moves |
+| --- | --- |
+| `focused` | New copies move between the Mac and the focused desktop. This is the default for new profiles. |
+| `shared` | New copies reach every connected clipboard peer. Only choose this when all desktops may receive the same content. |
+| `mac_to_guest` | New Mac copies reach every connected peer. Guest copies stay on the guest. |
+| `none` | Sheprdr stops automatic sharing, manual clipboard pushes and Mac-to-guest paste. Guest-local copy and paste still work. |
+
 Copy plain text, click the connected desktop or its **Focus** button, then press **Command–V** or choose **Edit → Paste**. You can copy before selecting the desktop. This works with the default profile and requires no SSH setup. In an RDP terminal that uses Control–Shift–V, press **Command–Shift–V**. Use the guest’s own paste shortcut to paste its existing clipboard.
 
 Enable clipboard redirection on the RDP server for two-way text and image copies. The Mac uses PNG or TIFF. RDP uses PNG or uncompressed 24-bit or 32-bit Windows bitmaps. Images are limited to 8,192 pixels per side, 16 megapixels and 64 MiB per transfer. The workspace byte limit applies to text. Sheprdr skips files and items marked concealed or transient when sharing automatically over RDP.
@@ -138,9 +147,7 @@ printf '%s\n' "$XDG_SESSION_ID"
 
 Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the host or SSH alias configured on the Mac. The app uses the Mac's SSH identities and known-host verification. If you omit the login ID, the relay requires exactly one matching live owner.
 
-- `focused` shares newly copied text between the Mac and the focused guest.
 - To send text copied before you selected the guest, click the clipboard icon in the tile header.
-- `shared` passes new text among all configured clipboard peers. Choose this explicitly in `[clipboard]`.
 - Clipboard transfers support UTF-8 plain text up to the configured `max_bytes` limit of at most 1 MiB.
 
 ## Known issues and limits
