@@ -227,8 +227,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         terminating = true
         for actions in hostActions.values { actions.stop() }
         hostOperations.stop()
-        clearInput()
-        rdpClipboard.stop()
+        releaseInput()
         clipboard?.stop()
         frames?.invalidate()
         frameSampling?.cancel()
@@ -242,6 +241,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             stopAudio(id)
             connection.disconnect()
         }
+        rdpClipboard.stop()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { sidebar.refreshIdentity() }

@@ -54,6 +54,7 @@ struct RDPClipboardTests {
         }
         func setClipboardActive(_ on: Bool) {
             if on && !active { activations += 1 }
+            if !on && active { disconnectsWhenDeactivated = disconnects }
             active = on
             if !on { next = nil; inFlight = nil }
         }
@@ -81,6 +82,7 @@ struct RDPClipboardTests {
         func pointer(_ event: GuestPointerEvent) {}
         func synchronizeKeys(capsLock: Bool) {}
         var disconnects = 0
+        var disconnectsWhenDeactivated: Int?
         func disconnect() { disconnects += 1 }
         var texts: [String] {
             offered.compactMap { if case let .text(t) = $0 { return t.text } else { return nil } }
