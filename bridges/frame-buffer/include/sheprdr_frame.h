@@ -13,6 +13,11 @@ typedef struct SheprdrFrameStore SheprdrFrameStore;
 typedef struct SheprdrFrame SheprdrFrame;
 
 typedef struct {
+    uint64_t revision;
+    uint64_t damage_time_ns; // Monotonic uptime, excluding sleep.
+} SheprdrFrameActivity;
+
+typedef struct {
     size_t x;
     size_t y;
     size_t width;
@@ -25,6 +30,12 @@ SheprdrFrameStore *sheprdr_frame_store_create(void);
 void sheprdr_frame_store_destroy(SheprdrFrameStore *store);
 bool sheprdr_frame_store_begin(SheprdrFrameStore *store, uint64_t generation,
                                size_t width, size_t height);
+// Changes dimensions only for an active generation. Snapshots remain unavailable
+// until damage arrives at the new size. Retained frames remain valid.
+bool sheprdr_frame_store_resize(SheprdrFrameStore *store, uint64_t generation,
+                                size_t width, size_t height);
+// No pixel copy. Returns zeroes before first damage and for inactive generations.
+SheprdrFrameActivity sheprdr_frame_store_activity(SheprdrFrameStore *store, uint64_t generation);
 bool sheprdr_frame_store_end(SheprdrFrameStore *store, uint64_t generation);
 // Damage comes from a complete four-bytes-per-pixel BGRX source buffer.
 // All rectangles are validated before any pixels change.
