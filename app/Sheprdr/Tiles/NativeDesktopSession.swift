@@ -41,6 +41,7 @@ enum NativeDesktopStatus: Equatable {
 protocol NativeDesktopSession: AnyObject {
     var target: DesktopInputTarget { get }
     var status: NativeDesktopStatus { get }
+    var frameRevision: UInt64 { get }
     var loginForTrustRetry: (username: String?, password: String?)? { get }
     var allowsAutomaticReconnect: Bool { get }
     func present(in view: NativeGuestView)
@@ -52,6 +53,7 @@ protocol NativeDesktopSession: AnyObject {
 }
 
 extension NativeDesktopSession {
+    var frameRevision: UInt64 { 0 }
     var loginForTrustRetry: (username: String?, password: String?)? { nil }
     var allowsAutomaticReconnect: Bool { false }
 }

@@ -15,6 +15,12 @@ struct NativeWorkspaceShellTests {
             target = DesktopInputTarget(id: id, generation: generation, transport: .rdp)
         }
         var presentations = 0
+        var revision: UInt64 = 1
+        var revisionReads = 0
+        var frameRevision: UInt64 {
+            revisionReads += 1
+            return revision
+        }
         func present(in view: NativeGuestView) { presentations += 1 }
         func paste(_ text: GuestPasteText, terminal: Bool) async throws {}
         func key(_ code: UInt16, down: Bool, repeated: Bool) { keys.append("\(code):\(down ? "down" : "up")") }

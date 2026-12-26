@@ -43,7 +43,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var generation: UInt64 = 0
     private var window: NSWindow?
     private var detached: [String: NSWindow] = [:]
-    private var frames: Timer?
+    private(set) var frames: Timer?
+    private var presentation: [String: DesktopPresentation] = [:]
     private var nextFrameSample: TimeInterval? =
         ProcessInfo.processInfo.environment["SHEPRDR_FRAME_STATS"] == "1" ? 0 : nil
     private var frameSampling: Task<Void, Never>?
@@ -163,9 +164,6 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mesh.onChange = { [weak self] in self?.renderRoster() }
         mesh.configure(config.cotal)
         configureClipboard()
-        frames = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshFrames() }
-        }
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -988,6 +986,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let reconnect { recovery[profile.id] = Recovery(profile: profile, restart: reconnect) }
         connectionProfiles[profile.id] = profile
         sessions[profile.id] = session
+        presentation[profile.id] = DesktopPresentation()
+        paceFrames(every: 1.0 / 60)
     }
 
     private func canRecover(_ tile: WorkspaceConfig.Tile) -> Bool {
@@ -1020,6 +1020,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         recovery[id] = nil
         connecting.removeValue(forKey: id)?.cancel()
         sessions.removeValue(forKey: id)?.disconnect()
+        presentation[id] = nil
+        if sessions.isEmpty { paceFrames(every: nil) }
         connectionProfiles.removeValue(forKey: id)
         updateState(id, .disconnected)
         configureClipboard()
@@ -1035,7 +1037,22 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private func paceFrames(every interval: TimeInterval?) {
+        guard interval != frames?.timeInterval else { return }
+        frames?.invalidate()
+        frames = nil
+        guard let interval else { return }
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshFrames() }
+        }
+        timer.tolerance = interval * 0.05
+        frames = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     private func refreshFrames() {
+        let now = TimeInterval(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
+        var interval = 0.25
         for card in cards {
             guard let session = sessions[card.tile.id] else { continue }
             let status = session.status
@@ -1044,15 +1061,24 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .needsCertificateTrust:
                 if let profile = connectionProfiles[card.tile.id] { card.showTrustRequest(for: profile) }
             case .connecting:
+                interval = min(interval, 0.05)
                 card.hasLiveDesktop = false
                 card.showConnecting()
             case .ready:
-                card.showReady(session)
+                let id = card.tile.id
+                guard var display = presentation[id] else { continue }
+                let present = display.shouldPresent(revision: session.frameRevision,
+                    visible: card.video?.isVisibleForPresentation == true, thumbnail: card.isThumbnail,
+                    streaming: session.target.transport == .moonlight, now: now)
+                card.showReady(session, present: present)
+                interval = min(interval, display.interval(now: now))
+                presentation[id] = display
             case .disconnected, .failed, .signInRequired:
                 if router.target == session.target { clearInput() }
                 let transient = session.allowsAutomaticReconnect
                 connecting.removeValue(forKey: card.tile.id)?.cancel()
                 sessions.removeValue(forKey: card.tile.id)
+                presentation[card.tile.id] = nil
                 session.disconnect()
                 let original = connectionProfiles.removeValue(forKey: card.tile.id)
                 if original != nil {
@@ -1069,6 +1095,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 scheduleRetry(card, status: status, transient: transient)
             }
         }
+        paceFrames(every: sessions.isEmpty ? nil : interval)
         scheduleFrameSample()
     }
 
