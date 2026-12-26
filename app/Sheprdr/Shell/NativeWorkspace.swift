@@ -770,6 +770,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         add(Self.numberPreference, config.window.numberShortcuts ? "On" : "Off") { $0.toggleNumbers() }
         add("Reconnect All", "Desktops") { $0.reconnectAll() }
         add("Disconnect All", "Desktops") { $0.disconnectAll() }
+        add("Broadcast Mode…", "Choose desktops for keyboard and paste") { $0.chooseBroadcast() }
         add("Open Settings", "⌘,") { $0.showSettings() }
         return commands
     }

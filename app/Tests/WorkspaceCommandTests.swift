@@ -50,6 +50,26 @@ extension NativeWorkspaceShellTests {
         }
     }
 
+    @Test func paletteOpensAnUnarmedBroadcastPickerAfterReleasingGuestKeys() async throws {
+        try await withWorkspace { window in
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            try attachReady(cards[0], to: window)
+            try attachReady(cards[1], to: window)
+            cards[0].focusButton.performClick(nil)
+            try #require(root.focusedGuest?() != nil)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            try runCommand("Broadcast Mode", from: menu)
+            let sheet = try #require(window.attachedSheet)
+            defer { if window.attachedSheet === sheet { window.endSheet(sheet) } }
+            #expect(root.focusedGuest?() == nil)
+            #expect(buttons("Start Broadcast", in: sheet).first?.isEnabled == false)
+            #expect(buttons(cards[0].tile.label, in: sheet).first?.state == .off)
+            #expect(buttons(cards[1].tile.label, in: sheet).first?.state == .off)
+        }
+    }
+
     @Test func paletteFindsHostsAndRunsWorkspaceCommands() async throws {
         try await withWorkspace(configure: { file in
             let store = try WorkspaceSettingsStore(url: file)

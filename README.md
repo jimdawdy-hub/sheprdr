@@ -87,6 +87,14 @@ Use **Settings → Keybindings** to change the default zoom and Return to Mac sh
 
 On servers with RDP Display Control, **Zoom**, **Hero** and pop-out windows request the view’s pixel dimensions once the size settles. For a fixed desktop, clear **Fit resolution to zoom, Hero and pop-out windows** in VM Setup or set `dynamic_resolution = false` on the RDP tile. Reconnect to apply the change.
 
+### Broadcast to selected desktops
+
+Open **Broadcast Mode** from **View** or **⌘K**. Check the names and addresses of at least two connected desktops visible in the main window, then click **Start Broadcast**. The red banner shows the count. Each recipient has a red border.
+
+Every checked desktop receives keystrokes and explicit pastes, including passwords. Mouse input stays on one desktop. Automatic clipboard sharing pauses during broadcast. **None** still blocks pasting from the Mac.
+
+Press **Esc** or click the banner to stop. Changing focus to another desktop outside the group, losing a recipient, hiding a selected tile, minimizing the window, switching apps or putting the Mac to sleep also stops broadcasting.
+
 ### Watch or copy a desktop
 
 Use **Copy Screenshot** from a connected tile’s menu, or select the desktop and use **⌘K**. Sheprdr copies a full-resolution PNG without the window frame or controls. On older macOS versions a Sunshine screenshot can take a few seconds while the next complete frame arrives.
