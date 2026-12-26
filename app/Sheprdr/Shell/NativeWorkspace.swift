@@ -1095,6 +1095,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
               let session = sessions[id], session.target.transport == .rdp,
               case let .needsCertificateTrust(fingerprint) = session.status,
               let original = connectionProfiles[id], let login = session.loginForTrustRetry else { return }
+        guard card.trustFingerprint == fingerprint else {
+            card.showTrustRequest(for: original, fingerprint: fingerprint)
+            return
+        }
         let saved = login.password != nil && recovery[id] != nil
         disconnect(id)
         do {

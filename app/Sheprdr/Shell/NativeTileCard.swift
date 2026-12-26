@@ -29,7 +29,7 @@ final class NativeTileCard: NSView {
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let pending = NSTextField(labelWithString: "↻")
     private var pendingReconnect = false
-    private var awaitingTrust = false
+    private(set) var trustFingerprint: String?
     private var hasFailure = false
     private let pasteError = NSTextField(labelWithString: "")
     private var toast: Task<Void, Never>?
@@ -322,7 +322,7 @@ final class NativeTileCard: NSView {
     }
 
     private func layoutNotice(in body: NSRect) {
-        trustButton.isHidden = isThumbnail || !awaitingTrust
+        trustButton.isHidden = isThumbnail || trustFingerprint == nil
         guard !notice.isHidden else { return }
         let buttonHeight: CGFloat = trustButton.isHidden ? 0 : 34
         let textWidth = max(0, body.width - 24)
@@ -354,8 +354,8 @@ final class NativeTileCard: NSView {
     }
 
     func showTrustRequest(for profile: WorkspaceConfig.Tile, fingerprint: String) {
-        guard !awaitingTrust else { return }
-        awaitingTrust = true
+        guard trustFingerprint != fingerprint else { return }
+        trustFingerprint = fingerprint
         let address = "\(DesktopDiscovery.urlHost(profile.host ?? "")):\(profile.port ?? 3389)"
         let groups = fingerprint.replacingOccurrences(of: "(.{8})(?=.)", with: "$1 ", options: .regularExpression)
         notice.stringValue = "Verify SHA-256 for \(address)\n\(groups)"
@@ -368,7 +368,7 @@ final class NativeTileCard: NSView {
     }
 
     func hideTrustRequest() {
-        awaitingTrust = false
+        trustFingerprint = nil
         trustButton.isHidden = true
         notice.isHidden = true
     }

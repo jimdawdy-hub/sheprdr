@@ -286,5 +286,34 @@ extension NativeWorkspaceShellTests {
             #expect(peer.disconnected && card.tile.certificateSHA256 == nil && notice.isHidden)
         }
     }
+
+    @Test func aTrustClickCannotAcceptAReplacementFingerprintBeforeItIsDisplayed() async throws {
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.host = "127.0.0.1"
+            profile.width = 65536 // Never start the transport, even if the trust check regresses.
+            try store.save(profile: profile)
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let grid = try #require(window.contentView?.subviews.compactMap { $0 as? NativeGuestGrid }
+                .first { $0.documentView != nil })
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.width == 65536 })
+            let peer = ReadySession(id: card.tile.id)
+            peer.loginForTrustRetry = (nil, nil)
+            peer.status = .needsCertificateTrust(String(repeating: "12", count: 32))
+            shell.attach(peer, profile: card.tile)
+            for _ in 0..<80 where card.trustButton.isHidden { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(!card.trustButton.isHidden)
+            let replacement = String(repeating: "56", count: 32)
+            peer.status = .needsCertificateTrust(replacement)
+            let action = try #require(card.trustButton.action)
+            #expect(card.trustButton.sendAction(action, to: card.trustButton.target))
+            #expect(card.tile.certificateSHA256 == nil && !peer.disconnected)
+            let notice = card.subviews.compactMap { $0 as? NSTextField }.first { $0.toolTip?.contains(replacement) == true }
+            #expect(notice?.isHidden == false)
+        }
+    }
 }
 #endif
