@@ -7,6 +7,25 @@ import (
 	clipboard "github.com/jimdawdy-hub/sheprdr/cliphub/internal/sync"
 )
 
+func TestOneWayHostDoesNotArmGuestOnFocusOrReconnect(t *testing.T) {
+	focus, err := NewFocus(clipboard.MacToGuest, 1024, "mac", clipboard.SessionID{1}, "guest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []clipboard.SessionID{{2}, {3}} {
+		if changes, err := focus.Connect("guest", session); err != nil || len(changes) > 0 {
+			t.Errorf("guest connection requested clipboard data: %v %v", changes, err)
+		}
+		if changes := focus.Select("guest"); len(changes) > 0 || focus.GuestLease("guest") != 0 {
+			t.Errorf("guest selected for reading: %v", changes)
+		}
+		if focus.LocalLease() == 0 {
+			t.Error("guest focus disabled local copies")
+		}
+		focus.Disconnect("guest", session)
+	}
+}
+
 func TestSwitchWaitsForPreviousGuestToPause(t *testing.T) {
 	focus := connectedFocus(t)
 	start := focus.Select("vm100")
