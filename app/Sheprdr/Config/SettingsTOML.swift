@@ -40,7 +40,8 @@ struct SettingsTOML {
                 // A present field whose statement could not be located must never be duplicated or silently dropped.
                 guard before[key] == nil, let value = after[key] else { throw WorkspaceEditError.layout }
                 if output.last?.isNewline != true { output += newline }
-                output += "\(key) = \(value)\(newline)"
+                let field = section == .table("cotal.agent_tiles") ? tomlString(key) : key
+                output += "\(field) = \(value)\(newline)"
             }
             pending.removeAll()
         }
@@ -66,7 +67,8 @@ struct SettingsTOML {
                 } else if let window = try? table.table(forKey: "window"), window.keys.isEmpty {
                     current = .window
                 } else if case let .table(name) = section,
-                          let group = try? table.table(forKey: name), group.keys.isEmpty {
+                          let group = try? name.split(separator: ".").reduce(table, { try $0.table(forKey: String($1)) }),
+                          group.keys.isEmpty {
                     current = section
                 } else {
                     current = .other
@@ -89,7 +91,11 @@ struct SettingsTOML {
     }
 
     private static func replacingValue(in statement: Substring, with replacement: String?) throws -> String {
-        guard let equals = statement.firstIndex(of: "="),
+        // Quoted names can contain an equals sign. Only a complete key accepts a value.
+        let separator = statement.indices.first { position in
+            statement[position] == "=" && (try? TOMLTable(source: String(statement[...position]) + "0")) != nil
+        }
+        guard let equals = separator,
               let first = statement[statement.index(after: equals)...].firstIndex(where: { !$0.isWhitespace })
         else { throw WorkspaceEditError.layout }
 

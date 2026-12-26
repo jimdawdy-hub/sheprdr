@@ -87,6 +87,21 @@ final class WorkspaceSettingsStore {
         }
     }
 
+    @discardableResult
+    func assign(agent: String, to tileID: String?) throws -> WorkspaceConfig {
+        try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8)).cotal
+            guard current.enabled, current.fields == config.cotal.fields,
+                  current.agentTiles[agent] == config.cotal.agentTiles[agent] else {
+                throw WorkspaceEditError.changed("Cotal assignment")
+            }
+            var assignments = current.agentTiles
+            assignments[agent] = tileID
+            return try SettingsTOML.update(source, section: .table("cotal.agent_tiles"),
+                before: current.agentTiles.mapValues(tomlString), after: assignments.mapValues(tomlString))
+        }
+    }
+
     private static func edit(_ profile: WorkspaceProfile, in text: String) throws -> String {
         guard profile.kind != .macAnchor else { throw WorkspaceEditError.noProfile }
         let current = try WorkspaceConfig.load(Data(text.utf8))

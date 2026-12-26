@@ -82,6 +82,47 @@ struct WorkspaceIntegrationTests {
         #expect(try String(contentsOf: url, encoding: .utf8) == saved)
     }
 
+    @Test func agentNamesRoundTripAsSingleKeysThroughReassignmentAndRemoval() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = minimal + "[cotal]\nenabled = true\nexecutable = '/usr/bin/false'\n"
+        try Data(source.utf8).write(to: url)
+        let store = try WorkspaceSettingsStore(url: url)
+        let desktop = WorkspaceProfile(host: "desktop.example")
+        try store.save(profile: desktop)
+        let agent = "build.gpu = \"A\" #1"
+        try store.assign(agent: agent, to: "mac")
+        let other = try WorkspaceSettingsStore(url: url)
+        #expect(other.config.cotal.agentTiles == [agent: "mac"])
+        try other.assign(agent: "second", to: "mac")
+        try store.assign(agent: agent, to: desktop.id)
+        #expect(store.config.cotal.agentTiles == [agent: desktop.id, "second": "mac"])
+        #expect(throws: WorkspaceEditError.self) { try other.assign(agent: agent, to: nil) }
+        #expect(throws: (any Error).self) { try store.assign(agent: agent, to: "missing") }
+        #expect(try WorkspaceSettingsStore(url: url).config.cotal.agentTiles[agent] == desktop.id)
+        try store.assign(agent: agent, to: nil)
+        #expect(try WorkspaceSettingsStore(url: url).config.cotal.agentTiles == ["second": "mac"])
+        #expect(try String(contentsOf: url, encoding: .utf8).hasPrefix(source))
+    }
+
+    @Test func removingAnAssignmentPreservesItsCommentAndOtherCotalOptions() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let text = (minimal + """
+        [cotal]
+        enabled = true
+        extra = "keep"
+        [cotal.agent_tiles]
+        'a # = b' = 'mac' # user note
+        other = "mac"
+        """).replacingOccurrences(of: "\n", with: "\r\n")
+        try Data(text.utf8).write(to: url)
+        let store = try WorkspaceSettingsStore(url: url)
+        try store.assign(agent: "a # = b", to: nil)
+        let saved = try String(contentsOf: url, encoding: .utf8)
+        #expect(saved == text.replacingOccurrences(of: "'a # = b' = 'mac'", with: ""))
+    }
+
     @MainActor @Test func integrationsTabAddsAndDisablesTheWatcherInAnExistingWorkspace() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
