@@ -18,7 +18,7 @@ type testBoard struct {
 	writes chan string
 }
 
-func (b *testBoard) Read(int) (Sample, error) {
+func (b *testBoard) Read(int, bool) (Sample, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.sample, nil

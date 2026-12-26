@@ -30,7 +30,7 @@ type Board interface {
 	// Read reports the platform change count even for non-text items. Write
 	// compares that count before replacing the clipboard and returns its own
 	// write's change count so the observer can suppress exactly that event.
-	Read(maxBytes int) (Sample, error)
+	Read(maxBytes int, explicit bool) (Sample, error)
 	Write(expectedRevision int64, text string) (revision int64, applied bool, err error)
 }
 
@@ -93,7 +93,7 @@ func Run(ctx context.Context, mode clipboard.Mode, maxBytes int, local string, p
 	if err != nil {
 		return err
 	}
-	initial, err := board.Read(maxBytes)
+	initial, err := board.Read(maxBytes, false)
 	if err != nil {
 		return errors.New("Mac clipboard is unavailable")
 	}
@@ -201,7 +201,7 @@ func (e *engine) handle(next event) {
 }
 
 func (e *engine) pollMac() {
-	sample, err := e.board.Read(e.maxBytes)
+	sample, err := e.board.Read(e.maxBytes, false)
 	if err != nil {
 		e.post(e.local, "clipboard_unavailable")
 		return
@@ -222,7 +222,7 @@ func (e *engine) pollMac() {
 }
 
 func (e *engine) sendCurrent(target string) {
-	sample, err := e.board.Read(e.maxBytes)
+	sample, err := e.board.Read(e.maxBytes, true)
 	if err != nil || !usable(sample, e.maxBytes) {
 		e.post(target, "no_text")
 		return
