@@ -2,6 +2,9 @@
 #include "sheprdr_rdp.h"
 
 #include <arpa/inet.h>
+#include <freerdp/addin.h>
+#include <freerdp/channels/disp.h>
+#include <freerdp/client/channels.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,6 +128,8 @@ int main(int argc, char **argv) {
         check_certificate(atoi(argv[1]), argv[2], argv[3]);
         return 0;
     }
+    CHECK(freerdp_channels_load_static_addin_entry(DISP_CHANNEL_NAME, NULL, NULL,
+                                                  FREERDP_ADDIN_CHANNEL_DYNAMIC) != NULL);
     test_error_details_without_a_live_session();
     test_unknown_error_classes_have_no_shared_diagnostic();
     test_connect_can_be_canceled_before_handshake();
