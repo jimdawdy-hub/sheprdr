@@ -44,6 +44,31 @@ extension NativeWorkspaceShellTests {
     }
 }
 
+@Test @MainActor func tileCardShowsActivityOnlyForTheLiveDesktopInItsFixedFooter() throws {
+    let card = try testCard()
+    let session = NativeWorkspaceShellTests.ReadySession()
+    let originalFrame = card.video?.frame
+    card.showConnecting()
+    card.activity = "Active"
+    card.showReady(session, present: false)
+    #expect(card.status.stringValue == "Waiting for desktop image…")
+    card.hasLiveDesktop = true
+    card.showReady(session, present: false)
+    #expect(card.status.stringValue == "Connected · Active")
+    card.activity = "Idle 127m"
+    card.layoutSubtreeIfNeeded()
+    #expect(card.status.stringValue == "Connected · Idle 127m")
+    #expect(card.status.toolTip == card.status.stringValue)
+    #expect(card.video?.frame == originalFrame)
+    card.showEnded(.failed("Timed out."))
+    #expect(card.activity.isEmpty)
+    #expect(card.status.toolTip == "Timed out.")
+    card.showConnecting()
+    card.hasLiveDesktop = true
+    card.showReady(session, present: false)
+    #expect(card.status.stringValue == "Connected")
+}
+
 @Test @MainActor func tileCardHasAUniformDarkFrameAtMinimumGridSize() throws {
     let rdp = try testCard()
     let sunshine = try testCard(kind: .moonlight, ssh: true)

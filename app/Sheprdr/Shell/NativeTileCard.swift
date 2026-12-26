@@ -33,6 +33,9 @@ final class NativeTileCard: NSView {
     private let pasteError = NSTextField(labelWithString: "")
     private(set) var clipboardConnected = false
     private(set) var needsRDPSignIn = false
+    var activity = "" {
+        didSet { if hasLiveDesktop && activity != oldValue { updateReadyStatus() } }
+    }
 
     var hasLiveDesktop = false {
         didSet {
@@ -370,6 +373,7 @@ final class NativeTileCard: NSView {
 
     func showConnecting() {
         guard primary.title != "Cancel" || status.stringValue != "Connecting…" else { return }
+        activity = ""
         needsRDPSignIn = false
         hasFailure = false
         doctorButton.isHidden = true
@@ -390,18 +394,25 @@ final class NativeTileCard: NSView {
                 hasLiveDesktop = video.hasFrame
             }
         }
-        let message = hasLiveDesktop ? "Connected" : "Waiting for desktop image…"
+        updateReadyStatus()
+        if primary.title != "Disconnect" { primary.title = "Disconnect" }
+    }
+
+    private func updateReadyStatus() {
+        let connected = activity.isEmpty ? "Connected" : "Connected · \(activity)"
+        let message = hasLiveDesktop ? connected : "Waiting for desktop image…"
         if status.stringValue != message {
             status.stringValue = message
+            status.toolTip = message
             dot.layer?.backgroundColor = (hasLiveDesktop ? NSColor.systemGreen : .systemOrange).cgColor
         }
-        if primary.title != "Disconnect" { primary.title = "Disconnect" }
     }
 
     func showEnded(_ result: NativeDesktopStatus) {
         hideTrustRequest()
         showPasteError(nil)
         hasLiveDesktop = false
+        activity = ""
         needsRDPSignIn = result == .signInRequired
         primary.title = needsRDPSignIn ? "Sign In…" : "Reconnect"
         if needsRDPSignIn {
