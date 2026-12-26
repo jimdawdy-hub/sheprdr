@@ -247,7 +247,7 @@ static SheprdrMoonlightFrame *pop_frame(SheprdrMoonlightSession *stream) {
 
 // The worker is the sole socket writer. Never hold the callback lock while
 // sending a large access unit or the control reader could not stop a session.
-static void send_updates(SheprdrMoonlightSession *stream) {
+static bool send_updates(SheprdrMoonlightSession *stream) {
     bool announced = false;
     uint64_t revision = 0;
     while (!stream->stopping && !stream->terminated) {
@@ -278,8 +278,12 @@ static void send_updates(SheprdrMoonlightSession *stream) {
         pthread_mutex_lock(&stream->lock);
         announced = true;
         revision = status.frame_revision;
-        if (!sent) stream->stopping = true;
+        if (!sent) {
+            stream->stopping = true;
+            return false;
+        }
     }
+    return true;
 }
 
 static void *stream_worker(void *context) {
@@ -303,9 +307,10 @@ static void *stream_worker(void *context) {
     const int result = start ? LiStartConnection(&stream->server, &stream->config, &listener, &decoder,
                                                  &audio, stream, 0, stream, 0) : -1;
     pthread_mutex_lock(&stream->lock);
+    bool channel_intact = true;
     if (result == 0) {
         stream->status.phase = SHEPRDR_MOONLIGHT_READY;
-        send_updates(stream);
+        channel_intact = send_updates(stream);
         // ENet reports an unexpected disconnect as -1. The same value from
         // LiStartConnection can instead mean a permanent setup error.
         if (stream->terminated && stream->status.error_code == -1) stream->status.error_code = ECONNRESET;
@@ -321,7 +326,9 @@ static void *stream_worker(void *context) {
         // The app's input writer can be ahead of its status reader. Keep
         // consuming input until the reader observes the real host result,
         // otherwise EPIPE can turn a permanent rejection into a retry.
-        bool delivered = ml_send(*stream->channel, (MlHeader){ML_STATUS, sizeof(final)}, &final);
+        // A timeout may have left a partial header or payload. Only EOF
+        // can safely signal failure to the app on a truncated stream.
+        bool delivered = channel_intact && ml_send(*stream->channel, (MlHeader){ML_STATUS, sizeof(final)}, &final);
         shutdown(*stream->channel, delivered ? SHUT_WR : SHUT_RDWR);
     }
     if (result == 0) LiStopConnection();
