@@ -2,6 +2,8 @@ import Darwin
 import Foundation
 
 enum HostOperationError: String, LocalizedError {
+    case commandFailed = "The host command failed. Check SSH access and host trust."
+    case timedOut = "The host command timed out."
     case invalidMAC = "Enter a valid Wake-on-LAN MAC address."
     case wakeFailed = "Couldn’t broadcast the wake packet. Check the local network."
 
