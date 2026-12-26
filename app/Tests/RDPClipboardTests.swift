@@ -44,6 +44,7 @@ struct RDPClipboardTests {
         var revoked = 0
         func revokeClipboardOffer() { revoked += 1 }
         var next: RDPClipboardPacket?
+        var inFlight: RDPClipboardPacket?
         var reads = 0
         var pasted: [RDPClipboardContent] = []
         var terminal = [Bool]()
@@ -54,7 +55,7 @@ struct RDPClipboardTests {
         func setClipboardActive(_ on: Bool) {
             if on && !active { activations += 1 }
             active = on
-            if !on { next = nil }
+            if !on { next = nil; inFlight = nil }
         }
         func takeClipboard() -> RDPClipboardPacket? {
             reads += 1
@@ -62,6 +63,7 @@ struct RDPClipboardTests {
             return next
         }
         func offerClipboard(_ value: RDPClipboardContent, manual: Bool) -> Bool {
+            if !manual && inFlight != nil { return false }
             self.manual.append(manual)
             offered.append(value)
             return true
@@ -225,6 +227,32 @@ struct RDPClipboardTests {
         copy("after stop", to: board)
         controller.poll()
         #expect(!replacement.active && replacement.offered.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func newerMacCopySupersedesOutstandingGuestRequest(concealed: Bool) throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let peer = Peer("one")
+        controller.update(sessions: ["one": peer], focus: peer.target, config: focused)
+        peer.inFlight = .unicode(try GuestPasteText("stale", limit: 64).rdpData)
+        let item = NSPasteboardItem()
+        try #require(item.setString("Mac", forType: .string))
+        if concealed { try #require(item.setString("", forType: .init("org.nspasteboard.ConcealedType"))) }
+        board.clearContents()
+        try #require(board.writeObjects([item]))
+        let revision = board.changeCount
+        controller.poll()
+        peer.next = peer.inFlight
+        peer.inFlight = nil
+        controller.poll()
+        #expect(board.changeCount == revision && board.string(forType: .string) == "Mac")
+        #expect(peer.texts == (concealed ? [] : ["Mac"]))
+        try #require(peer.active)
+        peer.next = .unicode(try GuestPasteText("fresh", limit: 64).rdpData)
+        controller.poll()
+        #expect(board.string(forType: .string) == "fresh")
     }
 
     @Test func newerGuestCopySupersedesMacImageDuringConversion() async throws {

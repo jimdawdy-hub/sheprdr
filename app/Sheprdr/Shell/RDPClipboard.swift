@@ -263,7 +263,11 @@ final class RDPClipboardController {
             // A new shared peer must not inherit a copy made before it joined.
             let recipients = active.filter { $0.joinedAt != change }
             for peer in recipients {
-                if !oneWay { _ = peer.session.takeClipboard() }
+                if !oneWay {
+                    // Invalidate queued data and drain any older untagged CLIPRDR response.
+                    peer.session.setClipboardActive(false)
+                    peer.session.setClipboardActive(true)
+                }
                 peer.pending = nil
             }
             guard !recipients.isEmpty, let packet = try? local(limit: limit, images: true, automatic: true) else { return }
