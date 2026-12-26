@@ -36,7 +36,7 @@ struct RDPClipboardTests {
         var status = NativeDesktopStatus.ready
         var clipboardReady = true
         var canOfferClipboard = true
-        var lastExplicitClipboardFingerprint: Int?
+        var explicitClipboardFingerprints = Set<Int>()
         var activations = 0
         var active = false
         var offered: [RDPClipboardContent] = []
@@ -378,6 +378,40 @@ struct RDPClipboardTests {
         controller.update(sessions: ["one": Peer("one", 2)], focus: nil, config: focused)
         await #expect(throws: GuestPasteError.unavailable) { try await stale() }
         #expect(session.pasted.count == 2)
+    }
+
+    @Test func delayedEchoCannotReplayAnEarlierTargetedCopy() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let first = Peer("a"), second = Peer("b")
+        let sessions = ["a": first, "b": second]
+        controller.update(sessions: sessions, focus: first.target, config: shared)
+        for value in ["first", "second"] {
+            let item = NSPasteboardItem()
+            try #require(item.setString("", forType: .init("org.nspasteboard.TransientType")))
+            try #require(item.setString(value, forType: .string))
+            board.clearContents()
+            try #require(board.writeObjects([item]))
+            controller.poll()
+            if value == "first" {
+                try controller.sendCurrent(to: "a")
+            } else {
+                let paste = try controller.preparePaste(to: first, terminal: false, limit: 64)
+                try await paste()
+            }
+        }
+        let revision = board.changeCount
+        for text in ["first", "second"] {
+            first.next = .unicode(try GuestPasteText(text, limit: 64).rdpData)
+            controller.poll()
+        }
+        #expect(board.changeCount == revision && second.offered.isEmpty)
+        for text in ["fresh", "first"] {
+            first.next = .unicode(try GuestPasteText(text, limit: 64).rdpData)
+            controller.poll()
+        }
+        #expect(second.texts == ["fresh", "first"])
     }
 
     @Test(arguments: ["paste", "broadcast", "push"])

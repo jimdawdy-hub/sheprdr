@@ -51,8 +51,8 @@ enum RDPClipboardPacket {
 protocol RDPClipboardSession: NativeDesktopSession {
     var clipboardReady: Bool { get }
     var canOfferClipboard: Bool { get }
-    // A session outlives its clipboard peer when broadcast temporarily suspends sharing.
-    var lastExplicitClipboardFingerprint: Int? { get set }
+    // A guest can echo several targeted pushes after broadcast or a focus switch.
+    var explicitClipboardFingerprints: Set<Int> { get set }
     func setClipboardActive(_ active: Bool)
     func revokeClipboardOffer()
     func takeClipboard() -> RDPClipboardPacket?
@@ -194,7 +194,7 @@ final class RDPClipboardController {
             try Task.checkCancellation()
             guard stillSelected(), let self, !self.disabled, let session, session.status == .ready, session.target == target,
                   !tracked || self.peers[target.id]?.session === session else { throw GuestPasteError.unavailable }
-            (session as? any RDPClipboardSession)?.lastExplicitClipboardFingerprint = fingerprint
+            (session as? any RDPClipboardSession)?.explicitClipboardFingerprints.insert(fingerprint)
             switch value {
             case let .text(text): try await session.paste(text, terminal: terminal)
             case let .image(image):
@@ -239,7 +239,7 @@ final class RDPClipboardController {
             return false
         }
         if peer.pending?.copy == copy { peer.pending = nil }
-        peer.session.lastExplicitClipboardFingerprint = copy.fingerprint
+        peer.session.explicitClipboardFingerprints.insert(copy.fingerprint)
         peer.last = copy
         report(peer.target.id, "sent")
         return true
@@ -329,8 +329,7 @@ final class RDPClipboardController {
     private func publish(_ content: RDPClipboardContent, fingerprint: Int, tiff: Data?, from source: Peer?, active: [Peer]) {
         guard board.changeCount == change else { return }
         if let source {
-            guard source.live, source.session.lastExplicitClipboardFingerprint != fingerprint else { return }
-            source.session.lastExplicitClipboardFingerprint = nil
+            guard source.live, !source.session.explicitClipboardFingerprints.contains(fingerprint) else { return }
             guard source.last != Copy(change: change, fingerprint: fingerprint) else { return }
             let item = NSPasteboardItem()
             switch content {
@@ -342,6 +341,7 @@ final class RDPClipboardController {
             }
             board.clearContents()
             guard board.writeObjects([item]) else { return }
+            source.session.explicitClipboardFingerprints.removeAll()
             change = board.changeCount
         }
         let copy = Copy(change: change, fingerprint: fingerprint)
