@@ -608,7 +608,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func disconnectAll() {
-        for id in Array(sessions.keys) { disconnect(id) }
+        for id in Set(sessions.keys).union(connecting.keys) { disconnect(id) }
     }
 
     private func reconnectAll() {
@@ -902,7 +902,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             card.video?.clearFrame()
             card.hasLiveDesktop = false
             if !card.needsRDPSignIn {
-                card.status.stringValue = "Disconnected."
+                card.showEnded(.disconnected)
                 card.primary.title = "Connect"
             }
         }
@@ -995,9 +995,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         generation += 1
         let generation = generation
         sessions.removeValue(forKey: tile.id)?.disconnect()
-        card.primary.title = "Cancel"
+        card.showConnecting()
         card.status.stringValue = "Connecting to Sunshine…"
         connectionProfiles[tile.id] = tile
+        updateState(tile.id, .connecting)
         connecting[tile.id] = Task { [weak self] in
             do {
                 let prepared = try await prepare()
@@ -1013,8 +1014,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.connectionProfiles.removeValue(forKey: tile.id)
                 self?.configureClipboard()
                 card.updateProfile(card.tile, pendingReconnect: false)
-                card.primary.title = "Reconnect"
-                card.status.stringValue = error.localizedDescription
+                card.showEnded(.failed(error.localizedDescription))
+                self?.updateState(tile.id, .disconnected)
             }
         }
     }

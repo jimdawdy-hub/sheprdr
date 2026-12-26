@@ -280,5 +280,36 @@ extension NativeWorkspaceShellTests {
             }
         }
     }
+
+    @Test func sunshineStartupReportsFailuresAndDisconnectAllCancelsPendingWork() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let sidebar = try #require(root.subviews.compactMap { $0 as? WorkspaceSidebar }.first)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .moonlight })
+            shell.startMoonlight(card) { throw SunshineControlError.connectionUnavailable }
+            for _ in 0..<100 where card.primary.title == "Cancel" { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(!card.doctorButton.isHidden)
+            #expect(card.status.toolTip == SunshineControlError.connectionUnavailable.localizedDescription)
+            var cancelled = false
+            shell.startMoonlight(card) {
+                defer { cancelled = Task.isCancelled }
+                try await Task.sleep(for: .seconds(10))
+                throw SunshineControlError.connectionUnavailable
+            }
+            try await Task.sleep(for: .milliseconds(40))
+            #expect(sidebar.states[card.tile.id] == "Connecting")
+            #expect(card.doctorButton.isHidden)
+            try runCommand("Disconnect All", from: menu)
+            for _ in 0..<50 where !cancelled { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(cancelled)
+            #expect(card.primary.title == "Connect" && card.status.stringValue == "Disconnected.")
+            #expect(sidebar.states[card.tile.id] == nil)
+            #expect(card.doctorButton.isHidden)
+        }
+    }
 }
 #endif
