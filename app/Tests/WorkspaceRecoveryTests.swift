@@ -464,5 +464,30 @@ extension NativeWorkspaceShellTests {
             #expect(card.primary.title == "Sign In…")
         }
     }
+
+    @Test func nativeRDPInitializesDisplayControlFromTheProfile() async throws {
+        let (fd, port) = try closedPort()
+        defer { close(fd) }
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            for tile in store.config.tiles where tile.kind == .rdp {
+                var profile = WorkspaceProfile(tile: tile)
+                profile.host = "127.0.0.1"
+                profile.port = port
+                if tile.id == "vm104" { profile.dynamicResolution = false }
+                try store.save(profile: profile)
+            }
+        }) { window in
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            for card in cards where card.tile.kind == .rdp {
+                try #require(card.tile.host == "127.0.0.1" && card.tile.port == port)
+                let session = try #require(RDPDesktopSession(tile: card.tile, generation: 1, username: nil, password: nil))
+                defer { session.disconnect() }
+                #expect(session.display.dynamicResolution == (card.tile.id != "vm104"))
+            }
+        }
+    }
 }
 #endif

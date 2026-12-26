@@ -25,12 +25,12 @@ final class RDPDesktopSession: RDPClipboardSession {
     let target: DesktopInputTarget
     private(set) var loginForTrustRetry: (username: String?, password: String?)?
     private var handle: Handle?
-    private var display: RDPDisplay
+    private(set) var display: RDPDisplay
     private var pasteInProgress = false
     private var pendingDelivery: ContinuousClock.Instant?
 
-    init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?,
-          dynamicResolution: Bool = true) {
+    init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?) {
+        let dynamicResolution = tile.dynamicResolution != false
         guard tile.kind == .rdp, let host = tile.host, let port = tile.port,
               let width = tile.width, let height = tile.height,
               let wirePort = UInt16(exactly: port), let wireWidth = UInt16(exactly: width),
