@@ -444,7 +444,7 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
 
 static bool take_input(SheprdrRDPSession *session, InputEvent *event) {
     pthread_mutex_lock(&session->input_lock);
-    const bool pending = session->input_count != 0;
+    const bool pending = session->input_count != 0 && !atomic_load(&session->stopping);
     if (pending) {
         *event = session->input[session->dequeue_index];
         session->dequeue_index = (session->dequeue_index + 1) % input_capacity;
@@ -541,7 +541,7 @@ static void run_connection(SheprdrRDPSession *session) {
         if (event_result == WAIT_FAILED || atomic_load(&session->stopping) ||
             !freerdp_check_event_handles(context)) break;
         InputEvent event;
-        while (!atomic_load(&session->stopping) && take_input(session, &event)) {
+        while (take_input(session, &event)) {
             if (!transmit(context->input, event)) return;
         }
     }
@@ -575,6 +575,7 @@ SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options) {
     SheprdrRDPSession *session = calloc(1, sizeof(*session));
     if (session == NULL) return NULL;
     atomic_init(&session->stopping, false);
+    session->clipboard.stopping = &session->stopping;
     atomic_init(&session->phase, SHEPRDR_RDP_CONNECTING);
     atomic_init(&session->protocol_error, 0);
     session->generation = options->generation;
@@ -619,10 +620,15 @@ SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options) {
     return session;
 }
 
-void sheprdr_rdp_stop(SheprdrRDPSession *session) {
-    if (!session->worker_created) return;
+void sheprdr_rdp_begin_stop(SheprdrRDPSession *session) {
+    if (!session) return;
     atomic_store(&session->stopping, true);
     SetEvent(session->wake);
+}
+
+void sheprdr_rdp_stop(SheprdrRDPSession *session) {
+    if (!session->worker_created) return;
+    sheprdr_rdp_begin_stop(session);
     freerdp_abort_connect_context(session->instance->context);
     pthread_join(session->worker, NULL);
     session->worker_created = false;
@@ -689,12 +695,15 @@ bool sheprdr_rdp_offer_image(SheprdrRDPSession *session, const uint8_t *png, siz
 }
 
 SheprdrPasteResult sheprdr_rdp_paste_result(SheprdrRDPSession *session) {
-    return atomic_load(&session->phase) == SHEPRDR_RDP_READY ? rdp_clipboard_result(&session->clipboard) : SHEPRDR_PASTE_FAILED;
+    return clipboard_live(session) ? rdp_clipboard_result(&session->clipboard) : SHEPRDR_PASTE_FAILED;
 }
 
-void sheprdr_rdp_cancel_paste(SheprdrRDPSession *session) { rdp_clipboard_cancel(&session->clipboard); }
+void sheprdr_rdp_cancel_paste(SheprdrRDPSession *session) {
+    if (!atomic_load(&session->stopping)) rdp_clipboard_cancel(&session->clipboard);
+}
 
 bool sheprdr_rdp_paste_data_sent(SheprdrRDPSession *session) {
+    if (atomic_load(&session->stopping)) return false;
     pthread_mutex_lock(&session->clipboard.lock);
     const bool sent = session->clipboard.data_sent;
     pthread_mutex_unlock(&session->clipboard.lock);
@@ -785,6 +794,7 @@ bool sheprdr_rdp_key(SheprdrRDPSession *session, uint32_t scan_code, bool down, 
 }
 
 bool sheprdr_rdp_paste_keys(SheprdrRDPSession *session, bool shift) {
+    if (!clipboard_live(session)) return false;
     pthread_mutex_lock(&session->clipboard.lock);
     const bool accepted = session->clipboard.result == SHEPRDR_PASTE_ACCEPTED &&
         enqueue(session, (InputEvent){.kind = paste_keys, .code = shift});

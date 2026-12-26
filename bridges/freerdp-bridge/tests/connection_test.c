@@ -106,7 +106,60 @@ static void test_account_forms(void) {
     }
 }
 
+static UINT accept_text(CliprdrClientContext *channel, const CLIPRDR_FORMAT_LIST *list) {
+    (void)channel;
+    assert(list->numFormats == 1 && list->formats[0].formatId == SHEPRDR_RDP_CLIPBOARD_TEXT);
+    return CHANNEL_RC_OK;
+}
+
+static UINT check_late_reply(CliprdrClientContext *channel, const CLIPRDR_FORMAT_DATA_RESPONSE *reply) {
+    (void)channel;
+    assert(!reply->requestedFormatData && reply->common.dataLen == 0);
+    return CHANNEL_RC_OK;
+}
+
+static void test_disconnect_while_paste_retains_session(void) {
+    SheprdrRDPSession session = {
+        .input_lock = PTHREAD_MUTEX_INITIALIZER, .clipboard.lock = PTHREAD_MUTEX_INITIALIZER,
+        .wake = CreateEvent(NULL, TRUE, FALSE, NULL),
+    };
+    assert(session.wake);
+    atomic_init(&session.phase, SHEPRDR_RDP_READY);
+    atomic_init(&session.stopping, false);
+    session.clipboard.stopping = &session.stopping;
+    CliprdrClientContext channel = {.ClientFormatList = accept_text, .ClientFormatDataResponse = check_late_reply};
+    rdp_clipboard_attach(&session.clipboard, &channel);
+    session.clipboard.ready = true;
+    const BYTE text[] = {'a', 0, 0, 0};
+    assert(sheprdr_rdp_offer_text(&session, text, sizeof(text)));
+    const CLIPRDR_FORMAT_LIST_RESPONSE ack = {.common.msgFlags = CB_RESPONSE_OK};
+    assert(channel.ServerFormatListResponse(&channel, &ack) == CHANNEL_RC_OK);
+    assert(sheprdr_rdp_paste_keys(&session, false));
+    assert(sheprdr_rdp_key(&session, 0x1e, true, false));
+    assert(ResetEvent(session.wake));
+
+    // The paste owns the handle and a channel callback still holds the lock.
+    pthread_mutex_lock(&session.clipboard.lock);
+    sheprdr_rdp_begin_stop(&session);
+    assert(WaitForSingleObject(session.wake, 0) == WAIT_OBJECT_0);
+    assert(sheprdr_rdp_paste_result(&session) == SHEPRDR_PASTE_FAILED);
+    assert(!sheprdr_rdp_paste_data_sent(&session) && !sheprdr_rdp_paste_keys(&session, false));
+    sheprdr_rdp_cancel_paste(&session);
+    pthread_mutex_unlock(&session.clipboard.lock);
+    const CLIPRDR_FORMAT_DATA_REQUEST request = {.requestedFormatId = SHEPRDR_RDP_CLIPBOARD_TEXT};
+    assert(channel.ServerFormatDataRequest(&channel, &request) == CHANNEL_RC_OK);
+    assert(!sheprdr_rdp_key(&session, 0x1e, true, false));
+    InputEvent event;
+    assert(!take_input(&session, &event));
+
+    rdp_clipboard_detach(&session.clipboard);
+    CloseHandle(session.wake);
+    pthread_mutex_destroy(&session.input_lock);
+    pthread_mutex_destroy(&session.clipboard.lock);
+}
+
 int main(void) {
+    test_disconnect_while_paste_retains_session();
     freerdp *instance = freerdp_new();
     assert(instance && freerdp_context_new(instance));
     context = instance->context;

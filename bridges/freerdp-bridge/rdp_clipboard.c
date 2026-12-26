@@ -68,7 +68,7 @@ static RDPPasteboard *lock_channel(CliprdrClientContext *channel) {
     RDPPasteboard *board = channel->custom;
     if (!board) return NULL;
     pthread_mutex_lock(&board->lock);
-    if (board->channel == channel) return board;
+    if (board->channel == channel && (!board->stopping || !atomic_load(board->stopping))) return board;
     pthread_mutex_unlock(&board->lock);
     return NULL;
 }

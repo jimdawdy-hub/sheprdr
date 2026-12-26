@@ -330,8 +330,9 @@ final class RDPDesktopSession: RDPClipboardSession {
     func setAudioEnabled(_ enabled: Bool) { handle?.audio.setEnabled(enabled) }
 
     func disconnect() {
+        // A suspended paste can retain the handle until after disconnect returns.
+        if let handle { sheprdr_rdp_begin_stop(handle.pointer) }
         setAudioEnabled(false)
-        setClipboardActive(false)
         loginForTrustRetry = nil
         handle = nil
     }

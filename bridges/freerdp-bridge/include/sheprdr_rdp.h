@@ -56,6 +56,9 @@ typedef struct {
 
 // Start copies the options and connects on a transport worker.
 SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options);
+// Revoke queued input and clipboard access without waiting for the worker.
+// The owner must still call Stop or Destroy off the UI thread.
+void sheprdr_rdp_begin_stop(SheprdrRDPSession *session);
 // Stop cancels the worker and waits for teardown. Call it off the UI
 // thread. The owner serializes Stop and Destroy.
 void sheprdr_rdp_stop(SheprdrRDPSession *session);

@@ -5,12 +5,14 @@
 
 #include <freerdp/client/cliprdr.h>
 #include <pthread.h>
+#include <stdatomic.h>
 
 // Registered PNG format IDs vary by peer. Use one local ID in both directions.
 #define RDP_CLIPBOARD_PNG SHEPRDR_RDP_CLIPBOARD_PNG
 
 typedef struct {
     pthread_mutex_t lock;
+    const atomic_bool *stopping; // Owned by the session until all callbacks finish.
     CliprdrClientContext *channel;
     BYTE *data, *png;  // UTF-16LE text, or a DIB paired with its PNG
     UINT32 size, png_size;
