@@ -939,6 +939,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         if let connection {
             attach(connection, profile: tile)
+            if credentials.password == nil, recovery[tile.id] == nil {
+                let username = credentials.username
+                recovery[tile.id] = Recovery(profile: tile) { [weak self, weak card] in
+                    guard let card else { return }
+                    self?.startRDP(card.tile, in: card, credentials: (username, nil))
+                }
+            }
             card.showConnecting()
         } else {
             sessions[tile.id] = nil

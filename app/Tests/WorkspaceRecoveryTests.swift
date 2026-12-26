@@ -116,5 +116,47 @@ extension NativeWorkspaceShellTests {
             #expect(attempts == [cards[2].tile.id])
         }
     }
+
+    @Test func refusedRDPBacksOffOnlyForReusableLogins() async throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        var address = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        address.sin_len = UInt8(length)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
+            }
+        }
+        try #require(bound)
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.host = "127.0.0.1"
+            profile.port = Int(UInt16(bigEndian: address.sin_port))
+            profile.username = ""
+            try store.save(profile: profile)
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.host == "127.0.0.1" })
+            shell.startRDP(card.tile, in: card, credentials: ("test", "one-connection-only"))
+            for _ in 0..<400 where card.primary.title != "Reconnect" { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(card.primary.title == "Reconnect")
+            shell.startRDP(card.tile, in: card, credentials: (nil, nil))
+            for _ in 0..<400 where !card.status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(card.status.stringValue.contains("2s"))
+            for _ in 0..<500 where !card.status.stringValue.contains("4s") { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(card.status.stringValue.contains("4s"))
+            #expect(card.primary.title == "Cancel")
+            if card.primary.title == "Cancel" { card.primary.performClick(nil) }
+            #expect(card.primary.title == "Connect" && NSApp.modalWindow == nil)
+        }
+    }
 }
 #endif
