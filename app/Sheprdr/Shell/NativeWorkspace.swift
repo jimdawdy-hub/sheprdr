@@ -233,6 +233,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) { sidebar.refreshIdentity() }
     func windowDidResignKey(_ notification: Notification) { clearInput() }
+    func windowWillMiniaturize(_ notification: Notification) { clearInput() }
     func applicationDidResignActive(_ notification: Notification) { clearInput() }
 
     @objc private func toggleSidebar() {
@@ -522,7 +523,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             splitPair = visible.map(\.tile.id)
         }
         grid.show(visible, mode: layoutMode)
-        if let target = router.target, card(target.id)?.window == nil { clearInput() }
+        if let target = router.target, card(target.id)?.window == nil || !broadcastIsCurrent { clearInput() }
         empty.isHidden = !visible.isEmpty
         if visible.isEmpty {
             if count > 0 && offlineCollapsed { empty.stringValue = "Expand Offline below to see your desktops." }
@@ -768,6 +769,15 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return commands
     }
 
+    private func canBroadcast(to target: DesktopInputTarget) -> Bool {
+        guard let session = sessions[target.id], session.target == target, session.status == .ready,
+              let video = card(target.id)?.video, video.window === window, video.hasFrame,
+              !video.isHiddenOrHasHiddenAncestor else { return false }
+        return !video.visibleRect.intersection(video.bounds).isEmpty
+    }
+
+    private var broadcastIsCurrent: Bool { broadcast.allSatisfy { canBroadcast(to: $0) } }
+
     @objc private func chooseBroadcast() {
         guard let window, window.attachedSheet == nil else { return }
         clearInput()
@@ -781,6 +791,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             select(first.id)
             guard router.target == first else { return }
             broadcast = targets
+            for target in targets { card(target.id)?.broadcasting = true }
             banner.title = "BROADCASTING INPUT TO \(targets.count) DESKTOPS — PRESS ESC OR CLICK TO STOP"
             bannerHeight.constant = 36
             banner.isHidden = false
@@ -881,7 +892,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if router.target != nil { clearInput() }
             return false
         }
-        if !broadcast.isEmpty, event.keyCode == 53, event.type == .keyDown {
+        if !broadcast.isEmpty, !broadcastIsCurrent || (event.keyCode == 53 && event.type == .keyDown) {
             clearInput()
             return true
         }
@@ -942,6 +953,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         cancelPaste()
         apply(router.deactivate())
         if !broadcast.isEmpty {
+            for target in broadcast { card(target.id)?.broadcasting = false }
             broadcast.removeAll()
             banner.isHidden = true
             bannerHeight.constant = 0
@@ -1010,6 +1022,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func select(_ id: String, reveal: Bool = true) {
         guard let card = card(id) else { return }
+        if !broadcast.isEmpty && !card.broadcasting { clearInput() }
         if offlineCollapsed, sidebar.states[id] == nil, detached[id] == nil { toggleOffline() }
         if layoutMode == .split, detached[id] == nil, splitPins.count == 2, !splitPins.contains(id) {
             let available = orderedCards.map(\.tile.id)
@@ -1120,6 +1133,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func attach(_ session: any NativeDesktopSession, profile: WorkspaceConfig.Tile,
                 reconnect: (@MainActor () -> Void)? = nil) {
+        if card(profile.id)?.broadcasting == true { clearInput() }
         if connectionProfiles[profile.id] == nil, let pending = connecting.removeValue(forKey: profile.id) {
             pending.cancel()
             recovery[profile.id] = nil
@@ -1162,7 +1176,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func disconnect(_ id: String) {
-        if router.target?.id == id { clearInput() }
+        if router.target?.id == id || card(id)?.broadcasting == true { clearInput() }
         recovery[id] = nil
         connecting.removeValue(forKey: id)?.cancel()
         sessions.removeValue(forKey: id)?.disconnect()
@@ -1197,6 +1211,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func refreshFrames() {
+        if !broadcastIsCurrent { clearInput() }
         let now = uptime()
         var interval = 0.25
         for card in cards {

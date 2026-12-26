@@ -94,5 +94,43 @@ extension NativeWorkspaceShellTests {
             }
         }
     }
+
+    @Test(arguments: ["window", "app", "sleep", "minimize", "disconnect", "replace", "zoom", "focus", "hidden", "failed"])
+    func broadcastStopsAndReleasesEveryMarkedTileWhenItsScopeEnds(_ reason: String) async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let cards = try broadcastCards(window)
+            let peers = try cards.map { try attachReady($0, to: window) }
+            try await chooseBroadcast([cards[0], cards[2]], in: window)
+            let banner = try #require(buttons(Self.broadcastWarning, in: window).first)
+            #expect(cards.map(\.broadcasting) == [true, false, true])
+            #expect(cards[0].layer?.borderWidth == 3 && cards[2].layer?.borderWidth == 3)
+            #expect(try pressKey(0, "a", in: window))
+            var replacement: ReadySession?
+            switch reason {
+            case "window": shell.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: window))
+            case "app": shell.applicationDidResignActive(Notification(name: NSApplication.didResignActiveNotification))
+            case "sleep": shell.workspaceEvents.post(name: NSWorkspace.willSleepNotification, object: nil)
+            case "minimize":
+                (shell as NSWindowDelegate).windowWillMiniaturize?(Notification(name: NSWindow.willMiniaturizeNotification, object: window))
+            case "disconnect": cards[2].primary.performClick(nil)
+            case "replace": replacement = try attachReady(cards[2], to: window, generation: 2)
+            case "zoom": cards[0].zoomButton.performClick(nil)
+            case "focus": cards[1].focusButton.performClick(nil)
+            case "hidden":
+                cards[2].isHidden = true
+                shell.frames?.fire()
+            default:
+                peers[2].status = .failed("Lost connection")
+                _ = try pressKey(1, "s", in: window)
+            }
+            #expect(banner.isHidden)
+            #expect(cards.map(\.broadcasting) == [false, false, false])
+            #expect(peers[0].keys == ["0:down", "0:up"])
+            #expect(peers[2].keys == peers[0].keys)
+            #expect(peers[1].keys.isEmpty)
+            #expect(replacement?.keys.isEmpty ?? true)
+        }
+    }
 }
 #endif
