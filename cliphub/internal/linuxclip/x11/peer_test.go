@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -65,8 +66,7 @@ func peerPath(t *testing.T) string {
 func startDisplay(t *testing.T) string {
 	t.Helper()
 	if d := os.Getenv("SHEPRDR_X11_TEST_DISPLAY"); d != "" {
-		// clear any leftover ownership from a previous test
-		clearClipboard(t, d)
+		// Each test tears down its own peers. Other clients may share this server.
 		return d
 	}
 	xvfb, err := exec.LookPath("Xvfb")
@@ -110,30 +110,13 @@ func startDisplay(t *testing.T) string {
 	return ""
 }
 
-// clearClipboard drops CLIPBOARD ownership on disp using a short-lived
-// peer process (no peer owns it: exit drops ownership automatically).
-func clearClipboard(t *testing.T, disp string) {
-	t.Helper()
-	peer := peerPath(t)
-	cmd := exec.Command(peer, "-d", disp, "read")
-	cmd.Run() // any output irrelevant; peer exit releases nothing it owns
-	// A previous test's peer might still own it; kill stray peers.
-	exec.Command("pkill", "-f", "xclippeer -d "+disp).Run()
-	time.Sleep(50 * time.Millisecond)
-}
-
 type peerProc struct {
 	t    *testing.T
 	cmd  *exec.Cmd
-	in   io_WriteCloser
+	in   io.WriteCloser
 	out  *bufio.Scanner
 	mu   sync.Mutex
 	reqs []string
-}
-
-type io_WriteCloser interface {
-	Write([]byte) (int, error)
-	Close() error
 }
 
 // startPeer launches `xclippeer own`, waits for OWNED, and streams REQ
@@ -156,7 +139,7 @@ func startPeer(t *testing.T, disp string, args ...string) *peerProc {
 		t.Fatal(err)
 	}
 	p := &peerProc{t: t, cmd: cmd, in: stdin, out: bufio.NewScanner(stdout)}
-	if !p.waitLine("OWNED", 5*time.Second) {
+	if !p.waitLine(stdout, "OWNED", 5*time.Second) {
 		p.kill()
 		t.Fatalf("peer never reported OWNED: stderr=%s", stderr.String())
 	}
@@ -174,13 +157,15 @@ func startPeer(t *testing.T, disp string, args ...string) *peerProc {
 	return p
 }
 
-func (p *peerProc) waitLine(want string, d time.Duration) bool {
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) && p.out.Scan() {
+func (p *peerProc) waitLine(stdout io.Closer, want string, d time.Duration) bool {
+	// A silent peer can block Scan indefinitely. Closing its pipe interrupts the read.
+	timer := time.AfterFunc(d, func() { stdout.Close() })
+	for p.out.Scan() {
 		if p.out.Text() == want {
-			return true
+			return timer.Stop()
 		}
 	}
+	timer.Stop()
 	return false
 }
 
@@ -278,6 +263,49 @@ func expectNoChange(t *testing.T, c *Clipboard, d time.Duration, what string) {
 }
 
 // --- tests ---
+
+func TestInjectedDisplayLeavesOtherClientsAlone(t *testing.T) {
+	// Catch both the old read probe and a broad process kill without accessing X.
+	dir := t.TempDir()
+	original := peerPath(t)
+	t.Cleanup(func() { peerBin = original })
+	peerBin = filepath.Join(dir, "xclippeer")
+	t.Setenv("PATH", dir)
+	t.Setenv("SHEPRDR_X11_TEST_DISPLAY", ":9")
+	for _, name := range []string{"xclippeer", "pkill"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n: > \"$0.called\"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := startDisplay(t); got != ":9" {
+		t.Fatalf("display = %q, want :9", got)
+	}
+	for _, name := range []string{"xclippeer", "pkill"} {
+		if _, err := os.Stat(filepath.Join(dir, name+".called")); !os.IsNotExist(err) {
+			t.Errorf("selecting the display must not invoke %s: %v", name, err)
+		}
+	}
+}
+
+func TestPeerReadinessTimeoutWithSilentPipe(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	p := peerProc{out: bufio.NewScanner(r)}
+	done := make(chan bool, 1)
+	go func() { done <- p.waitLine(r, "OWNED", 20*time.Millisecond) }()
+	select {
+	case ready := <-done:
+		if ready {
+			t.Fatal("silent peer reported ready")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("readiness check stayed blocked on the open pipe after its deadline")
+	}
+}
 
 func TestExternalChangeReceived(t *testing.T) {
 	disp := startDisplay(t)
