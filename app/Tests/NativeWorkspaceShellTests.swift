@@ -17,6 +17,10 @@ struct NativeWorkspaceShellTests {
         var presentations = 0
         var revision: UInt64 = 1
         var revisionReads = 0
+        var resizes: [CGSize] = []
+        func requestResize(width: Int, height: Int) {
+            resizes.append(CGSize(width: width, height: height))
+        }
         var frameRevision: UInt64 {
             revisionReads += 1
             return revision

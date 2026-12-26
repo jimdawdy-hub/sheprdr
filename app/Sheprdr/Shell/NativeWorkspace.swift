@@ -1067,10 +1067,18 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .ready:
                 let id = card.tile.id
                 guard var display = presentation[id] else { continue }
+                let visible = card.video?.isVisibleForPresentation == true
                 let present = display.shouldPresent(revision: session.frameRevision,
-                    visible: card.video?.isVisibleForPresentation == true, thumbnail: card.isThumbnail,
+                    visible: visible, thumbnail: card.isThumbnail,
                     streaming: session.target.transport == .moonlight, now: now)
                 card.showReady(session, present: present)
+                if session.target.transport == .rdp && card.tile.dynamicResolution != false {
+                    let enlarged = zoomed == id || detached[id] != nil || (layoutMode == .hero && !card.isThumbnail)
+                    let pixels = visible && enlarged ? card.video.map { $0.convertToBacking($0.bounds).size } : nil
+                    if let size = display.resize(for: pixels, now: now) {
+                        session.requestResize(width: Int(size.width), height: Int(size.height))
+                    }
+                }
                 interval = min(interval, display.interval(now: now))
                 presentation[id] = display
             case .disconnected, .failed, .signInRequired:
