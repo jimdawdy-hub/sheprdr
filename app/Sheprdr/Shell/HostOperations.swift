@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 
 enum HostOperationError: String, LocalizedError {
+    case invalidTarget = "Enter an SSH alias or user@host destination."
     case commandFailed = "The host command failed. Check SSH access and host trust."
     case timedOut = "The host command timed out."
     case invalidMAC = "Enter a valid Wake-on-LAN MAC address."
@@ -10,8 +11,32 @@ enum HostOperationError: String, LocalizedError {
     var errorDescription: String? { rawValue }
 }
 
+enum HostService: Sendable {
+    case xrdp, sunshine
+
+    fileprivate var restartCommand: String {
+        switch self {
+        case .xrdp: return "sudo -n systemctl restart xrdp"
+        case .sunshine: return "systemctl --user restart sunshine"
+        }
+    }
+}
+
 struct HostOperations: Sendable {
+    var ssh = URL(fileURLWithPath: "/usr/bin/ssh")
     var sendWake: @Sendable (Data) throws -> Void = { try broadcast($0) }
+
+    private static let batchOptions = [
+        "BatchMode=yes", "StrictHostKeyChecking=yes", "ControlMaster=no", "ControlPath=none",
+        "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no",
+        "ConnectTimeout=5", "ConnectionAttempts=1", "ServerAliveInterval=5", "ServerAliveCountMax=2",
+    ].flatMap { ["-o", $0] }
+
+    func restart(_ service: HostService, target: String) async throws {
+        guard WorkspaceConfig.isSSHTarget(target) else { throw HostOperationError.invalidTarget }
+        let arguments = ["-T", "-n"] + Self.batchOptions + ["--", target, service.restartCommand]
+        try await HostCommand.run(ssh, arguments: arguments, timeout: .seconds(15))
+    }
 
     static func isUploadDirectory(_ value: String) -> Bool {
         guard value.utf8.count < 4096,

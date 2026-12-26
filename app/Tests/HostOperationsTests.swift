@@ -78,3 +78,25 @@ func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool
     for _ in 0..<50 where kill(pids[1], 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
     for pid in pids { #expect(kill(pid, 0) == -1 && errno == ESRCH) }
 }
+
+@Test func hostOperationsRestartsOnlyTheSelectedServiceUsingTrustedBatchSSH() async throws {
+    let fixture = try HostFixture(#"printf '%s\n' "$@" > "$0.record""#)
+    defer { fixture.remove() }
+    let operations = HostOperations(ssh: fixture.executable)
+    await #expect(throws: HostOperationError.invalidTarget) {
+        try await operations.restart(.xrdp, target: "-oProxyCommand=bad")
+    }
+    #expect(!FileManager.default.fileExists(atPath: fixture.record.path))
+    for (service, command) in [(HostService.xrdp, "sudo -n systemctl restart xrdp"),
+                               (.sunshine, "systemctl --user restart sunshine")] {
+        try await operations.restart(service, target: "test@host")
+        let saved = try String(contentsOf: fixture.record, encoding: .utf8)
+        let arguments = saved.split(separator: "\n").map(String.init)
+        #expect(Array(arguments.suffix(3)) == ["--", "test@host", command])
+        #expect(arguments.contains("-T"))
+        for option in ["BatchMode=yes", "StrictHostKeyChecking=yes", "ConnectTimeout=5", "ForwardAgent=no",
+                       "ControlPath=none", "ClearAllForwardings=yes", "PermitLocalCommand=no"] {
+            #expect(arguments.contains(option))
+        }
+    }
+}
