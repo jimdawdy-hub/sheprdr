@@ -83,6 +83,33 @@ func diagnosticsReapPingBeforeQuitOrCancellationReturns(quit: Bool) async throws
     #expect(kill(pids[1], 0) == -1 && errno == ESRCH)
 }
 
+@Test func diagnosticsTailnetKeepsItsCLIEnvironmentAndLargerOutputBudgetPrivate() async throws {
+    let fixture = try HostFixture(#"""
+    if [ "$#" -eq 0 ]; then
+        [ -z "$TAILSCALE_BE_CLI" ] && [ -z "$SHEPRDR_CONFIG" ] && [ "$PATH" = /usr/bin:/bin:/usr/sbin:/sbin ] || exit 2
+        count=1
+    else
+        [ "$#" -eq 2 ] && [ "$1" = status ] && [ "$2" = --json ] && [ "$TAILSCALE_BE_CLI" = 1 ] || exit 3
+        count=1024
+    fi
+    if [ -f "$0.record" ]; then printf x; fi
+    exec /bin/dd if=/dev/zero bs=8192 count="$count"
+    """#)
+    defer { fixture.remove() }
+    let center = NotificationCenter()
+    let status = try await DiscoveryTailnet.status(executable: fixture.executable, notifications: center)
+    #expect(status.count == 8 * 1024 * 1024)
+    let ordinary = try await HostCommand.run(fixture.executable, arguments: [], timeout: .seconds(5))
+    #expect(ordinary.count == 8192)
+    try Data().write(to: fixture.record)
+    await #expect(throws: DiscoveryError.tailnetUnavailable) {
+        _ = try await DiscoveryTailnet.status(executable: fixture.executable, notifications: center)
+    }
+    await #expect(throws: HostOperationError.commandFailed) {
+        _ = try await HostCommand.run(fixture.executable, arguments: [], timeout: .seconds(5))
+    }
+}
+
 @Test(arguments: [true, false])
 func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool) async throws {
     let fixture = try HostFixture("""
