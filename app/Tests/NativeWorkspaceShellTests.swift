@@ -482,6 +482,45 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func statusGroupsFeedTheOfflineDrawerSidebarAndNumberedCommands() async throws {
+        try await withWorkspace { window in
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let sidebar = try #require(root.subviews.compactMap { $0 as? WorkspaceSidebar }.first)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let waiting = try attachReady(cards[1], to: window)
+            waiting.status = .connecting
+            let active = try attachReady(cards[2], to: window)
+            try await Task.sleep(for: .milliseconds(150))
+            root.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            #expect(cards[2].frame.origin == .zero)
+            #expect(cards[1].frame.minY < cards[0].frame.minY)
+            #expect(sidebar.states["vm104"] == "Connecting")
+            #expect(sidebar.states["omarchy"] == "Connected")
+            let host = try #require(buttons(cards[2].tile.label, in: window).first)
+            host.performClick(nil)
+            #expect(root.focusedGuest?() == active.target)
+            let drawer = try #require(buttons("Offline (1)", in: window).first)
+            drawer.performClick(nil)
+            #expect(cards[0].window == nil && cards[1].window === window && cards[2].window === window)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 1"))
+            #expect(root.focusedGuest?() == active.target)
+            active.status = .failed("Host unreachable")
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(root.focusedGuest?() == nil)
+            #expect(cards[2].window == nil && cards[1].window === window)
+            #expect(drawer.title == "Offline (2)")
+            drawer.performClick(nil)
+            #expect(cards.allSatisfy { $0.window === window })
+            cards[1].primary.performClick(nil)
+            #expect(drawer.title == "Offline (3)")
+            #expect(waiting.disconnected)
+            #expect(!buttons("Connect", in: window).filter { $0.identifier?.rawValue == "vm104" }.isEmpty)
+        }
+    }
+
     @Test func rejectedRDPLoginOffersFreshSignIn() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView)

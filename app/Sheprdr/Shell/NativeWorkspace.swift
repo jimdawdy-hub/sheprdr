@@ -8,6 +8,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let defaults: UserDefaults
     private var config: WorkspaceConfig
     private let grid = NativeGuestGrid()
+    private lazy var offlineBar = NSButton(title: "Offline", target: self, action: #selector(toggleOffline))
+    private var offlineCollapsed = false
     private var layoutMode = GuestGridLayout.Mode.grid
     private lazy var layoutControl = NSSegmentedControl(labels: GuestGridLayout.Mode.allCases.map(\.rawValue),
         trackingMode: .selectOne, target: self, action: #selector(changeLayout(_:)))
@@ -74,7 +76,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let content = workspaceContent()
         window.contentView = content
         divider.boxType = .separator
-        for view in [sidebar, divider, grid, empty] as [NSView] {
+        offlineBar.bezelStyle = .accessoryBarAction
+        offlineBar.imagePosition = .imageLeading
+        offlineBar.alignment = .left
+        for view in [sidebar, divider, grid, empty, offlineBar] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -89,7 +94,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             divider.widthAnchor.constraint(equalToConstant: 1),
             grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
             grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
-            grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+            grid.bottomAnchor.constraint(equalTo: offlineBar.topAnchor, constant: -4),
+            offlineBar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -4),
+            offlineBar.leadingAnchor.constraint(equalTo: grid.leadingAnchor),
+            offlineBar.trailingAnchor.constraint(equalTo: grid.trailingAnchor),
             empty.centerXAnchor.constraint(equalTo: grid.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: grid.centerYAnchor)
         ])
@@ -121,6 +129,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.addTitlebarAccessoryViewController(detach)
         updateSidebarLayout()
         sidebar.onBeginAddressEditing = { [weak self] in self?.clearInput() }
+        sidebar.onHost = { [weak self] in self?.select($0) }
         sidebar.onOpenWorkspace = { [weak self] in self?.openWorkspace($0) }
         sidebar.onSaveWorkspace = { [weak self] in self?.saveWorkspace() }
         sidebar.onDeleteWorkspace = { [weak self] in self?.updateWorkspace($0, members: nil) }
@@ -343,14 +352,49 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func focusNumber(_ item: NSMenuItem) {
-        let visible = cards.filter { !removed.contains($0.tile.id) }
+        let visible = orderedCards
         guard visible.indices.contains(item.tag) else { return }
         select(visible[item.tag].tile.id)
     }
 
+    @objc private func toggleOffline() {
+        offlineCollapsed.toggle()
+        layoutGrid()
+    }
+
+    private func updateState(_ id: String, _ status: NativeDesktopStatus) {
+        let state: String?
+        switch status {
+        case .ready: state = "Connected"
+        case .connecting, .needsCertificateTrust: state = "Connecting"
+        default: state = nil
+        }
+        guard sidebar.states[id] != state else { return }
+        sidebar.states[id] = state
+        layoutGrid()
+        renderRoster()
+    }
+
+    private var orderedCards: [NativeTileCard] {
+        func rank(_ card: NativeTileCard) -> Int {
+            guard let state = sidebar.states[card.tile.id] else { return 2 }
+            return state == "Connected" ? 0 : 1
+        }
+        return cards.filter {
+            !removed.contains($0.tile.id) && (!offlineCollapsed || rank($0) < 2 || detached[$0.tile.id] != nil)
+        }.sorted { rank($0) < rank($1) }
+    }
+
     private func layoutGrid() {
-        var visible = cards.filter {
-            !removed.contains($0.tile.id) && detached[$0.tile.id] == nil && (zoomed == nil || $0.tile.id == zoomed)
+        let count = cards.filter {
+            !removed.contains($0.tile.id) && detached[$0.tile.id] == nil && sidebar.states[$0.tile.id] == nil
+        }.count
+        offlineBar.isHidden = count == 0
+        offlineBar.title = "Offline (\(count))"
+        offlineBar.image = NSImage(systemSymbolName: offlineCollapsed ? "chevron.right" : "chevron.down",
+                                   accessibilityDescription: nil)
+        var visible = orderedCards.filter {
+            detached[$0.tile.id] == nil && (zoomed == nil || $0.tile.id == zoomed)
         }
         if layoutMode != .grid, let index = visible.firstIndex(where: { $0.tile.id == selected }) {
             let active = visible.remove(at: index)
@@ -682,6 +726,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         connecting.removeValue(forKey: id)?.cancel()
         sessions.removeValue(forKey: id)?.disconnect()
         connectionProfiles.removeValue(forKey: id)
+        updateState(id, .disconnected)
         configureClipboard()
         if let card = cards.first(where: { $0.tile.id == id }) {
             card.hideTrustRequest()
@@ -699,6 +744,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for card in cards {
             guard let session = sessions[card.tile.id] else { continue }
             let status = session.status
+            updateState(card.tile.id, status)
             switch status {
             case .needsCertificateTrust:
                 if let profile = connectionProfiles[card.tile.id] { card.showTrustRequest(for: profile) }
