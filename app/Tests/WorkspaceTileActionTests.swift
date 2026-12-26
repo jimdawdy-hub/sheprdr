@@ -232,5 +232,26 @@ extension NativeWorkspaceShellTests {
             #expect(!notices.contains("RDP sign-in failed."))
         }
     }
+
+    @Test func consecutiveZoomedSplitJumpsKeepTheLastDesktopOnReturn() async throws {
+        try await withWorkspace { window in
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let sessions = try cards.map { try attachReady($0, to: window) }
+            try perform("Pin for Split", on: cards[0])
+            try perform("Pin for Split", on: cards[1])
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "2-Up Split"))
+            cards[0].zoomButton.performClick(nil)
+            for index in [2, 1] {
+                menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop \(index + 1)"))
+                try #require(cards[index].window === window && root.focusedGuest?() == sessions[index].target)
+            }
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Overview / Zoom"))
+            #expect(cards[0].window === window && cards[1].window === window && cards[2].window == nil)
+            #expect(root.focusedGuest?() == sessions[1].target)
+        }
+    }
 }
 #endif

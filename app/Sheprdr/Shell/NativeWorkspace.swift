@@ -833,9 +833,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func select(_ id: String, reveal: Bool = true) {
         guard let card = card(id) else { return }
         if offlineCollapsed, sidebar.states[id] == nil, detached[id] == nil { toggleOffline() }
-        if layoutMode == .split, detached[id] == nil,
-           splitPins.count == 2, splitPins == splitPair, !splitPins.contains(id) {
-            splitPins[1] = id
+        if layoutMode == .split, detached[id] == nil, splitPins.count == 2, !splitPins.contains(id) {
+            let available = orderedCards.map(\.tile.id)
+            if splitPins.allSatisfy({ detached[$0] == nil && available.contains($0) }) { splitPins[1] = id }
         }
         selected = id
         if zoomed != nil && detached[id] == nil { zoomed = id }
