@@ -165,7 +165,7 @@ final class CotalWatch {
     private func unavailable(_ issue: CotalRoster.Issue) {
         lastIssue = issue
         onUnavailable()
-        guard started else { return }
+        guard started, child == nil, retry == nil else { return }
         let delay = nextDelay
         nextDelay = min(delay * 2, 8)
         retry = Task { [weak self] in

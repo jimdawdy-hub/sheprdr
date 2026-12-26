@@ -120,6 +120,40 @@ struct CotalChildTests {
         for pid in pids { #expect(kill(pid, 0) == -1 && errno == ESRCH) }
     }
 
+    @Test func restartingDuringAnUnavailableCallbackKeepsTheReplacementOwned() async throws {
+        let file = try observer("""
+        if [ ! -f "$0.ready" ]; then : > "$0.ready"; exit 23; fi
+        echo $$
+        exec /bin/sleep 12
+        """)
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: file.appendingPathExtension("ready"))
+        }
+        var output = Data()
+        weak var active: CotalWatch?
+        let watch = CotalWatch(executable: file, space: "main", onOutput: { output.append($0) }, onUnavailable: {
+            active?.stop()
+            active?.start()
+        })
+        active = watch
+        watch.start()
+        defer { watch.stop() }
+        for _ in 0..<150 where !output.contains(10) { try await Task.sleep(for: .milliseconds(20)) }
+        let pid = try #require(Int32(String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines)))
+        defer {
+            var info = siginfo_t()
+            if pid > 1, getpgid(pid) == pid, waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) == 0 {
+                kill(pid, SIGKILL)
+                waitpid(pid, nil, 0)
+            }
+        }
+        try await Task.sleep(for: .milliseconds(1500))
+        watch.stop()
+        #expect(String(decoding: output, as: UTF8.self) == "\(pid)\n")
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    }
+
     @Test(arguments: ["exit 23", "exec 1>&-\n/bin/sleep 0.02\nexit 23"])
     func realExitAndMissingExecutableReachTheRosterAsDistinctFailures(script: String) async throws {
         let file = try observer(script)
