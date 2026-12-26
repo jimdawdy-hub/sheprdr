@@ -266,6 +266,38 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func popOutAndCloseReturnTheSameDesktopToItsGrid() async throws {
+        try await withWorkspace { window in
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let content = try #require(window.contentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 2"))
+            let item = menu.indexOfItem(withTitle: "Pop Out / Snap Back")
+            let tools = window.titlebarAccessoryViewControllers.compactMap { $0.view as? NSButton }
+            let button = tools.first { $0.accessibilityLabel() == "Pop Out / Snap Back" }
+            #expect(button != nil)
+            #expect(item >= 0)
+            guard item >= 0 else { return }
+            #expect(menu.items[item].keyEquivalent == "p")
+            #expect(menu.items[item].keyEquivalentModifierMask == [.control, .command])
+            for useClose in [true, false] {
+                menu.performActionForItem(at: item)
+                let detached = try #require(cards[1].window)
+                try #require(detached !== window)
+                #expect(detached.styleMask.contains(.resizable) && detached.isVisible)
+                #expect(detached.title == cards[1].tile.label)
+                #expect(cards[0].window === window && cards[2].window === window)
+                detached.setContentSize(NSSize(width: 880, height: 580))
+                detached.contentView?.layoutSubtreeIfNeeded()
+                #expect(cards[1].frame.size == NSSize(width: 880, height: 580))
+                if useClose { detached.close() } else { button?.performClick(nil) }
+                #expect(!detached.isVisible)
+                #expect(cards[1].superview === grid.documentView)
+            }
+        }
+    }
+
     @Test func rejectedRDPLoginOffersFreshSignIn() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView)

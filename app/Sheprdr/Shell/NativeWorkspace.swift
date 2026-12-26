@@ -31,6 +31,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var zoomed: String?
     private var generation: UInt64 = 0
     private var window: NSWindow?
+    private var detached: [String: NSWindow] = [:]
     private var frames: Timer?
     private var nextFrameSample: TimeInterval? =
         ProcessInfo.processInfo.environment["SHEPRDR_FRAME_STATS"] == "1" ? 0 : nil
@@ -110,6 +111,16 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         layoutControl.selectedSegment = 0
         layouts.view = layoutControl
         window.addTitlebarAccessoryViewController(layouts)
+        let popOut = NSButton(image: NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: nil)!,
+                              target: self, action: #selector(popOutSelection))
+        popOut.setAccessibilityLabel("Pop Out / Snap Back")
+        popOut.toolTip = "Pop Out / Snap Back"
+        popOut.bezelStyle = .accessoryBarAction
+        popOut.frame.size = NSSize(width: 34, height: 24)
+        let detach = NSTitlebarAccessoryViewController()
+        detach.layoutAttribute = .trailing
+        detach.view = popOut
+        window.addTitlebarAccessoryViewController(detach)
         updateSidebarLayout()
         sidebar.onBeginAddressEditing = { [weak self] in self?.clearInput() }
         sidebar.wireAddress(target: self, action: #selector(addVM))
@@ -242,6 +253,34 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         layoutGrid()
     }
 
+    @objc private func popOutSelection() {
+        guard let id = selected,
+              let card = card(id) else { return }
+        if let other = detached[id] {
+            other.close()
+            return
+        }
+        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 620),
+                             styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        other.title = card.tile.label
+        other.isReleasedWhenClosed = false
+        other.delegate = self
+        other.minSize = NSSize(width: 320, height: 220)
+        detached[id] = other
+        layoutGrid()
+        other.contentView = card
+        other.center()
+        other.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow,
+              let id = detached.first(where: { $0.value === closing })?.key else { return }
+        detached[id] = nil
+        closing.contentView = nil
+        layoutGrid()
+    }
+
     @objc private func focusNumber(_ item: NSMenuItem) {
         let visible = cards.filter { !removed.contains($0.tile.id) }
         guard visible.indices.contains(item.tag) else { return }
@@ -249,7 +288,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func layoutGrid() {
-        var visible = cards.filter { !removed.contains($0.tile.id) && (zoomed == nil || $0.tile.id == zoomed) }
+        var visible = cards.filter {
+            !removed.contains($0.tile.id) && detached[$0.tile.id] == nil && (zoomed == nil || $0.tile.id == zoomed)
+        }
         if layoutMode != .grid, let index = visible.firstIndex(where: { $0.tile.id == selected }) {
             let active = visible.remove(at: index)
             visible.insert(active, at: 0)
@@ -777,6 +818,9 @@ extension NativeWorkspace {
             item.tag = index
             item.target = self
         }
+        let popOut = view.addItem(withTitle: "Pop Out / Snap Back", action: #selector(popOutSelection), keyEquivalent: "p")
+        popOut.target = self
+        popOut.keyEquivalentModifierMask = [.control, .command]
         view.addItem(.separator())
         for number in 1...9 {
             let item = view.addItem(withTitle: "Focus Desktop \(number)", action: #selector(focusNumber(_:)),
