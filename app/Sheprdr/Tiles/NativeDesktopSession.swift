@@ -41,11 +41,16 @@ enum NativeDesktopStatus: Equatable {
 protocol NativeDesktopSession: AnyObject {
     var target: DesktopInputTarget { get }
     var status: NativeDesktopStatus { get }
+    var allowsAutomaticReconnect: Bool { get }
     func present(in view: NativeGuestView)
     func paste(_ text: GuestPasteText, terminal: Bool) async throws
     func key(_ code: UInt16, down: Bool, repeated: Bool)
     func pointer(_ event: GuestPointerEvent)
     func synchronizeKeys(capsLock: Bool)
     func disconnect()
+}
+
+extension NativeDesktopSession {
+    var allowsAutomaticReconnect: Bool { false }
 }
 #endif

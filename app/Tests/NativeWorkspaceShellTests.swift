@@ -8,6 +8,7 @@ struct NativeWorkspaceShellTests {
     final class ReadySession: NativeDesktopSession {
         let target: DesktopInputTarget
         var status = NativeDesktopStatus.ready
+        var allowsAutomaticReconnect = false
         var keys: [String] = []
         init(id: String = "test", generation: UInt64 = 1) {
             target = DesktopInputTarget(id: id, generation: generation, transport: .rdp)

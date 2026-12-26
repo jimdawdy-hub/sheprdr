@@ -30,6 +30,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var cards: [NativeTileCard] = []
     private var sessions: [String: any NativeDesktopSession] = [:]
     private var connecting: [String: Task<Void, Never>] = [:]
+    private struct Recovery {
+        let restart: @MainActor () -> Void
+        var schedule = ReconnectSchedule()
+    }
+    private var recovery: [String: Recovery] = [:]
     private var selected: String?
     private var zoomed: String?
     private var splitPins: [String] = []
@@ -937,7 +942,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    func attach(_ session: any NativeDesktopSession, profile: WorkspaceConfig.Tile) {
+    func attach(_ session: any NativeDesktopSession, profile: WorkspaceConfig.Tile,
+                reconnect: (@MainActor () -> Void)? = nil) {
+        if let reconnect { recovery[profile.id] = Recovery(restart: reconnect) }
         connectionProfiles[profile.id] = profile
         sessions[profile.id] = session
     }
@@ -961,6 +968,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func disconnect(_ id: String) {
         if router.target?.id == id { clearInput() }
+        recovery[id] = nil
         connecting.removeValue(forKey: id)?.cancel()
         sessions.removeValue(forKey: id)?.disconnect()
         connectionProfiles.removeValue(forKey: id)
@@ -993,7 +1001,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 card.showReady(session)
             case .disconnected, .failed, .signInRequired:
                 if router.target == session.target { clearInput() }
+                let transient = session.allowsAutomaticReconnect
                 sessions.removeValue(forKey: card.tile.id)
+                session.disconnect()
                 let original = connectionProfiles.removeValue(forKey: card.tile.id)
                 if original != nil {
                     card.updateProfile(card.tile, pendingReconnect: false)
@@ -1005,6 +1015,16 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     card.showEnded(.disconnected)
                 } else {
                     card.showEnded(status)
+                }
+                let id = card.tile.id
+                if let seconds = recovery[id]?.schedule.retry(after: status, transient: transient) {
+                    card.primary.title = "Cancel"
+                    card.status.stringValue = "Retrying in \(seconds)s"
+                    connecting[id] = Task { [weak self] in
+                        do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                        self?.connecting[id] = nil
+                        self?.recovery[id]?.restart()
+                    }
                 }
             }
         }
