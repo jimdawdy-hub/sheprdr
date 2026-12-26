@@ -5,7 +5,7 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct NativeWorkspaceShellTests {
-    private final class ReadySession: NativeDesktopSession {
+    final class ReadySession: NativeDesktopSession {
         let target: DesktopInputTarget
         var status = NativeDesktopStatus.ready
         var keys: [String] = []
@@ -103,7 +103,7 @@ struct NativeWorkspaceShellTests {
         }
     }
     @discardableResult
-    private func attachReady(_ card: NativeTileCard, to window: NSWindow, generation: UInt64 = 1) throws -> ReadySession {
+    func attachReady(_ card: NativeTileCard, to window: NSWindow, generation: UInt64 = 1) throws -> ReadySession {
         let shell = try #require(window.delegate as? NativeWorkspace)
         let session = ReadySession(id: card.tile.id, generation: generation)
         let context = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
@@ -114,9 +114,8 @@ struct NativeWorkspaceShellTests {
         return session
     }
 
-    private func withWorkspace(observer: String = "/usr/bin/false",
-                               configure: (URL) throws -> Void = { _ in },
-                               _ run: @MainActor (NSWindow) async throws -> Void) async throws {
+    func withWorkspace(observer: String = "/usr/bin/false", configure: (URL) throws -> Void = { _ in },
+                       _ run: @MainActor (NSWindow) async throws -> Void) async throws {
         let app = NSApplication.shared
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("config.example.toml")
@@ -142,7 +141,7 @@ struct NativeWorkspaceShellTests {
         try await run(window)
     }
 
-    private func buttons(_ title: String, in window: NSWindow) -> [NSButton] {
+    func buttons(_ title: String, in window: NSWindow) -> [NSButton] {
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
         guard let root = window.contentView else { return [] }
         return descendants(root).compactMap { $0 as? NSButton }.filter { $0.title == title }
