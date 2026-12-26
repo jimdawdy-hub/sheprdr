@@ -237,6 +237,7 @@ extension NativeWorkspaceShellTests {
         let text = try fixture.sheetText(in: owner)
         #expect(text.contains("2 files") && text.contains("guest@synthetic") && text.contains("/srv/inbox"))
         #expect(text.lowercased().contains("existing") && text.lowercased().contains("replace"))
+        #expect(text.lowercased().contains("interrupt") && text.lowercased().contains("partial file"))
         let sheet = try #require(owner.attachedSheet)
         drop(files)
         #expect(owner.attachedSheet === sheet && fixture.record.isEmpty)

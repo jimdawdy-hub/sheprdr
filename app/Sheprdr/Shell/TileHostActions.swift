@@ -158,7 +158,8 @@ final class TileHostActions: NSObject, NSMenuItemValidation {
         }
         let directory = profile.uploadDirectory ?? WorkspaceProfile.defaultUploadDirectory
         let count = files.count == 1 ? "1 file" : "\(files.count) files"
-        let detail = "Use the existing folder \(directory). Files with matching names will be replaced."
+        let detail = "Use the existing folder \(directory). Files with matching names will be replaced. " +
+            "An interrupted upload can leave a partial file."
         confirm("Upload \(count) to \(ssh)?", detail: detail, button: "Upload") { controller in
             controller.run("Uploading 0 of \(files.count)", success: "Uploaded \(count)") { [weak card = controller.card] ops in
                 try await ops.upload(files: files, to: ssh, directory: directory) { done, total in
