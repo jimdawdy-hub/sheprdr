@@ -5,6 +5,7 @@
 #include "sheprdr_moonlight.h"
 
 #include <Limelight.h>
+#include <errno.h>
 #include <openssl/crypto.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -178,6 +179,9 @@ static void *stream_worker(void *context) {
         while (!stream->stopping && !stream->terminated) {
             pthread_cond_wait(&stream->changed, &stream->lock);
         }
+        // ENet reports an unexpected disconnect as -1. The same value from
+        // LiStartConnection can instead mean a permanent setup error.
+        if (stream->terminated && stream->status.error_code == -1) stream->status.error_code = ECONNRESET;
     } else {
         stream->status.error_code = result;
     }
