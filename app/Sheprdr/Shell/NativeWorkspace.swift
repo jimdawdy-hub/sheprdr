@@ -1516,6 +1516,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard !Task.isCancelled else { return }
                 self?.connecting[tile.id] = nil
                 self?.connectionProfiles.removeValue(forKey: tile.id)
+                self?.configureHostActions(card, connectedProfile: nil)
                 self?.configureClipboard()
                 card.updateProfile(card.tile, pendingReconnect: false)
                 let status = NativeDesktopStatus.failed(error.localizedDescription)

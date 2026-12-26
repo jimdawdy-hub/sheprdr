@@ -471,5 +471,38 @@ extension NativeWorkspaceShellTests {
             #expect(fixture.record.isEmpty)
         }
     }
+
+    @Test func workspaceHostActionsReturnIfAnEditedSunshineConnectionFailsDuringPreparation() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .moonlight })
+            let (stream, done) = AsyncStream<Void>.makeStream()
+            defer { done.finish() }
+            shell.startMoonlight(card) {
+                for await _ in stream {}
+                throw SunshineControlError.changedIdentity
+            }
+            let menu = try #require(card.makeMenu?())
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Edit Profile"))
+            let editor = try #require(NSApp.windows.first { $0.isVisible && $0.title == "VM Setup" })
+            defer { editor.close() }
+            let form = try #require(editor.contentView)
+            let address = try #require(form.setupControl("Address", as: NSTextField.self))
+            let ssh = try #require(form.setupControl("SSH target", as: NSTextField.self))
+            let save = try #require(form.setupViews.first { $0.identifier?.rawValue == "vm.save" } as? NSButton)
+            address.stringValue = "different.invalid"
+            ssh.stringValue = "guest@next"
+            save.performClick(nil)
+            try #require(card.tile.host == "different.invalid" && card.primary.title == "Cancel")
+            #expect(card.makeMenu?().item(withTitle: "Open SSH in Terminal") == nil)
+            done.finish()
+            for _ in 0..<100 where card.primary.title == "Cancel" { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(card.primary.title == "Reconnect")
+            #expect(card.makeMenu?().item(withTitle: "Open SSH in Terminal") != nil)
+        }
+    }
 }
 #endif
