@@ -160,11 +160,20 @@ final class TileHostActions: NSObject, NSMenuItemValidation {
         let count = files.count == 1 ? "1 file" : "\(files.count) files"
         let detail = "Use the existing folder \(directory). Files with matching names will be replaced. " +
             "An interrupted upload can leave a partial file."
-        confirm("Upload \(count) to \(ssh)?", detail: detail, button: "Upload") { controller in
-            controller.run("Uploading 0 of \(files.count)", success: "Uploaded \(count)") { [weak card = controller.card] ops in
-                try await ops.upload(files: files, to: ssh, directory: directory) { done, total in
-                    guard !Task.isCancelled else { return }
-                    card?.showTransfer("Uploading \(done) of \(total)")
+        operation = Task { [weak self] in
+            let selected = try? await HostOperations.uploadIdentities(files)
+            guard let self, !Task.isCancelled else { return }
+            self.operation = nil
+            guard let selected else {
+                self.finish(HostOperationError.invalidFiles.localizedDescription)
+                return
+            }
+            self.confirm("Upload \(count) to \(ssh)?", detail: detail, button: "Upload") { controller in
+                controller.run("Uploading 0 of \(files.count)", success: "Uploaded \(count)") { [weak card = controller.card] ops in
+                    try await ops.upload(files: files, to: ssh, directory: directory, expected: selected) { done, total in
+                        guard !Task.isCancelled else { return }
+                        card?.showTransfer("Uploading \(done) of \(total)")
+                    }
                 }
             }
         }

@@ -230,10 +230,14 @@ extension NativeWorkspaceShellTests {
         #expect(edits == 1 && fixture.record.isEmpty)
 
         settings.sshTarget = "guest@synthetic"
+        actions.update(profile: try fixture.store.preview(profile: settings), target: target, visible: true, now: 0.5)
+        drop(files)
+        // Change destinations before the first preflight can present its prompt.
         settings.uploadDirectory = "/srv/inbox"
         let destination = try fixture.store.preview(profile: settings)
         actions.update(profile: destination, target: target, visible: true, now: 1)
         drop(files)
+        try await fixture.wait { owner.attachedSheet != nil }
         let text = try fixture.sheetText(in: owner)
         #expect(text.contains("2 files") && text.contains("guest@synthetic") && text.contains("/srv/inbox"))
         #expect(text.lowercased().contains("existing") && text.lowercased().contains("replace"))
@@ -245,6 +249,7 @@ extension NativeWorkspaceShellTests {
         try await fixture.wait { owner.attachedSheet == nil }
         #expect(fixture.record.isEmpty)
         drop(files)
+        try await fixture.wait { owner.attachedSheet != nil }
         let confirmed = try #require(owner.attachedSheet)
         try #require(buttons("Upload", in: confirmed).first).performClick(nil)
         try await fixture.wait { pill.title.contains("1 of 2") }
@@ -257,6 +262,7 @@ extension NativeWorkspaceShellTests {
         #expect(fixture.record == String(repeating: "guest@synthetic:/srv/inbox/\n", count: 2))
 
         drop(files)
+        try await fixture.wait { owner.attachedSheet != nil }
         let last = try #require(owner.attachedSheet)
         try #require(buttons("Upload", in: last).first).performClick(nil)
         try await fixture.wait { fixture.record.split(separator: "\n").count == 3 }
@@ -265,6 +271,31 @@ extension NativeWorkspaceShellTests {
         #expect(fixture.record.split(separator: "\n").count == 3 && pill.title.isEmpty)
         actions.stop()
         #expect(card.onFiles == nil)
+    }
+
+    @Test func tileHostActionsRejectReplacementsDuringUploadConfirmation() async throws {
+        let fixture = try HostActionFixture(#"echo attempted >> "$0.record""#)
+        defer { fixture.remove() }
+        var settings = WorkspaceProfile(host: "desktop.invalid")
+        settings.sshTarget = "guest@synthetic"
+        let card = try NativeTileCard(tile: fixture.store.preview(profile: settings))
+        let owner = fixture.window(for: card)
+        defer { owner.orderOut(nil) }
+        let actions = TileHostActions(card: card, operations: fixture.operations)
+        defer { actions.stop() }
+        let target = DesktopInputTarget(id: card.tile.id, generation: 1, transport: .rdp)
+        actions.update(profile: card.tile, target: target, visible: true, now: 0)
+        let file = fixture.directory.appendingPathComponent("selected")
+        try Data("original".utf8).write(to: file)
+        card.onFiles?([fixture.executable, file])
+        try await fixture.wait { owner.attachedSheet != nil }
+        let sheet = try #require(owner.attachedSheet)
+        try Data("replacement".utf8).write(to: file, options: .atomic)
+        try #require(buttons("Upload", in: sheet).first).performClick(nil)
+        let error = HostOperationError.invalidFiles.localizedDescription
+        try await fixture.wait { !fixture.record.isEmpty || !buttons(error, in: owner).isEmpty }
+        #expect(fixture.record.isEmpty)
+        #expect(!buttons(error, in: owner).isEmpty)
     }
 
     @Test func workspaceHostActionsReflectOnlyTheConfiguredProfileAndLinkAnUnconfiguredDrop() async throws {
@@ -332,6 +363,7 @@ extension NativeWorkspaceShellTests {
             let session = try attachReady(card, to: window)
             shell.frames?.fire()
             card.onFiles?([fixture.executable])
+            try await fixture.wait { window.attachedSheet != nil }
             let sheet = try #require(window.attachedSheet)
             try #require(buttons("Upload", in: sheet).first).performClick(nil)
             try await fixture.wait { fixture.record.contains("guest@synthetic:/srv/drop/") }

@@ -95,12 +95,14 @@ struct HostOperations: Sendable {
         return !value.split(separator: "/").contains { $0 == "." || $0 == ".." }
     }
 
-    func upload(files: [URL], to target: String, directory: String = "~/Downloads",
-                progress: @MainActor (Int, Int) -> Void) async throws {
-        guard WorkspaceConfig.isSSHTarget(target) else { throw HostOperationError.invalidTarget }
-        guard Self.isUploadDirectory(directory) else { throw HostOperationError.invalidDirectory }
+    struct UploadIdentity: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+    }
+
+    static func uploadIdentities(_ files: [URL]) async throws -> [UploadIdentity] {
         guard !files.isEmpty else { throw HostOperationError.invalidFiles }
-        let selected = try files.map { file -> stat in
+        return try files.map { file in
             try Task.checkCancellation()
             let path = file.path
             var info = stat()
@@ -108,8 +110,16 @@ struct HostOperations: Sendable {
                   path.hasPrefix("/"), path.rangeOfCharacter(from: .controlCharacters) == nil,
                   lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
                   FileManager.default.isReadableFile(atPath: path) else { throw HostOperationError.invalidFiles }
-            return info
+            return UploadIdentity(device: info.st_dev, inode: info.st_ino)
         }
+    }
+
+    func upload(files: [URL], to target: String, directory: String = "~/Downloads",
+                expected: [UploadIdentity]? = nil, progress: @MainActor (Int, Int) -> Void) async throws {
+        guard WorkspaceConfig.isSSHTarget(target) else { throw HostOperationError.invalidTarget }
+        guard Self.isUploadDirectory(directory) else { throw HostOperationError.invalidDirectory }
+        let selected = try await Self.uploadIdentities(files)
+        if let expected, expected != selected { throw HostOperationError.invalidFiles }
         let destination = target + ":" + directory + (directory.hasSuffix("/") ? "" : "/")
         for (index, file) in files.enumerated() {
             let path = try lifetime.createUploadPath(named: (file.path as NSString).lastPathComponent)
@@ -127,13 +137,13 @@ struct HostOperations: Sendable {
     }
 
     // scp reopens its source by name. Give it a private snapshot of the verified descriptor.
-    private func stageUpload(_ file: URL, selected: stat, at path: String) throws {
+    private func stageUpload(_ file: URL, selected: UploadIdentity, at path: String) throws {
         let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw HostOperationError.invalidFiles }
         defer { close(fd) }
         var current = stat()
         guard fstat(fd, &current) == 0, current.st_mode & S_IFMT == S_IFREG,
-              current.st_dev == selected.st_dev, current.st_ino == selected.st_ino
+              current.st_dev == selected.device, current.st_ino == selected.inode
         else { throw HostOperationError.invalidFiles }
 
         // Cloning file flags such as immutable could prevent cleanup.
