@@ -61,5 +61,44 @@ extension NativeWorkspaceShellTests {
             #expect(cards[2].frame == left && cards[0].frame == right)
         }
     }
+
+    @Test func shortcutModifiersHeldAcrossWindowChangesNeverLeakToTheGuest() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let content = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let first = try attachReady(cards[0], to: window)
+            let second = try attachReady(cards[1], to: window)
+            cards[0].focusButton.performClick(nil)
+            @MainActor func send(_ owner: NSWindow, _ code: UInt16, _ flags: NSEvent.ModifierFlags,
+                                 _ key: String, _ type: NSEvent.EventType = .keyDown) throws {
+                let event = try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                    timestamp: 0, windowNumber: owner.windowNumber, context: nil, characters: key,
+                    charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+                _ = shell.keyboard(event)
+            }
+            try send(window, 0x37, .command, "", .flagsChanged)
+            try send(window, 0x3b, [.control, .command], "", .flagsChanged)
+            try send(window, 0x23, [.control, .command], "p")
+            let other = try #require(cards[0].window)
+            try #require(other !== window)
+            defer { other.close() }
+            try send(other, 0x23, [.control, .command], "p", .keyUp)
+            try send(other, 0x04, [.control, .command], "h")
+            try send(other, 0x04, [.control, .command], "h", .keyUp)
+            let control = window.titlebarAccessoryViewControllers.compactMap { $0.view as? NSSegmentedControl }.first
+            #expect(control?.selectedSegment == 1)
+            try send(other, 0x3b, .command, "", .flagsChanged)
+            try send(other, 0x13, .command, "2")
+            #expect(content.focusedGuest?() == second.target)
+            try send(window, 0x13, .command, "2", .keyUp)
+            try send(window, 0x37, [], "", .flagsChanged)
+            #expect(first.keys.isEmpty && second.keys.isEmpty)
+            try send(other, 0x00, [], "a")
+            #expect(second.keys.isEmpty)
+            #expect(content.focusedGuest?() == nil)
+        }
+    }
 }
 #endif

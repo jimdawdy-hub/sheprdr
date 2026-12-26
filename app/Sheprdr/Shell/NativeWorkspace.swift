@@ -695,6 +695,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func keyboard(_ event: NSEvent) -> Bool {
         guard let window = event.window, window.attachedSheet == nil,
               window === self.window || detached.values.contains(window) else { return false }
+        if let target = router.target, card(target.id)?.window !== window { clearInput() }
         if window.firstResponder is NSTextView {
             if router.target != nil { clearInput() }
             return false
@@ -715,6 +716,16 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             effects = router.modifier(code: event.keyCode, down: modifierIsDown(event, family: family))
         } else {
             let keyDown = event.type == .keyDown
+            if keyDown {
+                // A new key window never saw modifiers pressed before it took focus.
+                for family in [NativeModifier.command, .control, .option, .shift] {
+                    let (flag, left, right) = modifierKeys(family)
+                    guard event.modifierFlags.contains(flag), !router.isModifierHeld(left.0),
+                          !router.isModifierHeld(right.0) else { continue }
+                    let code = event.modifierFlags.rawValue & right.1 == 0 ? left.0 : right.0
+                    _ = router.modifier(code: code, down: true)
+                }
+            }
             effects = router.key(code: event.keyCode, down: keyDown, repeat: keyDown && event.isARepeat,
                                  pasteKey: event.characters(byApplyingModifiers: .command)?.lowercased() == "v")
         }
@@ -722,16 +733,17 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return captured || !effects.isEmpty
     }
 
-    private func modifierIsDown(_ event: NSEvent, family: NativeModifier) -> Bool {
-        let familyFlag: NSEvent.ModifierFlags
-        let left: (UInt16, UInt)
-        let right: (UInt16, UInt)
+    private func modifierKeys(_ family: NativeModifier) -> (NSEvent.ModifierFlags, (UInt16, UInt), (UInt16, UInt)) {
         switch family {
-        case .shift: (familyFlag, left, right) = (.shift, (0x38, 0x02), (0x3c, 0x04))
-        case .control: (familyFlag, left, right) = (.control, (0x3b, 0x01), (0x3e, 0x2000))
-        case .option: (familyFlag, left, right) = (.option, (0x3a, 0x20), (0x3d, 0x40))
-        case .command: (familyFlag, left, right) = (.command, (0x37, 0x08), (0x36, 0x10))
+        case .shift: return (.shift, (0x38, 0x02), (0x3c, 0x04))
+        case .control: return (.control, (0x3b, 0x01), (0x3e, 0x2000))
+        case .option: return (.option, (0x3a, 0x20), (0x3d, 0x40))
+        case .command: return (.command, (0x37, 0x08), (0x36, 0x10))
         }
+    }
+
+    private func modifierIsDown(_ event: NSEvent, family: NativeModifier) -> Bool {
+        let (familyFlag, left, right) = modifierKeys(family)
         guard event.modifierFlags.contains(familyFlag) else { return false }
         let flags = event.modifierFlags.rawValue
         if flags & (left.1 | right.1) != 0 {
