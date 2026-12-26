@@ -68,6 +68,33 @@ struct WorkspaceSettingsStoreTests {
         }
     }
 
+    @Test func followFocusAudioRoundTripsWithoutOverwritingConcurrentEdits() throws {
+        try withConfig { url in
+            let store = try WorkspaceSettingsStore(url: url)
+            let stale = try WorkspaceSettingsStore(url: url)
+            #expect(store.config.window.followFocusAudio == nil)
+            #expect(!FileManager.default.fileExists(atPath: url.path))
+            let source = WorkspaceSettingsStore.starter.replacingOccurrences(
+                of: "[window]\n", with: "[window]\nauto_reconnect = false # keep this choice\n")
+            try source.write(to: url, atomically: true, encoding: .utf8)
+            let enabled = try store.saveFollowFocusAudio(true)
+            #expect(enabled.window.followFocusAudio == true && enabled.window.autoReconnect == false)
+            let saved = try String(contentsOf: url, encoding: .utf8)
+            #expect(saved.replacingOccurrences(of: "follow_focus_audio = true\n", with: "") == source)
+            #expect(throws: WorkspaceEditError.self) { try stale.saveFollowFocusAudio(false) }
+            #expect(try String(contentsOf: url, encoding: .utf8) == saved)
+
+            let reopened = try WorkspaceSettingsStore(url: url)
+            #expect(reopened.config.window.followFocusAudio == true)
+            let annotated = saved.replacingOccurrences(of: "follow_focus_audio = true", with: "follow_focus_audio = true # audio")
+            try annotated.write(to: url, atomically: true, encoding: .utf8)
+            let disabled = try reopened.saveFollowFocusAudio(false)
+            #expect(disabled.window.followFocusAudio == false)
+            #expect(try WorkspaceSettingsStore(url: url).config.window.followFocusAudio == false)
+            #expect(try String(contentsOf: url, encoding: .utf8) == annotated.replacingOccurrences(of: "true # audio", with: "false # audio"))
+        }
+    }
+
     @Test func profilesKeepRecoveryAndResolutionChoicesWithoutRewritingDefaults() throws {
         try withConfig { url in
             let store = try WorkspaceSettingsStore(url: url)

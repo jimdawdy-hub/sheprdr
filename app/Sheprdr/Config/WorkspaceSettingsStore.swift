@@ -109,6 +109,17 @@ final class WorkspaceSettingsStore {
         }
     }
 
+    func saveFollowFocusAudio(_ enabled: Bool) throws -> WorkspaceConfig {
+        try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8)).window
+            guard current.followFocusAudio == config.window.followFocusAudio else {
+                throw WorkspaceEditError.changed("Audio follows focus")
+            }
+            let before = current.followFocusAudio.map { ["follow_focus_audio": String($0)] } ?? [:]
+            return try SettingsTOML.update(source, section: .window, before: before, after: ["follow_focus_audio": String(enabled)])
+        }
+    }
+
     @discardableResult
     func saveCotal(enabled: Bool, executable: String, space: String) throws -> WorkspaceConfig {
         try write { source in
