@@ -17,6 +17,33 @@ private func testCard(kind: WorkspaceConfig.Kind = .rdp, ssh: Bool = false) thro
     return card
 }
 
+extension NativeWorkspaceShellTests {
+    @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
+    func tileCardCanSkipAnUnchangedFrameWithoutLosingTheDesktop() async throws {
+        let card = try testCard()
+        let video = try #require(card.video)
+        let window = NSWindow(contentRect: card.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = card
+        window.level = .floating
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        for _ in 0..<100 where !video.isVisibleForPresentation {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(video.isVisibleForPresentation)
+        let context = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        video.presentRDP(try #require(context.makeImage()), revision: 1)
+        let session = ReadySession()
+        card.showReady(session, present: false)
+        #expect(session.presentations == 0)
+        #expect(card.hasLiveDesktop)
+        #expect(card.status.stringValue == "Connected")
+        card.showReady(session)
+        #expect(session.presentations == 1)
+    }
+}
+
 @Test @MainActor func tileCardHasAUniformDarkFrameAtMinimumGridSize() throws {
     let rdp = try testCard()
     let sunshine = try testCard(kind: .moonlight, ssh: true)

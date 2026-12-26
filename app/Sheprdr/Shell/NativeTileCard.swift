@@ -381,12 +381,12 @@ final class NativeTileCard: NSView {
         primary.title = "Cancel"
     }
 
-    func showReady(_ session: any NativeDesktopSession) {
+    func showReady(_ session: any NativeDesktopSession, present: Bool = true) {
         if let video {
             let visible = video.isVisibleForPresentation
             (session as? MoonlightDesktopSession)?.setVideoPaused(!visible)
             if visible {
-                session.present(in: video)
+                if present { session.present(in: video) }
                 hasLiveDesktop = video.hasFrame
             }
         }
