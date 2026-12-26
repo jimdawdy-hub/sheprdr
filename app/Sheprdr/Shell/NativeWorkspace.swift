@@ -909,9 +909,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let effects: [NativeInputEffect]
         if event.type == .flagsChanged {
             if event.keyCode == 0x39, let target = router.target {
-                for recipient in broadcast.isEmpty ? [target] : broadcast {
-                    guard let session = sessions[recipient.id], session.target == recipient else { continue }
-                    if recipient.transport == .moonlight {
+                for session in keyboardRecipients(for: target) {
+                    if session.target.transport == .moonlight {
                         session.key(event.keyCode, down: true, repeated: false)
                         session.key(event.keyCode, down: false, repeated: false)
                     } else {
@@ -976,6 +975,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for card in cards where card.selected { card.selected = false }
     }
 
+    private func keyboardRecipients(for target: DesktopInputTarget) -> [any NativeDesktopSession] {
+        (broadcast.isEmpty ? [target] : broadcast).compactMap { recipient in
+            guard let session = sessions[recipient.id], session.target == recipient else { return nil }
+            return session
+        }
+    }
+
     private func apply(_ effects: [NativeInputEffect]) {
         for effect in effects {
             switch effect {
@@ -996,8 +1002,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case let .disconnect(target):
                 disconnect(target.id)
             case let .key(target, code, down, repeatKey):
-                for recipient in broadcast.isEmpty ? [target] : broadcast {
-                    guard let session = sessions[recipient.id], session.target == recipient else { continue }
+                for session in keyboardRecipients(for: target) {
                     session.key(code, down: down, repeated: repeatKey)
                 }
             case let .pointer(target, event):
@@ -1019,14 +1024,14 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             card(target.id)?.showPasteError("A paste is already in progress.")
             return
         }
-        for recipient in broadcast.isEmpty ? [target] : broadcast {
-            beginPaste(to: recipient, terminal: terminal)
+        for session in keyboardRecipients(for: target) {
+            beginPaste(to: session, terminal: terminal)
         }
     }
 
-    private func beginPaste(to target: DesktopInputTarget, terminal: Bool) {
-        guard let session = sessions[target.id], session.target == target,
-              session.status == .ready, let card = card(target.id) else { return }
+    private func beginPaste(to session: any NativeDesktopSession, terminal: Bool) {
+        let target = session.target
+        guard session.status == .ready, let card = card(target.id) else { return }
         do {
             let paste = try rdpClipboard.preparePaste(to: session, terminal: terminal, limit: config.clipboard.maxBytes)
             card.showPasteError(nil)
