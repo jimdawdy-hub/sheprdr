@@ -489,5 +489,31 @@ extension NativeWorkspaceShellTests {
             }
         }
     }
+
+    @Test func anRDPRetryDoesNotBlockAnUnrelatedSunshineLaunch() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let desktop = try attachReady(cards[0], to: window)
+            desktop.allowsAutomaticReconnect = true
+            shell.attach(desktop, profile: cards[0].tile, reconnect: { Issue.record("Cancelled reconnect ran") })
+            desktop.status = .failed("transport dropped")
+            for _ in 0..<60 where !cards[0].status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(15)) }
+            try #require(cards[0].status.stringValue.contains("2s"))
+            var prepared = false
+            shell.startMoonlight(cards[2]) {
+                prepared = true
+                throw SunshineControlError.changedIdentity
+            }
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(prepared)
+            #expect(cards[2].status.toolTip == SunshineControlError.changedIdentity.localizedDescription)
+            #expect(cards[0].primary.title == "Cancel")
+            cards[0].primary.performClick(nil)
+            #expect(cards[0].primary.title == "Connect")
+        }
+    }
 }
 #endif

@@ -1302,7 +1302,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let otherStream = sessions.values.contains {
             $0.target.transport == .moonlight && ($0.status == .connecting || $0.status == .ready)
         }
-        guard !otherStream && connecting.isEmpty else {
+        let preparing = connecting.keys.contains { connectionProfiles[$0]?.kind == .moonlight }
+        guard !otherStream && !preparing else {
             card.status.stringValue = "Disconnect the other Moonlight stream first."
             return
         }
