@@ -36,6 +36,7 @@ struct RDPClipboardTests {
         var status = NativeDesktopStatus.ready
         var clipboardReady = true
         var canOfferClipboard = true
+        var lastExplicitClipboardFingerprint: Int?
         var activations = 0
         var active = false
         var offered: [RDPClipboardContent] = []
@@ -349,6 +350,43 @@ struct RDPClipboardTests {
         controller.update(sessions: ["one": Peer("one", 2)], focus: nil, config: focused)
         await #expect(throws: GuestPasteError.unavailable) { try await stale() }
         #expect(session.pasted.count == 2)
+    }
+
+    @Test(arguments: ["paste", "broadcast", "push"])
+    func explicitPrivateCopyCannotEchoToOtherDesktops(_ action: String) async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let first = Peer("a"), second = Peer("b")
+        let sessions = ["a": first, "b": second]
+        controller.update(sessions: sessions, focus: first.target, config: shared)
+        let marker = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        let item = NSPasteboardItem()
+        try #require(item.setString("", forType: marker))
+        try #require(item.setString("private", forType: .string))
+        board.clearContents()
+        try #require(board.writeObjects([item]))
+        controller.poll()
+        if action == "broadcast" { controller.update(sessions: [:], focus: nil, config: shared) }
+        if action == "push" {
+            try controller.sendCurrent(to: "a")
+            #expect(first.texts == ["private"])
+            controller.update(sessions: [:], focus: nil, config: shared)
+        } else {
+            let paste = try controller.preparePaste(to: first, terminal: false, limit: 64)
+            try await paste()
+            #expect(first.pasted.count == 1)
+        }
+        controller.update(sessions: sessions, focus: first.target, config: shared)
+        let revision = board.changeCount
+        first.next = .unicode(try GuestPasteText("private", limit: 64).rdpData)
+        controller.poll()
+        #expect(board.changeCount == revision)
+        #expect(board.types?.contains(marker) == true)
+        #expect(second.offered.isEmpty)
+        first.next = .unicode(try GuestPasteText("new copy", limit: 64).rdpData)
+        controller.poll()
+        #expect(second.texts == ["new copy"])
     }
 
     @Test func backgroundSyncSkipsPrivateCopiesAndFileRepresentations() throws {

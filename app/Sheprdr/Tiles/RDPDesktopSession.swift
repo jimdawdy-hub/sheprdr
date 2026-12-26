@@ -45,6 +45,7 @@ final class RDPDesktopSession: RDPClipboardSession {
     private var handle: Handle?
     private(set) var display: RDPDisplay
     private var pasteInProgress = false
+    var lastExplicitClipboardFingerprint: Int?
     var cancelPaste: (OpaquePointer) -> Void = sheprdr_rdp_cancel_paste
     private var pendingDelivery: ContinuousClock.Instant?
 
