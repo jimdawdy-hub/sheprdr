@@ -221,3 +221,25 @@ func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool
     #expect(noVRAM.gpuPercent == 16 && noVRAM.gpuTemperatureC == nil)
     #expect(noVRAM.vramUsedMiB == nil && noVRAM.vramTotalMiB == nil)
 }
+
+@Test func hostOperationsHandsTerminalAPrivateSelfRemovingSSHCommand() async throws {
+    let fixture = try HostFixture(#"""
+    [ "$1" = -b ] && [ "$2" = com.apple.Terminal ] && [ "$#" = 3 ] || exit 2
+    case "$3" in */Sheprdr-*.command) ;; *) exit 3 ;; esac
+    /bin/sh -n "$3" || exit 4
+    /usr/bin/stat -f '%Lp' "$3" > "$0.record"
+    /bin/cat "$3" >> "$0.record"
+    /bin/rm -f "$3"
+    """#)
+    defer { fixture.remove() }
+    let operations = HostOperations(terminal: fixture.executable)
+    await #expect(throws: HostOperationError.invalidTarget) {
+        try await operations.openTerminal(target: "host';echo unexpected")
+    }
+    #expect(!FileManager.default.fileExists(atPath: fixture.record.path))
+    try await operations.openTerminal(target: "guest@office-alias")
+    let script = try String(contentsOf: fixture.record, encoding: .utf8)
+    #expect(script.hasPrefix("700\n#!/bin/sh\n/bin/rm -f \"$0\"\nexec /usr/bin/ssh "))
+    #expect(script.contains("StrictHostKeyChecking=ask"))
+    #expect(script.hasSuffix(" -- 'guest@office-alias'\n"))
+}

@@ -6,6 +6,7 @@ enum HostOperationError: String, LocalizedError {
     case invalidDirectory = "Choose an upload folder such as ~/Downloads or /srv/drop."
     case invalidFiles = "Choose readable local files. Folders and symbolic links can’t be uploaded."
     case uploadFailed = "Upload failed. Check SSH trust, sign-in and write access to the destination folder."
+    case terminalFailed = "Couldn’t open the SSH session in Terminal."
     case commandFailed = "The host command failed. Check SSH access and host trust."
     case timedOut = "The host command timed out."
     case noMetrics = "Couldn’t read CPU and memory usage from the Linux host."
@@ -29,6 +30,7 @@ enum HostService: Sendable {
 struct HostOperations: Sendable {
     var ssh = URL(fileURLWithPath: "/usr/bin/ssh")
     var scp = URL(fileURLWithPath: "/usr/bin/scp")
+    var terminal = URL(fileURLWithPath: "/usr/bin/open")
     var sendWake: @Sendable (Data) throws -> Void = { try broadcast($0) }
 
     private static let batchOptions = [
@@ -51,6 +53,36 @@ struct HostOperations: Sendable {
         let data = try await runSSH(target: target, command: HostTelemetry.command, timeout: .seconds(8))
         guard let metrics = HostTelemetry.parse(data) else { throw HostOperationError.noMetrics }
         return metrics
+    }
+
+    func openTerminal(target: String) async throws {
+        try Task.checkCancellation()
+        guard WorkspaceConfig.isSSHTarget(target) else { throw HostOperationError.invalidTarget }
+        let script = """
+        #!/bin/sh
+        /bin/rm -f "$0"
+        exec /usr/bin/ssh -o StrictHostKeyChecking=ask -o PermitLocalCommand=no -- '\(target)'
+
+        """
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("Sheprdr-\(UUID()).command").path
+        let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o700)
+        guard fd >= 0 else { throw HostOperationError.terminalFailed }
+        do {
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            try handle.write(contentsOf: Data(script.utf8))
+            try handle.close()
+            let deadline = ContinuousClock.now + .seconds(10)
+            try await HostCommand.run(terminal, arguments: ["-b", "com.apple.Terminal", path], timeout: .seconds(10))
+            // Launch Services can return before Terminal has opened the command.
+            while FileManager.default.fileExists(atPath: path) {
+                guard ContinuousClock.now < deadline else { throw HostOperationError.terminalFailed }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        } catch {
+            unlink(path)
+            if error is CancellationError { throw error }
+            throw HostOperationError.terminalFailed
+        }
     }
 
     static func isUploadDirectory(_ value: String) -> Bool {
