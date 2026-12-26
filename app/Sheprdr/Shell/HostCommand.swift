@@ -42,13 +42,14 @@ enum HostCommand {
             }
         }
 
-        func createUploadPath(named name: String) throws -> String {
+        func createUploadFiles() throws -> (source: String, batch: URL) {
             try whileRunning {
-                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
-                guard mkdir(folder, 0o700) == 0 else { throw HostOperationError.uploadFailed }
-                let path = folder + "/" + name
-                temporaryFiles[path] = { unlink(path); rmdir(folder) }
-                return path
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                guard mkdir(folder.path, 0o700) == 0 else { throw HostOperationError.uploadFailed }
+                let source = folder.appendingPathComponent("data").path
+                let batch = folder.appendingPathComponent("batch")
+                temporaryFiles[source] = { unlink(batch.path); unlink(source); rmdir(folder.path) }
+                return (source, batch)
             }
         }
 

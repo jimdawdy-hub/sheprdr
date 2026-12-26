@@ -29,7 +29,7 @@ enum HostService: Sendable {
 
 struct HostOperations: Sendable {
     var ssh = URL(fileURLWithPath: "/usr/bin/ssh")
-    var scp = URL(fileURLWithPath: "/usr/bin/scp")
+    var sftp = URL(fileURLWithPath: "/usr/bin/sftp")
     var terminal = URL(fileURLWithPath: "/usr/bin/open")
     var sendWake: @Sendable (Data) throws -> Void = { try broadcast($0) }
 
@@ -120,14 +120,26 @@ struct HostOperations: Sendable {
         guard Self.isUploadDirectory(directory) else { throw HostOperationError.invalidDirectory }
         let selected = try await Self.uploadIdentities(files)
         if let expected, expected != selected { throw HostOperationError.invalidFiles }
-        let destination = target + ":" + directory + (directory.hasSuffix("/") ? "" : "/")
+        // SFTP batch cd treats a leading ~ literally. Resolve ~/ from the session's starting folder.
+        let destination = directory.hasPrefix("~/") ? "." + directory.dropFirst() : directory
         for (index, file) in files.enumerated() {
-            let path = try lifetime.createUploadPath(named: (file.path as NSString).lastPathComponent)
-            defer { lifetime.removeTemporaryFile(at: path) }
-            try stageUpload(file, selected: selected[index], at: path)
-            let arguments = ["-q", "-B"] + Self.batchOptions + ["--", path, destination]
+            let local = try lifetime.createUploadFiles()
+            defer { lifetime.removeTemporaryFile(at: local.source) }
+            try stageUpload(file, selected: selected[index], at: local.source)
+            let partial = ".sheprdr-\(UUID()).part"
+            let final = "./" + (file.path as NSString).lastPathComponent
+            let commands = try """
+            @cd \(destination)
+            @put \(Self.sftpPath(local.source)) \(partial)
+            @rename \(partial) \(Self.sftpPath(final))
+
+            """
+            guard (try? Data(commands.utf8).write(to: local.batch, options: .withoutOverwriting)) != nil else {
+                throw HostOperationError.uploadFailed
+            }
+            let arguments = ["-q", "-b", local.batch.path] + Self.batchOptions + ["--", target]
             do {
-                try await HostCommand.run(scp, arguments: arguments, timeout: .seconds(1800), lifetime: lifetime)
+                try await HostCommand.run(sftp, arguments: arguments, timeout: .seconds(1800), lifetime: lifetime)
             } catch HostOperationError.commandFailed {
                 throw HostOperationError.uploadFailed
             }
@@ -136,7 +148,14 @@ struct HostOperations: Sendable {
         }
     }
 
-    // scp reopens its source by name. Give it a private snapshot of the verified descriptor.
+    private static func sftpPath(_ path: String) throws -> String {
+        guard path.rangeOfCharacter(from: .controlCharacters) == nil else { throw HostOperationError.invalidFiles }
+        let literal = path.replacingOccurrences(of: "\\", with: "\\\\", options: .literal)
+            .replacingOccurrences(of: "\"", with: "\\\"", options: .literal)
+        return "\"\(literal)\""
+    }
+
+    // sftp reopens its source by name. Give it a private snapshot of the verified descriptor.
     private func stageUpload(_ file: URL, selected: UploadIdentity, at path: String) throws {
         let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw HostOperationError.invalidFiles }
@@ -146,9 +165,13 @@ struct HostOperations: Sendable {
               current.st_dev == selected.device, current.st_ino == selected.inode
         else { throw HostOperationError.invalidFiles }
 
+        // SFTP uses the source mode when creating the remote temporary file.
+        let mode = 0o600 | (current.st_mode & S_IXUSR)
         // Cloning file flags such as immutable could prevent cleanup.
-        if current.st_flags == 0, fclonefileat(fd, AT_FDCWD, path, 0) == 0 { return }
-        let mode = (current.st_mode & 0o777) | S_IRUSR
+        if current.st_flags == 0, fclonefileat(fd, AT_FDCWD, path, 0) == 0 {
+            guard chmod(path, mode) == 0 else { throw HostOperationError.uploadFailed }
+            return
+        }
         let copy = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode)
         guard copy >= 0 else { throw HostOperationError.uploadFailed }
         let input = FileHandle(fileDescriptor: fd, closeOnDealloc: false)

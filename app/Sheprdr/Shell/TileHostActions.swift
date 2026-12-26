@@ -158,8 +158,8 @@ final class TileHostActions: NSObject, NSMenuItemValidation {
         }
         let directory = profile.uploadDirectory ?? WorkspaceProfile.defaultUploadDirectory
         let count = files.count == 1 ? "1 file" : "\(files.count) files"
-        let detail = "Use the existing folder \(directory). Files with matching names will be replaced. " +
-            "An interrupted upload can leave a partial file."
+        let detail = "Use the existing folder \(directory). Only completed uploads replace files with matching names. " +
+            "An interrupted upload can leave a hidden partial file."
         operation = Task { [weak self] in
             let selected = try? await HostOperations.uploadIdentities(files)
             guard let self, !Task.isCancelled else { return }

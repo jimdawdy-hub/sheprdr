@@ -13,7 +13,7 @@ private struct HostActionFixture {
     }
     var operations: HostOperations {
         let wake = directory.appendingPathComponent("wake")
-        return HostOperations(ssh: executable, scp: executable, terminal: executable, sendWake: { try $0.write(to: wake) })
+        return HostOperations(ssh: executable, sftp: executable, terminal: executable, sendWake: { try $0.write(to: wake) })
     }
 
     init(_ script: String) throws {
@@ -201,7 +201,8 @@ extension NativeWorkspaceShellTests {
     @Test func tileHostActionsRequireAnActiveDestinationAndExplicitUploadConsent() async throws {
         let fixture = try HostActionFixture(#"""
         for item in "$@"; do destination="$item"; done
-        echo "$destination" >> "$0.record"
+        folder=$(/usr/bin/sed -n '1s/^@cd //p' "$3")
+        echo "$destination:$folder/" >> "$0.record"
         /bin/sleep 0.3
         """#)
         defer { fixture.remove() }
@@ -242,6 +243,7 @@ extension NativeWorkspaceShellTests {
         #expect(text.contains("2 files") && text.contains("guest@synthetic") && text.contains("/srv/inbox"))
         #expect(text.lowercased().contains("existing") && text.lowercased().contains("replace"))
         #expect(text.lowercased().contains("interrupt") && text.lowercased().contains("partial file"))
+        #expect(text.contains("hidden") && text.contains("completed"))
         let sheet = try #require(owner.attachedSheet)
         drop(files)
         #expect(owner.attachedSheet === sheet && fixture.record.isEmpty)
@@ -340,7 +342,8 @@ extension NativeWorkspaceShellTests {
         if [ "$1" = "-T" ]; then exit 0; fi
         trap '' TERM
         for item in "$@"; do destination="$item"; done
-        printf '%s %s\n' "$$" "$destination" >> "$0.record"
+        folder=$(/usr/bin/sed -n '1s/^@cd //p' "$3")
+        printf '%s %s\n' "$$" "$destination:$folder/" >> "$0.record"
         exec /bin/sleep 20
         """#)
         let operations = fixture.operations

@@ -23,7 +23,7 @@
 
 ### Host tools
 
-- Drop files onto a desktop with SSH configured. Confirm the destination before transfer. The progress indicator counts completed files. An interrupted upload can leave a partial file.
+- Drop files onto a desktop with SSH and SFTP configured. Confirm the destination before transfer. Progress counts completed files. Only completed uploads replace matching filenames. An interruption can leave a hidden `.sheprdr-<id>.part` file.
 - Open SSH in Terminal, request Linux CPU, memory and GPU readings, confirm an xrdp or Sunshine service restart, or send a Wake-on-LAN packet to a configured adapter.
 
 [Installation and limits](README.md) · [Compare with v.0.0.2](https://github.com/jimdawdy-hub/sheprdr/compare/v.0.0.2..v.0.1.0)

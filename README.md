@@ -138,12 +138,14 @@ After wake or a network change, Sheprdr probes previously active, eligible deskt
 
 In **VM Setup**, enter an **SSH target** such as `user@host` or an alias from your Mac’s SSH configuration. Use **Open SSH in Terminal** in the tile menu to verify the host and sign in. Background commands require a trusted host key and noninteractive authentication.
 
-- **Upload files** by dragging regular files from Finder onto a connected desktop. Confirm the SSH destination and file count. The upload folder defaults to `~/Downloads` and must already exist. Set `upload_directory` to use another folder. The progress display counts completed files. Matching filenames are replaced, and an interrupted upload can leave a partial file.
+- **Upload files** by dragging regular files from Finder onto a connected desktop. Confirm the SSH destination and file count. The host must support SFTP and the upload folder must already exist. The default `~/Downloads` means the Downloads folder under the SFTP session’s starting directory. Set `upload_directory` to use another folder. Progress counts completed files.
 - **Show Linux CPU, RAM and GPU usage over SSH** enables `telemetry` for that desktop. While the tile is visible, one command samples Linux CPU and memory every ten seconds and reads the first NVIDIA GPU when `nvidia-smi` is available. Hover over the badge, or over the title on narrow tiles, for details.
 - **Restart Remote Desktop Service** asks for confirmation before restarting Linux xrdp via noninteractive sudo or the Sunshine user service. Restarting a service can disconnect other users. This action does not manage Windows or GNOME services.
 - **Wake-on-LAN** sends a local network wake packet to the configured `wake_mac` address. It requires a compatible adapter on the local network and works without SSH.
 
 Sheprdr checks each file’s identity before and after confirmation and sends a private local copy. Allow free space for the largest file. Finish editing files before dropping them. The same file can still change in place before its copy starts.
+
+Each upload uses a hidden `.sheprdr-<id>.part` file in the destination folder. Sheprdr renames it only after the transfer finishes. Replacing an existing file requires a server that supports overwriting by rename. Sheprdr requests owner-only permissions for the new file, so a replacement can change who has access. An interruption or failed rename can leave the hidden file behind.
 
 If you change the desktop address, protocol, RDP port, user or Sunshine app while connected, reconnect the tile to resume input and clipboard sharing. Renaming the tile leaves the connection and any uploads running.
 
