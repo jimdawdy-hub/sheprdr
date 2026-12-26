@@ -96,6 +96,36 @@ struct RDPClipboardTests {
         #expect(!replacement.active && replacement.offered.isEmpty)
     }
 
+    @Test func explicitPasteSnapshotsOneValueAndRechecksTheLiveTarget() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let session = Peer("one")
+        controller.update(sessions: ["one": session], focus: session.target, config: focused)
+        copy("first", to: board)
+        let first = try controller.preparePaste(to: session, terminal: true, limit: 64)
+        let image = try RDPClipboardImage(dib: dib)
+        board.clearContents()
+        #expect(board.setData(try #require(image.tiff), forType: .tiff))
+        let second = try controller.preparePaste(to: session, terminal: false, limit: 64)
+        try controller.sendCurrent(to: "one")
+        copy("new", to: board)
+        try await first()
+        try await second()
+        #expect(session.terminal == [true, false])
+        guard case let .text(text) = session.pasted.first, case let .image(snapshot) = session.pasted.last,
+              case let .image(manual) = session.offered.first else {
+            Issue.record("Expected the original text and the two image transfers")
+            return
+        }
+        #expect(text.text == "first")
+        #expect(snapshot.dib == image.dib && manual.dib == image.dib && session.manual == [true])
+        let stale = try controller.preparePaste(to: session, terminal: false, limit: 64)
+        controller.update(sessions: ["one": Peer("one", 2)], focus: nil, config: focused)
+        await #expect(throws: GuestPasteError.unavailable) { try await stale() }
+        #expect(session.pasted.count == 2)
+    }
+
     @Test func explicitPushCanTargetUnfocusedPeersWhileBackgroundSyncWaitsForACK() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

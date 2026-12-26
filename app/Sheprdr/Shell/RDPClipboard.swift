@@ -21,7 +21,19 @@ enum RDPClipboardContent {
 }
 
 enum RDPClipboardPacket {
-    case unicode(Data), png(Data), dib(Data)
+    case plain(GuestPasteText), unicode(Data), png(Data), dib(Data), tiff(Data)
+
+    func decode(limit: Int) throws -> RDPClipboardContent {
+        switch self {
+        case let .plain(text): return .text(text)
+        case .unicode:
+            guard let value = text(limit: limit) else { throw GuestPasteError.unsupportedText }
+            return .text(value)
+        case let .png(data): return .image(try RDPClipboardImage(png: data))
+        case let .tiff(data): return .image(try RDPClipboardImage(tiff: data))
+        case let .dib(data): return .image(try RDPClipboardImage(dib: data))
+        }
+    }
 
     func text(limit: Int) -> GuestPasteText? {
         guard case let .unicode(data) = self,
@@ -120,9 +132,39 @@ final class RDPClipboardController {
         statuses = statuses.filter { sessions[$0.key] != nil }
     }
 
+    private func local(limit: Int, images: Bool) throws -> RDPClipboardPacket {
+        let types = board.types ?? []
+        if images {
+            if types.contains(.png), let data = board.data(forType: .png) { return .png(data) }
+            if types.contains(.tiff), let data = board.data(forType: .tiff) { return .tiff(data) }
+        }
+        return .plain(try GuestPasteText(board.string(forType: .string), limit: limit))
+    }
+
+    // Capture once at the key event. Never reread the pasteboard after a focus or session change.
+    func preparePaste(to session: any NativeDesktopSession, terminal: Bool, limit: Int) throws
+        -> @MainActor () async throws -> Void {
+        let target = session.target
+        let tracked = peers[target.id]?.session === session
+        let packet = try local(limit: limit, images: session is any RDPClipboardSession)
+        return { [weak self, weak session] in
+            try Task.checkCancellation()
+            let value = try await Task.detached(priority: .userInitiated) { try packet.decode(limit: limit) }.value
+            try Task.checkCancellation()
+            guard let self, let session, session.status == .ready, session.target == target,
+                  !tracked || self.peers[target.id]?.session === session else { throw GuestPasteError.unavailable }
+            switch value {
+            case let .text(text): try await session.paste(text, terminal: terminal)
+            case let .image(image):
+                guard let rdp = session as? any RDPClipboardSession else { throw GuestPasteError.unavailable }
+                try await rdp.pasteImage(image, terminal: terminal)
+            }
+        }
+    }
+
     func sendCurrent(to id: String) throws {
         guard let peer = peers[id], peer.live, peer.session.canOfferClipboard else { throw GuestPasteError.unavailable }
-        let content = RDPClipboardContent.text(try GuestPasteText(board.string(forType: .string), limit: limit))
+        let content = try local(limit: limit, images: true).decode(limit: limit)
         guard peer.session.offerClipboard(content, manual: true) else {
             report(id, "send_failed")
             throw GuestPasteError.unavailable
