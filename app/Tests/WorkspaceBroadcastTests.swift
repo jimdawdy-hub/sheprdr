@@ -219,7 +219,8 @@ extension NativeWorkspaceShellTests {
         }
     }
 
-    @Test func broadcastEditPasteRejectsAStaleRecipientBeforeTheNextFrameTick() async throws {
+    @Test(arguments: ["disconnected", "disconnected during paste", "hidden during paste"])
+    func broadcastEditPasteRejectsAStaleRecipientBeforeTheNextFrameTick(_ reason: String) async throws {
         try await withWorkspace { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
             let root = try #require(window.contentView as? WorkspaceContentView)
@@ -232,12 +233,17 @@ extension NativeWorkspaceShellTests {
             }
             try await chooseBroadcast(Array(cards.prefix(2)), in: window)
             let banner = try #require(buttons(Self.broadcastWarning, in: window).first)
+            shell.frames?.invalidate()
             shell.pasteboard.clearContents()
             shell.pasteboard.setString("must stay local", forType: .string)
-            peers[1].status = .disconnected
+            if reason == "disconnected" { peers[1].status = .disconnected }
             root.paste(nil)
-            #expect(banner.isHidden && root.focusedGuest?() == nil)
+            if reason == "disconnected" { #expect(banner.isHidden && root.focusedGuest?() == nil) }
+            if reason == "disconnected during paste" { peers[1].status = .disconnected }
+            if reason == "hidden during paste" { cards[1].isHidden = true }
+            for _ in 0..<60 where !banner.isHidden && peers[0].pasted.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
             try await Task.sleep(for: .milliseconds(100))
+            #expect(banner.isHidden && root.focusedGuest?() == nil)
             #expect(peers.allSatisfy { $0.pasted.isEmpty })
         }
     }

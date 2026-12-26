@@ -1073,7 +1073,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let target = session.target
         guard session.status == .ready, let card = card(target.id) else { return }
         do {
-            let paste = try rdpClipboard.preparePaste(to: session, terminal: terminal, limit: config.clipboard.maxBytes)
+            let paste = try rdpClipboard.preparePaste(to: session, terminal: terminal, limit: config.clipboard.maxBytes) { [weak self] in
+                guard let self else { return false }
+                guard broadcastIsCurrent else { clearInput(); return false }
+                return true
+            }
             card.showPasteError(nil)
             pendingPastes[target.id] = Task {
                 do {

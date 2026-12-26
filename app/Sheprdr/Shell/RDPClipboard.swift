@@ -176,7 +176,8 @@ final class RDPClipboardController {
     }
 
     // Capture once at the key event. Never reread the pasteboard after a focus or session change.
-    func preparePaste(to session: any NativeDesktopSession, terminal: Bool, limit: Int) throws
+    func preparePaste(to session: any NativeDesktopSession, terminal: Bool, limit: Int,
+                      stillSelected: @escaping @MainActor () -> Bool = { true }) throws
         -> @MainActor () async throws -> Void {
         guard !disabled else { throw GuestPasteError.unavailable }
         let target = session.target
@@ -186,7 +187,7 @@ final class RDPClipboardController {
             try Task.checkCancellation()
             let value = try await Task.detached(priority: .userInitiated) { try packet.decode(limit: limit) }.value
             try Task.checkCancellation()
-            guard let self, !self.disabled, let session, session.status == .ready, session.target == target,
+            guard stillSelected(), let self, !self.disabled, let session, session.status == .ready, session.target == target,
                   !tracked || self.peers[target.id]?.session === session else { throw GuestPasteError.unavailable }
             switch value {
             case let .text(text): try await session.paste(text, terminal: terminal)
