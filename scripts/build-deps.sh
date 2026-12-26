@@ -44,7 +44,8 @@ cxx_flags=${CXXFLAGS:-}
 if [[ $(uname -s) == Darwin ]]; then
     platform_flags+=(-DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0)
     # FreeRDP uses the system VideoToolbox decoder on the Mac.
-    freerdp_codec_flags=(-DWITH_FFMPEG=OFF -DWITH_APPLE_VIDEOTOOLBOX=ON)
+    # Only the app's shared audio engine may play remote sound.
+    freerdp_codec_flags=(-DWITH_FFMPEG=OFF -DWITH_APPLE_VIDEOTOOLBOX=ON -DWITH_MACAUDIO=OFF)
     if [[ -z "$openssl_root" ]] && command -v brew >/dev/null 2>&1; then
         openssl_root=$(brew --prefix openssl@3)
     fi
@@ -73,6 +74,7 @@ cmake -U '*OPENSSL*' -S "$source_dir/freerdp" -B "$build_dir/freerdp" \
     -DWITH_SAMPLE=OFF -DBUILD_TESTING=OFF -DWITH_MANPAGES=OFF \
     -DWITH_X11=OFF -DWITH_WAYLAND=OFF -DWITH_SWSCALE=OFF \
     -DCHANNEL_CLIPRDR=ON -DCHANNEL_DISP=ON -DCHANNEL_RDPGFX=ON -DCHANNEL_DRDYNVC=ON \
+    -DCHANNEL_RDPSND=ON -DCHANNEL_RDPSND_CLIENT=ON \
     "${platform_flags[@]}" "${freerdp_codec_flags[@]}"
 cmake --build "$build_dir/freerdp" --parallel "$jobs"
 cmake --install "$build_dir/freerdp"
