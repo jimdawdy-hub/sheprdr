@@ -218,5 +218,67 @@ extension NativeWorkspaceShellTests {
             #expect(session.keys.count == 4)
         }
     }
+
+    @Test func onlyEnabledMeshProvidesAgentAssignmentInspectorAndPaletteJumps() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stub = folder.appendingPathComponent("watch-fixture")
+        let log = stub.appendingPathExtension("pids")
+        let script = #"""
+        #!/bin/sh
+        echo $$ >> "$0.pids"
+        echo '{"schemaVersion":1,"stream":"watch","type":"snapshot","target":{"space":"main"},"data":{"filter":"roster","connection":{"connected":true},"agents":[{"id":"fixture","name":"Echo Worker","reportedStatus":"Busy"}]}}'
+        exec /bin/sleep 20
+        """#
+        try script.write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stub.path)
+        var url: URL?
+        for enabled in [false, true] {
+            try await withWorkspace(observer: stub.path, configure: { file in
+                url = file
+                if enabled { try WorkspaceSettingsStore(url: file).saveCotal(enabled: true, executable: stub.path, space: "main") }
+            }) { window in
+                let file = try #require(url)
+                let root = try #require(window.contentView as? WorkspaceContentView)
+                let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+                let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+                let tile = cards[1]
+                let title = "Assign Agent to Tile"
+                @MainActor func pill() -> String? {
+                    tile.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue).first { $0.contains("Echo Worker") }
+                }
+                if !enabled {
+                    #expect(!FileManager.default.fileExists(atPath: log.path))
+                    #expect(tile.makeMenu?().item(withTitle: title) == nil && pill() == nil)
+                    return
+                }
+                for _ in 0..<150 where buttons("Healthy", in: window).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+                let badge = try #require(buttons("Healthy", in: window).first)
+                badge.performClick(nil)
+                let restart = NSApp.windows.flatMap { buttons("Restart Watch", in: $0) }.first
+                #expect(restart != nil)
+                restart?.performClick(nil)
+                for _ in 0..<150 where buttons("Healthy", in: window).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+                #expect(try String(contentsOf: log, encoding: .utf8).split(separator: "\n").count == 2)
+                let assignments = try #require(tile.makeMenu?().item(withTitle: title)?.submenu)
+                let echo = try #require(assignments.item(withTitle: "Echo Worker"))
+                assignments.performActionForItem(at: assignments.index(of: echo))
+                #expect(try WorkspaceSettingsStore(url: file).config.cotal.agentTiles["Echo Worker"] == tile.tile.id)
+                #expect(pill() == "Busy · Echo Worker")
+                let active = try attachReady(tile, to: window)
+                let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+                try runCommand("EchWkr", from: view)
+                #expect(root.focusedGuest?() == active.target)
+                let next = try #require(tile.makeMenu?().item(withTitle: title)?.submenu)
+                let checked = try #require(next.item(withTitle: "Echo Worker"))
+                #expect(checked.state == .on)
+                next.performActionForItem(at: next.index(of: checked))
+                #expect(try WorkspaceSettingsStore(url: file).config.cotal.agentTiles["Echo Worker"] == nil)
+                #expect(pill() == nil)
+                #expect(try String(contentsOf: log, encoding: .utf8).split(separator: "\n").count == 2)
+            }
+        }
+    }
 }
 #endif

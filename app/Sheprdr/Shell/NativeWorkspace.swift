@@ -42,8 +42,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var frameSampling: Task<Void, Never>?
     private var keyboardMonitor: Any?
     private var workspaceObservers: [NSObjectProtocol] = []
-    private var rosterStream: CotalRosterStream
-    private var watch: CotalWatch?
+    private let mesh = WorkspaceMesh()
     private var clipboard: NativeClipboardController?
     private var pendingPaste: Task<Void, Never>?
 
@@ -57,7 +56,6 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         self.config = config
         self.router = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: config.window.numberShortcuts)
-        self.rosterStream = CotalRosterStream(space: config.cotal.space)
         super.init()
     }
 
@@ -131,6 +129,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.addTitlebarAccessoryViewController(detach)
         updateSidebarLayout()
         sidebar.onBeginAddressEditing = { [weak self] in self?.clearInput() }
+        sidebar.onInspectMesh = { [weak self] in self?.mesh.inspect(relativeTo: $0) }
         sidebar.onHost = { [weak self] id in
             guard let self, let card = card(id) else { return }
             if sessions[id] == nil && connecting[id] == nil {
@@ -149,7 +148,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         installMenus()
         reconcileCards()
         monitorInput()
-        startRoster()
+        mesh.onChange = { [weak self] in self?.renderRoster() }
+        mesh.configure(config.cotal)
         configureClipboard()
         frames = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshFrames() }
@@ -180,7 +180,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         clipboard?.stop()
         frames?.invalidate()
         frameSampling?.cancel()
-        watch?.stop()
+        mesh.stop()
         for connection in connecting.values { connection.cancel() }
         if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
         for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
@@ -268,19 +268,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func applySettings(_ updated: WorkspaceConfig) {
         clearInput()
-        let changedMesh = updated.cotal.enabled != config.cotal.enabled ||
-            updated.cotal.executable != config.cotal.executable || updated.cotal.space != config.cotal.space
         config = updated
         if let zoom = NativeKeyboard.shortcut(from: updated.window.zoomHotkey),
            let mac = NativeKeyboard.shortcut(from: updated.window.macHotkey) {
             router = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: updated.window.numberShortcuts)
         }
-        if changedMesh {
-            watch?.stop()
-            watch = nil
-            rosterStream = CotalRosterStream(space: updated.cotal.space)
-            startRoster()
-        }
+        mesh.configure(updated.cotal)
         installMenus()
         reconcileCards()
         configureClipboard()
@@ -446,6 +439,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let pin = menu.addItem(withTitle: title, action: #selector(toggleSplitPin(_:)), keyEquivalent: "")
         pin.target = self
         pin.representedObject = id
+        if let assign = mesh.assignmentMenu(for: id, assign: { [weak self] agent, target in
+            guard let self else { return }
+            do { applySettings(try store.assign(agent: agent, to: target)) }
+            catch { NSAlert(error: error).runModal() }
+        }) { menu.addItem(assign) }
         return menu
     }
 
@@ -531,6 +529,15 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for card in cards {
             let tile = card.tile
             add(tile.label, tile.host ?? tile.id) { $0.selectCard(card.primary) }
+        }
+        if config.cotal.enabled, mesh.roster.availability == .current {
+            let groups = CotalRosterCards.groups(config: config, roster: mesh.roster)
+            for (tile, agents) in zip(config.tiles, groups) {
+                guard let card = card(tile.id) else { continue }
+                for agent in agents {
+                    add(agent.name, "\(tile.label) · \(agent.status)") { $0.selectCard(card.primary) }
+                }
+            }
         }
         for (index, mode) in GuestGridLayout.Mode.allCases.enumerated() {
             add(mode.rawValue, "Layout") { $0.changeLayout(index: index) }
@@ -998,25 +1005,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return (profile, (login, secret))
     }
 
-    private func startRoster() {
-        guard config.cotal.enabled else { return }
-        let observer = CotalWatch(executable: config.cotal.executable, space: config.cotal.space, onOutput: { [weak self] bytes in
-            guard let self else { return }
-            let previous = rosterStream.roster
-            rosterStream.append(bytes)
-            if rosterStream.roster.availability == .current { watch?.receivedConnectedSnapshot() }
-            if rosterStream.roster != previous { renderRoster() }
-        }, onUnavailable: { [weak self] in
-            guard let self else { return }
-            rosterStream.disconnected()
-            renderRoster()
-        })
-        watch = observer
-        observer.start()
-    }
-
     private func renderRoster() {
-        sidebar.render(config: config, roster: rosterStream.roster, removed: removed) { title, id, restoring in
+        let roster = mesh.roster
+        let groups = CotalRosterCards.groups(config: config, roster: roster)
+        for (tile, agents) in zip(config.tiles, groups) where tile.kind != .macAnchor {
+            card(tile.id)?.showAgents(config.cotal.enabled ? agents : [], stale: roster.availability != .current)
+        }
+        sidebar.render(config: config, roster: roster, removed: removed) { title, id, restoring in
             let mac = self.config.tiles.contains { $0.kind == .macAnchor && $0.id == id }
             let action = restoring ? #selector(self.addBack(_:)) : mac ? #selector(self.returnToMac) : #selector(self.selectCard(_:))
             let button = NSButton(title: title, target: self, action: action)
