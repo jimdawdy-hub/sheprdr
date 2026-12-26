@@ -82,4 +82,38 @@ private func accessoryCard(_ kind: WorkspaceConfig.Kind = .rdp, width: CGFloat =
     #expect(button.toolTip?.contains("Two-way") == true)
     #expect(button.toolTip?.contains("Mac → guest only") == false)
 }
+
+@Test @MainActor func tileAccessoriesMoveTelemetryToTheTitleTooltipOnNarrowCards() throws {
+    let card = try accessoryCard(.moonlight, width: 580)
+    let video = try #require(card.video)
+    let measurement = "58 fps · 12 ms"
+    let detail = "58 fps · 12 ms latency · 2 dropped frames"
+    card.showAgents([CotalRosterCard(name: "Studio", status: "busy", activity: nil, unmapped: false)], stale: false)
+    card.showTelemetry(measurement, detail: detail)
+    card.layoutSubtreeIfNeeded()
+    let labels = card.subviews.compactMap { $0 as? NSTextField }
+    let title = try #require(labels.first { $0.stringValue == card.tile.label })
+    let telemetry = try #require(labels.first { $0.stringValue == measurement })
+    let agent = try #require(labels.first { $0.stringValue.contains("Studio") })
+    for width: CGFloat in [580, 275, 180, 580] {
+        card.frame.size.width = width
+        card.layoutSubtreeIfNeeded()
+        let views = card.subviews.filter { !$0.isHidden && $0.frame.minY < video.frame.minY }
+        for item in views {
+            #expect(card.bounds.contains(item.frame) && item.frame.maxY <= video.frame.minY)
+            #expect(!views.contains { item !== $0 && item.frame.intersects($0.frame) })
+        }
+        #expect(title.frame.width >= 32)
+        if width >= 275 { #expect(!agent.isHidden && agent.frame.width >= 32) }
+        if width == 580 {
+            #expect(!telemetry.isHidden && telemetry.frame.width >= telemetry.intrinsicContentSize.width)
+            #expect(telemetry.toolTip == detail)
+        } else {
+            #expect(telemetry.isHidden && title.toolTip?.contains(detail) == true)
+        }
+    }
+    card.showTelemetry(nil, detail: nil)
+    card.layoutSubtreeIfNeeded()
+    #expect(telemetry.isHidden && title.toolTip == card.tile.label)
+}
 #endif

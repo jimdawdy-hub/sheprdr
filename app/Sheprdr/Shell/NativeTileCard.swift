@@ -26,6 +26,7 @@ final class NativeTileCard: NSView {
     private let dot = NSView()
     private let heading = NSTextField(labelWithString: "")
     private let transport = pill()
+    private let telemetry = pill()
     private var agentPill: NSTextField?
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let pending = NSTextField(labelWithString: "↻")
@@ -133,6 +134,15 @@ final class NativeTileCard: NSView {
         return field
     }
 
+    func showTelemetry(_ text: String?, detail: String?) {
+        let value = text ?? ""
+        let hint = detail ?? text
+        guard telemetry.stringValue != value || telemetry.toolTip != hint else { return }
+        telemetry.stringValue = value
+        telemetry.toolTip = hint
+        needsLayout = true
+    }
+
     func showAgents(_ agents: [CotalRosterCard], stale: Bool) {
         guard let first = agents.first else {
             guard let agentPill else { return }
@@ -175,6 +185,10 @@ final class NativeTileCard: NSView {
         heading.lineBreakMode = .byTruncatingTail
         heading.usesSingleLineMode = true
         heading.delegate = self
+        telemetry.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        telemetry.textColor = .systemTeal
+        telemetry.layer?.backgroundColor = NSColor.systemTeal.withAlphaComponent(0.13).cgColor
+        telemetry.isHidden = true
         moreButton.target = self
         moreButton.action = #selector(showMenu)
         focusButton.isEnabled = false
@@ -201,8 +215,9 @@ final class NativeTileCard: NSView {
         pasteError.textColor = .systemOrange
         pasteError.isHidden = true
         if let video { addSubview(video) }
-        for item in [dot, heading, transport, zoomButton, speakerButton, sendClipboard, popOutButton, moreButton, status,
-                     pasteError, pending, doctorButton, focusButton, primary, removeButton, notice, trustButton] {
+        for item in [dot, heading, transport, telemetry, zoomButton, speakerButton, sendClipboard, popOutButton,
+                     moreButton, status, pasteError, pending, doctorButton, focusButton, primary, removeButton,
+                     notice, trustButton] {
             addSubview(item)
         }
         registerForDraggedTypes([Self.tileIDType])
@@ -217,7 +232,8 @@ final class NativeTileCard: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        if isThumbnail || hit === dot || hit === transport || hit === agentPill || (hit === heading && !heading.isEditable) {
+        if isThumbnail || hit === dot || hit === transport || hit === telemetry || hit === agentPill ||
+            (hit === heading && !heading.isEditable) {
             return self
         }
         return hit
@@ -329,24 +345,35 @@ final class NativeTileCard: NSView {
         let width = bounds.width
         dot.frame = NSRect(x: 10, y: header / 2 - 4, width: 8, height: 8)
         var right = width - 6
+        let actionWidth = min(24, max(18, floor((width - 78) / 5)))
         for button in [moreButton, popOutButton, sendClipboard, speakerButton, zoomButton] {
             button.isHidden = isThumbnail || (button === sendClipboard && clipboardDisabled)
             if button.isHidden { continue }
-            right -= 24
-            button.frame = NSRect(x: right, y: header / 2 - 12, width: 24, height: 24)
+            right -= actionWidth
+            button.frame = NSRect(x: right, y: header / 2 - 12, width: actionWidth, height: 24)
         }
-        let badge = transport.intrinsicContentSize.width + 8
-        transport.isHidden = right - badge - 32 < min(heading.intrinsicContentSize.width, 92) + (agentPill == nil ? 0 : 36)
-        if !transport.isHidden {
-            right -= badge + 4
-            transport.frame = NSRect(x: right, y: header / 2 - 8, width: badge, height: 16)
+
+        // Leave space for the name and agent before fitting optional badges.
+        let titleWidth = min(ceil(heading.intrinsicContentSize.width), 84)
+        let reserved = 28 + titleWidth + (agentPill == nil ? 0 : 36)
+        for field in [telemetry, transport] {
+            let size = ceil(field.intrinsicContentSize.width) + 8
+            field.isHidden = field.stringValue.isEmpty || right - size - 4 < reserved
+            if field.isHidden { continue }
+            right -= size + 4
+            field.frame = NSRect(x: right, y: header / 2 - 8, width: size, height: 16)
         }
         if let agentPill {
-            let size = min(agentPill.intrinsicContentSize.width + 8, max(0, (right - 28) * 0.52))
-            right -= size + 4
-            agentPill.frame = NSRect(x: right, y: header / 2 - 8, width: size, height: 16)
+            let size = min(agentPill.intrinsicContentSize.width + 8, right - 32 - titleWidth)
+            agentPill.isHidden = size < 32
+            if !agentPill.isHidden {
+                right -= size + 4
+                agentPill.frame = NSRect(x: right, y: header / 2 - 8, width: size, height: 16)
+            }
         }
         heading.frame = NSRect(x: 23, y: header / 2 - 9, width: max(0, right - 28), height: 18)
+        let detail = telemetry.isHidden ? telemetry.toolTip : nil
+        heading.toolTip = [tile.label, detail].compactMap { $0 }.joined(separator: "\n")
     }
 
     private func layoutFooter(height footer: CGFloat) {
