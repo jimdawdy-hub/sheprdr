@@ -182,6 +182,12 @@ extension NativeWorkspaceShellTests {
         try await fixture.wait { owner.attachedSheet == nil }
         menu.performActionForItem(at: restart)
         #expect(owner.attachedSheet == nil && fixture.record.isEmpty)
+        let beforeWakeEdit = NSMenu()
+        actions.append(to: beforeWakeEdit)
+        let staleWake = try #require(beforeWakeEdit.item(withTitle: "Wake-on-LAN"))
+        settings.wakeMAC = "02:00:00:00:00:02"
+        actions.update(profile: try fixture.store.preview(profile: settings), target: nil, visible: false, now: 2)
+        #expect(!actions.validateMenuItem(staleWake))
         let current = NSMenu()
         actions.append(to: current)
         current.performActionForItem(at: restart)
@@ -241,6 +247,9 @@ extension NativeWorkspaceShellTests {
         let confirmed = try #require(owner.attachedSheet)
         try #require(buttons("Upload", in: confirmed).first).performClick(nil)
         try await fixture.wait { pill.title.contains("1 of 2") }
+        settings.telemetry = true
+        actions.update(profile: try fixture.store.preview(profile: settings), target: target, visible: false, now: 2)
+        try #require(pill.title.contains("1 of 2"))
         drop(files)
         #expect(owner.attachedSheet == nil)
         try await fixture.wait { pill.title == "Uploaded 2 files" }
@@ -327,6 +336,9 @@ extension NativeWorkspaceShellTests {
             try await fixture.wait { fixture.record.contains("guest@synthetic:/srv/drop/") }
             pid = try #require(fixture.record.split(separator: " ").first.flatMap { pid_t($0) })
             try #require(pid > 1 && kill(pid, 0) == 0)
+            card.onRename?("Renamed during upload")
+            try #require(card.tile.label == "Renamed during upload")
+            #expect(!buttons("Uploading 0 of 1", in: window).isEmpty)
             switch reason {
             case "disconnect": card.primary.performClick(nil)
             case "failed": session.status = .failed("Disconnected"); shell.frames?.fire()

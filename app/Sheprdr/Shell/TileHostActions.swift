@@ -32,7 +32,14 @@ final class TileHostActions: NSObject, NSMenuItemValidation {
     func update(profile: WorkspaceConfig.Tile, target: DesktopInputTarget?, visible: Bool, now: TimeInterval) {
         guard card != nil else { return }
         if self.profile != profile || self.target != target {
-            invalidate()
+            let old = self.profile
+            if self.target != target || old.id != profile.id || old.kind != profile.kind ||
+               old.host != profile.host || old.port != profile.port || old.username != profile.username ||
+               old.sshTarget != profile.sshTarget || old.uploadDirectory != profile.uploadDirectory {
+                invalidate()
+            } else if old.wakeMAC != profile.wakeMAC {
+                revision += 1
+            }
             self.profile = profile
             self.target = target
         }
@@ -171,9 +178,10 @@ final class TileHostActions: NSObject, NSMenuItemValidation {
         alert.informativeText = detail
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: button).hasDestructiveAction = true
-        sheet = alert.window
-        alert.beginSheetModal(for: owner) { [weak self, revision] response in
-            guard let self, self.revision == revision else { return }
+        let prompt = alert.window
+        sheet = prompt
+        alert.beginSheetModal(for: owner) { [weak self, weak prompt] response in
+            guard let self, let prompt, self.sheet === prompt else { return }
             self.sheet = nil
             if response == .alertSecondButtonReturn { perform(self) }
         }
