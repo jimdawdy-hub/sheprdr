@@ -22,6 +22,7 @@ final class NativeTileCard: NSView {
     var onFiles: (([URL]) -> Void)? {
         didSet { if onFiles == nil { dropHint.isHidden = true } }
     }
+    var onEditProfile: (() -> Void)?
     var onSelectThumbnail: (() -> Void)?
     private static let tileIDType = NSPasteboard.PasteboardType("org.sheprdr.tile-id")
     private static let rdpClipboardHint = "RDP clipboard · Two-way text and images"
@@ -31,6 +32,7 @@ final class NativeTileCard: NSView {
     private let transport = pill()
     private let telemetry = pill()
     private let dropHint = pill()
+    private let transfer = NSButton(title: "", target: nil, action: nil)
     private var agentPill: NSTextField?
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let pending = NSTextField(labelWithString: "↻")
@@ -151,6 +153,26 @@ final class NativeTileCard: NSView {
         needsLayout = true
     }
 
+    func showTransfer(_ text: String?, link: Bool = false) {
+        let title = text ?? ""
+        let actionable = link && !title.isEmpty
+        guard transfer.title != title || transfer.isEnabled != actionable else { return }
+        transfer.title = title
+        transfer.toolTip = text
+        transfer.setAccessibilityLabel(title)
+        transfer.setAccessibilityRole(actionable ? .link : .staticText)
+        transfer.isEnabled = actionable
+        transfer.contentTintColor = actionable ? .systemCyan : .white
+        transfer.image = NSImage(systemSymbolName: actionable ? "pencil" : "arrow.up.doc", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        needsLayout = true
+    }
+
+    @objc private func editTransferProfile() {
+        guard transfer.isEnabled, !transfer.isHidden else { return }
+        onEditProfile?()
+    }
+
     func showAgents(_ agents: [CotalRosterCard], stale: Bool) {
         guard let first = agents.first else {
             guard let agentPill else { return }
@@ -205,6 +227,17 @@ final class NativeTileCard: NSView {
         dropHint.layer?.borderWidth = 1
         dropHint.layer?.cornerRadius = 9
         dropHint.isHidden = true
+        transfer.isBordered = false
+        transfer.isHidden = true
+        transfer.isEnabled = false
+        transfer.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        transfer.cell?.lineBreakMode = .byTruncatingMiddle
+        transfer.imagePosition = .imageLeading
+        transfer.wantsLayer = true
+        transfer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
+        transfer.layer?.cornerRadius = 11
+        transfer.target = self
+        transfer.action = #selector(editTransferProfile)
         moreButton.target = self
         moreButton.action = #selector(showMenu)
         focusButton.isEnabled = false
@@ -236,7 +269,7 @@ final class NativeTileCard: NSView {
         }
         for item in [dot, heading, transport, telemetry, zoomButton, speakerButton, sendClipboard, popOutButton,
                      moreButton, status, pasteError, pending, doctorButton, focusButton, primary, removeButton,
-                     notice, trustButton, dropHint] {
+                     notice, trustButton, transfer, dropHint] {
             addSubview(item)
         }
         registerForDraggedTypes([Self.tileIDType, .fileURL])
@@ -251,11 +284,12 @@ final class NativeTileCard: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
+        if hit === transfer && transfer.isEnabled { return transfer }
         if isThumbnail || hit === dot || hit === transport || hit === telemetry || hit === agentPill ||
             (hit === heading && !heading.isEditable) {
             return self
         }
-        if hit === dropHint { return video }
+        if hit === dropHint || hit === transfer { return video }
         return hit
     }
 
@@ -386,6 +420,11 @@ final class NativeTileCard: NSView {
         video?.frame = body
         let hintWidth = min(max(0, body.width - 12), dropHint.intrinsicContentSize.width + 20)
         dropHint.frame = NSRect(x: body.midX - hintWidth / 2, y: body.midY - 10, width: hintWidth, height: 20)
+        transfer.isHidden = transfer.title.isEmpty || !notice.isHidden || body.height < 32 || body.width < 58
+        if !transfer.isHidden {
+            let size = min(body.width - 16, ceil(transfer.intrinsicContentSize.width) + 20)
+            transfer.frame = NSRect(x: body.midX - size / 2, y: body.maxY - 30, width: size, height: 22)
+        }
         layoutHeader(height: header)
         layoutFooter(height: footer)
         layoutNotice(in: body)

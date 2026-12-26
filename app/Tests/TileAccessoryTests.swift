@@ -177,4 +177,43 @@ private final class AccessoryDrop: NSObject, NSDraggingInfo {
     #expect(card.draggingEntered(drop).isEmpty && !video.performDragOperation(drop))
     #expect(deliveries == [urls, urls])
 }
+
+@Test @MainActor func tileAccessoriesOnlyInterceptClicksForTheTransferProfileLink() throws {
+    let card = try accessoryCard(.moonlight)
+    let host = NSView(frame: card.frame)
+    host.addSubview(card)
+    let video = try #require(card.video)
+    let frame = video.frame
+    var edits = 0
+    card.onEditProfile = { edits += 1 }
+    let progress = "Sending project files · 50%"
+    card.showTransfer(progress)
+    card.layoutSubtreeIfNeeded()
+    let message = try #require(card.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == progress })
+    func hitMessage() -> NSView? {
+        let point = NSPoint(x: message.frame.midX, y: message.frame.midY)
+        return card.hitTest(card.convert(point, to: host))
+    }
+    #expect(!message.isHidden && message.title.contains("50%"))
+    #expect(video.frame == frame && video.frame.contains(message.frame))
+    #expect(hitMessage() === video)
+    let hint = "Add an SSH target in the profile to send files"
+    card.showTransfer(hint, link: true)
+    card.layoutSubtreeIfNeeded()
+    #expect(hitMessage() === message && message.toolTip == hint)
+    message.performClick(nil)
+    #expect(edits == 1)
+    card.isThumbnail = true
+    card.frame.size = NSSize(width: 180, height: 120)
+    card.layoutSubtreeIfNeeded()
+    #expect(video.frame.contains(message.frame) && hitMessage() === message)
+    card.showTransfer(progress)
+    card.layoutSubtreeIfNeeded()
+    #expect(hitMessage() === card)
+    message.performClick(nil)
+    #expect(edits == 1)
+    card.showTransfer(nil)
+    card.layoutSubtreeIfNeeded()
+    #expect(message.isHidden && message.toolTip == nil)
+}
 #endif
