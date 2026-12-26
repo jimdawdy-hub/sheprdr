@@ -7,7 +7,24 @@ final class CotalWatch {
         let id: UUID
         let process: PipeProcess
         let reader: DispatchSourceRead
-        var inheritedExit: siginfo_t?
+        var handoff: (exit: siginfo_t, writers: [Writer])?
+    }
+
+    // The writer can redirect stdout after handoff. Check its start time before trusting its PID again.
+    private struct Writer: Equatable {
+        let pid: pid_t
+        let seconds: UInt64
+        let microseconds: UInt64
+
+        init?(_ pid: pid_t, in group: pid_t) {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+                  info.pbi_pgid == UInt32(group) else { return nil }
+            self.pid = pid
+            seconds = info.pbi_start_tvsec
+            microseconds = info.pbi_start_tvusec
+        }
     }
 
     private let executable: URL
@@ -89,7 +106,7 @@ final class CotalWatch {
         if count > 0 {
             onOutput(Data(buffer.prefix(count)))
         } else if count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-            let exit = count == 0 ? child.inheritedExit ?? child.process.exitAtEOF() : nil
+            let exit = count == 0 ? child.handoff?.exit ?? child.process.exitAtEOF() : nil
             retireChild()
             guard count == 0 else { return unavailable(.readFailed) }
             guard let exit else { return unavailable(.observerEnded) }
@@ -99,30 +116,32 @@ final class CotalWatch {
 
     // A wrapper can hand the live stream to a child. Reap it early only with proof of that handoff.
     private func wrapperExited(id: UUID, fd: Int32) {
-        guard let child, child.id == id, Self.ownsWriter(in: child.process.pid, readFD: fd),
-              let exit = child.process.status(reap: true), exit.si_pid == child.process.pid else { return }
-        self.child?.inheritedExit = exit
+        guard let child, child.id == id else { return }
+        let writers = Self.writers(in: child.process.pid, readFD: fd)
+        guard !writers.isEmpty, let exit = child.process.status(reap: true), exit.si_pid == child.process.pid else { return }
+        self.child?.handoff = (exit, writers)
     }
 
-    private nonisolated static func ownsWriter(in group: pid_t, readFD: Int32) -> Bool {
+    private nonisolated static func writers(in group: pid_t, readFD: Int32) -> [Writer] {
         var read = pipe_fdinfo()
         let size = Int32(MemoryLayout<pipe_fdinfo>.size)
         guard proc_pidfdinfo(getpid(), readFD, PROC_PIDFDPIPEINFO, &read, size) == size,
-              read.pipeinfo.pipe_peerhandle != 0 else { return false }
+              read.pipeinfo.pipe_peerhandle != 0 else { return [] }
         let filter = UInt32(PROC_PGRP_ONLY)
         let stride = MemoryLayout<pid_t>.stride
         let bytes = proc_listpids(filter, UInt32(group), nil, 0)
-        guard bytes > 0, Int(bytes).isMultiple(of: stride) else { return false }
+        guard bytes > 0, Int(bytes).isMultiple(of: stride) else { return [] }
         var pids = [pid_t](repeating: 0, count: Int(bytes) / stride)
         let written = proc_listpids(filter, UInt32(group), &pids, bytes)
-        guard written > 0 else { return false }
+        guard written > 0 else { return [] }
+        var writers: [Writer] = []
         for pid in pids.prefix(Int(written) / stride) where pid > 1 && pid != group {
             var write = pipe_fdinfo()
             if proc_pidfdinfo(pid, STDOUT_FILENO, PROC_PIDFDPIPEINFO, &write, size) == size,
                write.pipeinfo.pipe_handle == read.pipeinfo.pipe_peerhandle,
-               getpgid(pid) == group { return true }
+               let writer = Writer(pid, in: group) { writers.append(writer) }
         }
-        return false
+        return writers
     }
 
     private func retireChild() {
@@ -133,10 +152,11 @@ final class CotalWatch {
 
     private nonisolated static func terminate(_ child: Child) {
         defer { child.reader.cancel() }
-        guard child.inheritedExit != nil else { return child.process.terminate() }
+        guard let handoff = child.handoff else { return child.process.terminate() }
         let pid = child.process.pid
         for signal in [SIGTERM, SIGKILL] {
-            guard pid != getpgrp(), Self.ownsWriter(in: pid, readFD: Int32(child.reader.handle)),
+            guard pid != getpgrp(), handoff.writers.contains(where: { Writer($0.pid, in: pid) == $0 }) ||
+                    !writers(in: pid, readFD: Int32(child.reader.handle)).isEmpty,
                   kill(pid, 0) == -1, errno == ESRCH else { return }
             kill(-pid, signal)
         }

@@ -66,10 +66,14 @@ struct CotalChildTests {
         #expect(!unavailable)
     }
 
-    @Test func wrapperExitReapsAWatcherWithRedirectedOutputBeforeRetry() async throws {
+    @Test(arguments: ["/bin/sleep 12 </dev/null >/dev/null 2>&1 &", """
+        (while kill -0 $$ 2>/dev/null; do /bin/sleep 0.02; done
+         exec /bin/sleep 12 </dev/null >/dev/null 2>&1) &
+        """])
+    func wrapperExitReapsAWatcherWithRedirectedOutputBeforeRetry(child: String) async throws {
         let file = try observer("""
         trap '' TERM
-        /bin/sleep 12 </dev/null >/dev/null 2>&1 &
+        \(child)
         echo $$ $!
         exit 23
         """)
