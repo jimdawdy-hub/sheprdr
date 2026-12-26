@@ -615,5 +615,40 @@ extension NativeWorkspaceShellTests {
             #expect(card.primary.title == "Reconnect")
         }
     }
+
+    @Test func rejectedRDPConstructionCannotLeaveAReusableLoginForAnotherConnection() async throws {
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            let tile = try #require(store.config.tiles.first { $0.kind == .rdp })
+            var profile = WorkspaceProfile(tile: tile)
+            profile.host = "127.0.0.1"
+            profile.width = 65536
+            try store.save(profile: profile)
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .rdp })
+            try #require(card.tile.width == 65536 && card.tile.host == "127.0.0.1")
+            let original = try attachReady(card, to: window)
+            original.allowsAutomaticReconnect = true
+            shell.attach(original, profile: card.tile) {
+                shell.startRDP(card.tile, in: card, credentials: (nil, nil))
+            }
+            original.status = .failed("Temporary outage")
+            for _ in 0..<200 where card.status.stringValue != "Unable to start connection." {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(card.status.stringValue == "Unable to start connection.")
+            let replacement = try attachReady(card, to: window, generation: 2)
+            replacement.allowsAutomaticReconnect = true
+            replacement.status = .failed("Lost connection")
+            for _ in 0..<80 where !replacement.disconnected { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(replacement.disconnected)
+            #expect(card.primary.title == "Reconnect")
+            #expect(card.status.stringValue == "Lost connection")
+        }
+    }
 }
 #endif

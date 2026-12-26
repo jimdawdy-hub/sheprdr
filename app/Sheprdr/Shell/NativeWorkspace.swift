@@ -1063,6 +1063,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             card.showConnecting()
         } else {
             sessions[tile.id] = nil
+            recovery[tile.id] = nil
             card.showEnded(.failed("Unable to start connection."))
         }
     }
