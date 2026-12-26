@@ -62,7 +62,7 @@ In **VM Setup**, choose **RDP** and enter the host and port shown by the compute
 | --- | --- |
 | [Windows Remote Desktop](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access) | Enable Remote Desktop on Windows Pro, Enterprise, Education or Server and allow the account to connect. Keep Network Level Authentication enabled. Use the account password and a user name such as `DOMAIN\alex` or `alex@example.org`. Windows Home cannot host a built-in RDP session. |
 | [GNOME Desktop Sharing](https://help.gnome.org/gnome-help/sharing-desktop.html) | Use the Login Details and port under Remote Desktop in GNOME Settings. Enable remote control to type and click. With [Remote Login](https://help.gnome.org/gnome-help/remote-login.html) also enabled, Remote Login uses 3389 and Desktop Sharing can move to another port such as 3390. |
-| [KDE Plasma](https://github.com/KDE/krdp) | Enable Remote Desktop in System Settings and use the account and port configured for that service. |
+| [KDE Plasma](https://github.com/KDE/krdp) | Enable Remote Desktop in System Settings and use the account and port configured for that service. Use KRdp 6.4 or later with FreeRDP 3. |
 | [xrdp](https://www.xrdp.org/) on Linux | Use the RDP port and Linux login. If your server presents a graphical sign-in screen, you can leave the password blank in Sheprdr and sign in there. |
 
 For a self-signed certificate, compare the full SHA-256 fingerprint with a trusted copy from the host before choosing **Trust & Connect**. GNOME shows it under **Verify Encryption**. Sheprdr saves the fingerprint for that profile and blocks a changed certificate. After verifying a replacement independently, use **Forget Certificate** in VM Setup, save and reconnect.
@@ -72,6 +72,8 @@ After a rejected login, choose **Sign In…** on the tile to try another passwor
 The native client supports TLS and NLA. The bundled build omits Kerberos. On disposable Debian VMs, the native client connected to xrdp and to a headless GNOME Remote Desktop session, sent keyboard input and captured full-size screenshots. The xrdp tests also covered live resizing and two-way clipboard text.
 
 Local FreeRDP peers exercised NLA with both plain and domain-qualified user names. A Windows host and GNOME’s handoff from Remote Login to a user session still need separate checks.
+
+**KDE shows video but typing has no effect.** In a Debian VM with KRdp 6.3.5 and FreeRDP 3.15, the server interpreted key presses as releases. Update the host to a version with [KDE’s FreeRDP 3 keyboard fix](https://github.com/KDE/krdp/commit/0fcf4e51e4683d9253ad226c3d8b663651cec9e0), included in [KRdp 6.4](https://github.com/KDE/krdp/blob/v6.4.0/src/InputHandler.cpp#L186), or use xrdp.
 
 ## Use the workspace
 

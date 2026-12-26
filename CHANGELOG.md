@@ -17,6 +17,7 @@
 ### Remote desktops
 
 - Connect to Windows Remote Desktop, GNOME Desktop Sharing, KDE Plasma or xrdp with a hostname and port. Check the service and network path in Connection Doctor. Credential and certificate failures pause automatic reconnects.
+- For KDE Plasma with FreeRDP 3, use KRdp 6.4 or later. KRdp 6.3.5 can show video while ignoring key presses. [KDE’s keyboard fix](https://github.com/KDE/krdp/commit/0fcf4e51e4683d9253ad226c3d8b663651cec9e0)
 - Saving a corrected RDP password in VM Setup clears the previous sign-in error for that account. Choose **Reconnect** to try again.
 - RDP updates a display layer from new framebuffer revisions, requests resolution changes when supported, and shares text and images through the native clipboard channel.
 - A late RDP reply no longer overwrites a newer Mac copy. Targeted clipboard pushes ignore identical replies, and Sunshine cancels a queued push if the Mac clipboard changed after the click.
