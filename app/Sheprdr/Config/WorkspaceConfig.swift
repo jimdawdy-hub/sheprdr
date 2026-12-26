@@ -200,6 +200,11 @@ struct WorkspaceConfig: Decodable {
         var space: String { spaceName ?? "main" }
         var agentTiles: [String: String] { assignments ?? [:] }
 
+        var fields: [String: String] {
+            ["enabled": optIn.map(String.init), "executable": path.map(tomlString),
+             "space": spaceName.map(tomlString)].compactMapValues { $0 }
+        }
+
         private enum CodingKeys: String, CodingKey {
             case optIn = "enabled"
             case path = "executable"
@@ -260,7 +265,8 @@ struct WorkspaceConfig: Decodable {
             throw InvalidSetting("clipboard.max_bytes", "must be in 1...1048576.")
         }
         let path = cotal.executablePath
-        guard (path.hasPrefix("/") && path.count > 1) || (path.hasPrefix("~/") && path.count > 2) else {
+        guard !path.utf8.contains(0),
+              (path.hasPrefix("/") && path.count > 1) || (path.hasPrefix("~/") && path.count > 2) else {
             throw InvalidSetting("cotal.executable", "must be an absolute path or begin with ~/.")
         }
         guard Self.matches(cotal.space, "[A-Za-z0-9_][A-Za-z0-9_.-]*") else {

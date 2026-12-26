@@ -77,6 +77,16 @@ final class WorkspaceSettingsStore {
         }
     }
 
+    @discardableResult
+    func saveCotal(enabled: Bool, executable: String, space: String) throws -> WorkspaceConfig {
+        try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8)).cotal
+            guard current.fields == config.cotal.fields else { throw WorkspaceEditError.changed("Cotal settings") }
+            return try SettingsTOML.update(source, section: .table("cotal"), before: current.fields,
+                after: ["enabled": String(enabled), "executable": tomlString(executable), "space": tomlString(space)])
+        }
+    }
+
     private static func edit(_ profile: WorkspaceProfile, in text: String) throws -> String {
         guard profile.kind != .macAnchor else { throw WorkspaceEditError.noProfile }
         let current = try WorkspaceConfig.load(Data(text.utf8))

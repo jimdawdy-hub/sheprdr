@@ -45,4 +45,81 @@ struct WorkspaceIntegrationTests {
             try WorkspaceConfig.load(Data((minimal + "[cotal]\nenabled = 'yes'").utf8))
         }
     }
+
+    @Test func unsafeWatcherPathsLeaveTheFileIntact() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(minimal.utf8).write(to: url)
+        let store = try WorkspaceSettingsStore(url: url)
+        #expect(throws: (any Error).self) {
+            try store.saveCotal(enabled: true, executable: "/usr/bin/false\0suffix", space: "main")
+        }
+        #expect(try Data(contentsOf: url) == Data(minimal.utf8))
+    }
+
+    @Test func enablingLegacyIntegrationKeepsAssignmentsAndRejectsAStaleExecutable() throws {
+        let source = minimal + """
+        [cotal]
+        executable = '/usr/bin/false'  # trusted program
+        space = "main"
+        [cotal.agent_tiles]
+        'desk' = 'mac'
+        """
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(source.utf8).write(to: url)
+        let store = try WorkspaceSettingsStore(url: url)
+        let stale = try WorkspaceSettingsStore(url: url)
+        let config = try store.saveCotal(enabled: true, executable: "/usr/bin/true", space: "main")
+        #expect(config.cotal.enabled)
+        #expect(config.cotal.agentTiles == ["desk": "mac"])
+        let saved = try String(contentsOf: url, encoding: .utf8)
+        #expect(saved.contains("  # trusted program"))
+        #expect(saved.hasSuffix("'desk' = 'mac'"))
+        #expect(throws: WorkspaceEditError.self) {
+            try stale.saveCotal(enabled: true, executable: "/usr/bin/false", space: "other")
+        }
+        #expect(try String(contentsOf: url, encoding: .utf8) == saved)
+    }
+
+    @MainActor @Test func integrationsTabAddsAndDisablesTheWatcherInAnExistingWorkspace() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(minimal.utf8).write(to: url)
+        let store = try WorkspaceSettingsStore(url: url)
+        var changes: [Bool] = []
+        let settings = WorkspaceSettingsController(store: store) { changes.append($0.cotal.enabled) }
+        settings.showKeybindings()
+        defer { settings.window.close() }
+        let tabs = try #require(settings.window.contentView?.control(NSSegmentedControl.self))
+        let tab = try #require((0..<tabs.segmentCount).first { tabs.label(forSegment: $0) == "Integrations" })
+        tabs.selectedSegment = tab
+        tabs.sendAction(tabs.action, to: tabs.target)
+        let panel = try #require(settings.window.contentView)
+        let enabled = try #require(panel.control(NSButton.self, "cotal.enabled"))
+        let path = try #require(panel.control(NSTextField.self, "cotal.executable"))
+        let space = try #require(panel.control(NSTextField.self, "cotal.space"))
+        let save = try #require(panel.control(NSButton.self, "cotal.save"))
+        #expect(enabled.state == .off)
+        path.stringValue = "/usr/bin/false"
+        space.stringValue = "team"
+        enabled.performClick(nil)
+        save.performClick(nil)
+        let saved = try WorkspaceSettingsStore(url: url).config.cotal
+        #expect(saved.enabled)
+        #expect(saved.executable.path == "/usr/bin/false")
+        #expect(saved.space == "team")
+        enabled.performClick(nil)
+        save.performClick(nil)
+        #expect(changes == [true, false])
+        #expect(try !WorkspaceSettingsStore(url: url).config.cotal.enabled)
+        #expect(try String(contentsOf: url, encoding: .utf8).hasPrefix(minimal))
+    }
+}
+
+private extension NSView {
+    func control<T: NSView>(_ type: T.Type, _ id: String? = nil) -> T? {
+        if let control = self as? T, id == nil || identifier?.rawValue == id { return control }
+        return subviews.compactMap { $0.control(type, id) }.first
+    }
 }

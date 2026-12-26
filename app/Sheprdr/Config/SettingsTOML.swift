@@ -21,7 +21,7 @@ enum WorkspaceEditError: LocalizedError {
 
 /// Retains original text around the small set of scalar fields the Settings editor owns.
 struct SettingsTOML {
-    enum Section: Equatable { case window, tile(Int), other }
+    enum Section: Equatable { case window, tile(Int), table(String), other }
 
     static func update(_ source: String, section: Section, before: [String: String], after: [String: String]) throws -> String {
         let changed = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }
@@ -65,6 +65,9 @@ struct SettingsTOML {
                     nextTile += 1
                 } else if let window = try? table.table(forKey: "window"), window.keys.isEmpty {
                     current = .window
+                } else if case let .table(name) = section,
+                          let group = try? table.table(forKey: name), group.keys.isEmpty {
+                    current = section
                 } else {
                     current = .other
                 }
@@ -74,6 +77,11 @@ struct SettingsTOML {
                 continue
             }
             output += statement
+        }
+        if !found, case let .table(name) = section {
+            output += "\(newline)[\(name)]\(newline)"
+            current = section
+            found = true
         }
         try addMissingFields()
         guard found else { throw WorkspaceEditError.layout }

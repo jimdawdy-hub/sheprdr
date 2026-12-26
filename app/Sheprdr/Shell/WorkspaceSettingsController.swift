@@ -35,6 +35,10 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     private let zoom = NSTextField()
     private let toMac = NSTextField()
     private let keyStatus = NSTextField(wrappingLabelWithString: "")
+    private let cotalEnabled = NSButton(checkboxWithTitle: "Enable Cotal", target: nil, action: nil)
+    private let cotalPath = NSTextField()
+    private let cotalSpace = NSTextField()
+    private let cotalStatus = NSTextField(wrappingLabelWithString: "")
     private var editor: WorkspaceSettingsProfileEditor?
     private var transient = PendingRDPLogins()
 
@@ -86,8 +90,31 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         present(tab: 1, title: "Keybindings", body: form)
     }
 
+    func showIntegrations() {
+        editor?.stop()
+        editor = nil
+        let form = SettingsForm()
+        cotalEnabled.state = store.config.cotal.enabled ? .on : .off
+        cotalPath.stringValue = store.config.cotal.executablePath
+        cotalSpace.stringValue = store.config.cotal.space
+        cotalEnabled.identifier = .init("cotal.enabled")
+        cotalPath.identifier = .init("cotal.executable")
+        cotalSpace.identifier = .init("cotal.space")
+        cotalStatus.stringValue = ""
+        form.addArrangedSubview(cotalEnabled)
+        form.note("Run the Cotal watcher to show live agent status in the sidebar and on assigned desktops.")
+        form.row("Executable", cotalPath)
+        form.row("Space", cotalSpace)
+        form.note("Enter the full path to your trusted Cotal executable. Paths beginning with ~/ are supported.")
+        let save = NSButton(title: "Save Integrations", target: self, action: #selector(saveIntegrations))
+        save.identifier = .init("cotal.save")
+        form.addArrangedSubview(save)
+        form.full(cotalStatus)
+        present(tab: 2, title: "Integrations", body: form)
+    }
+
     private func present(tab: Int, title: String, body: SettingsForm) {
-        let tabs = NSSegmentedControl(labels: ["VM Setup", "Keybindings"], trackingMode: .selectOne,
+        let tabs = NSSegmentedControl(labels: ["VM Setup", "Keybindings", "Integrations"], trackingMode: .selectOne,
                                      target: self, action: #selector(switchTab(_:)))
         tabs.selectedSegment = tab
         let done = NSButton(title: "Done", target: self, action: #selector(closeWindow))
@@ -107,7 +134,20 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     }
 
     @objc private func switchTab(_ tabs: NSSegmentedControl) {
-        if tabs.selectedSegment == 0 { showVMSetup() } else { showKeybindings() }
+        switch tabs.selectedSegment {
+        case 1: showKeybindings()
+        case 2: showIntegrations()
+        default: showVMSetup()
+        }
+    }
+
+    @objc private func saveIntegrations() {
+        do {
+            let updated = try store.saveCotal(enabled: cotalEnabled.state == .on,
+                                               executable: cotalPath.stringValue, space: cotalSpace.stringValue)
+            onSave(updated)
+            cotalStatus.stringValue = "Integrations saved."
+        } catch { cotalStatus.stringValue = error.localizedDescription }
     }
 
     @objc private func saveKeys() {
@@ -127,7 +167,7 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     }
 }
 
-/// A native, scrollable form shared by the two Settings pages.
+/// A native, scrollable form shared by Settings pages.
 @MainActor
 final class SettingsForm: NSStackView {
     init() {
