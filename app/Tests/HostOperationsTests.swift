@@ -49,10 +49,11 @@ private struct HostFixture {
     func remove() { try? FileManager.default.removeItem(at: directory) }
 }
 
-@Test(arguments: [true, false])
-func diagnosticsReapPingBeforeQuitOrCancellationReturns(quit: Bool) async throws {
+@Test(arguments: [true, false], [true, false])
+func diagnosticsReapHelpersBeforeQuitOrCancellationReturns(quit: Bool, ping: Bool) async throws {
+    let expected = ping ? "-n -c 1 127.0.0.1" : "status --json"
     let fixture = try HostFixture("""
-    [ "$*" = "-n -c 1 127.0.0.1" ] || exit 2
+    [ "$*" = "\(expected)" ] || exit 2
     trap '' TERM
     /bin/sleep 20 &
     echo "$$ $!" > "$0.pids"
@@ -62,7 +63,9 @@ func diagnosticsReapPingBeforeQuitOrCancellationReturns(quit: Bool) async throws
     defer { fixture.remove() }
     let center = NotificationCenter()
     let task = Task {
-        await ConnectionProbe.ping(host: "127.0.0.1", executable: fixture.executable, notifications: center)
+        if ping { return await ConnectionProbe.ping(host: "127.0.0.1", executable: fixture.executable, notifications: center) }
+        _ = try await DiscoveryTailnet.status(executable: fixture.executable, notifications: center)
+        return true
     }
     defer { task.cancel() }
     for _ in 0..<150 where !FileManager.default.fileExists(atPath: fixture.record.path) {
@@ -78,9 +81,27 @@ func diagnosticsReapPingBeforeQuitOrCancellationReturns(quit: Bool) async throws
         task.cancel()
     }
     #expect(kill(pids[0], 0) == -1 && errno == ESRCH)
-    #expect(await !task.value)
+    if ping {
+        #expect(try await !task.value)
+    } else {
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+    }
     for _ in 0..<50 where kill(pids[1], 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
     #expect(kill(pids[1], 0) == -1 && errno == ESRCH)
+}
+
+@Test func diagnosticsTailnetHandlesMissingClientsAndTimesOutHungCommands() async throws {
+    let fixture = try HostFixture("echo $$ > \"$0.record\"\nexec /bin/sleep 20")
+    defer { fixture.remove() }
+    let center = NotificationCenter()
+    await #expect(throws: DiscoveryError.tailnetClientMissing) {
+        _ = try await DiscoveryTailnet.status(executable: nil, notifications: center)
+    }
+    await #expect(throws: DiscoveryError.tailnetUnavailable) {
+        _ = try await DiscoveryTailnet.status(executable: fixture.executable, notifications: center)
+    }
+    let pid = try #require(Int32(String(contentsOf: fixture.record, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+    #expect(pid > 1 && kill(pid, 0) == -1 && errno == ESRCH)
 }
 
 @Test func diagnosticsTailnetKeepsItsCLIEnvironmentAndLargerOutputBudgetPrivate() async throws {
