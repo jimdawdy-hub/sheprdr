@@ -303,5 +303,35 @@ extension NativeWorkspaceShellTests {
             #expect(card.primary.title == "Cancel")
         }
     }
+
+    @Test func firstTrustKeepsTheSavedLoginEligibleForReconnect() async throws {
+        let (fd, port) = try closedPort()
+        defer { close(fd) }
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.host = "127.0.0.1"
+            profile.port = port
+            profile.username = "fixture"
+            try store.save(profile: profile)
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.host == "127.0.0.1" })
+            let pin = String(repeating: "ab", count: 32)
+            let pending = ReadySession(id: card.tile.id)
+            pending.status = .needsCertificateTrust(pin)
+            pending.loginForTrustRetry = ("fixture", "test-only")
+            shell.attach(pending, profile: card.tile, reconnect: { Issue.record("Retried an untrusted profile") })
+            for _ in 0..<80 where card.trustButton.isHidden { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(!card.trustButton.isHidden)
+            card.trustButton.performClick(nil)
+            #expect(pending.disconnected && card.tile.normalizedCertificateSHA256 == pin)
+            for _ in 0..<390 where !card.status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(card.status.stringValue.contains("2s") && card.primary.title == "Cancel")
+        }
+    }
 }
 #endif

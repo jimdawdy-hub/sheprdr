@@ -41,6 +41,7 @@ enum NativeDesktopStatus: Equatable {
 protocol NativeDesktopSession: AnyObject {
     var target: DesktopInputTarget { get }
     var status: NativeDesktopStatus { get }
+    var loginForTrustRetry: (username: String?, password: String?)? { get }
     var allowsAutomaticReconnect: Bool { get }
     func present(in view: NativeGuestView)
     func paste(_ text: GuestPasteText, terminal: Bool) async throws
@@ -51,6 +52,7 @@ protocol NativeDesktopSession: AnyObject {
 }
 
 extension NativeDesktopSession {
+    var loginForTrustRetry: (username: String?, password: String?)? { nil }
     var allowsAutomaticReconnect: Bool { false }
 }
 #endif

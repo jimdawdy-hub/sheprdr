@@ -9,6 +9,7 @@ struct NativeWorkspaceShellTests {
         let target: DesktopInputTarget
         var status = NativeDesktopStatus.ready
         var allowsAutomaticReconnect = false
+        var loginForTrustRetry: (username: String?, password: String?)?
         var keys: [String] = []
         init(id: String = "test", generation: UInt64 = 1) {
             target = DesktopInputTarget(id: id, generation: generation, transport: .rdp)
@@ -133,6 +134,8 @@ struct NativeWorkspaceShellTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let shell = try NativeWorkspace(store: WorkspaceSettingsStore(url: file), defaults: defaults)
+        shell.lookupPassword = { _, _ in nil }
+        shell.savePassword = { _, _, _ in Issue.record("Unexpected password write"); return -1 }
         let notification = Notification(name: NSApplication.didFinishLaunchingNotification)
         shell.applicationDidFinishLaunching(notification)
         #expect(!WorkspaceFirstUse.shouldOpenSetup(at: file.resolvingSymlinksInPath(), hasGuests: false, defaults: defaults))

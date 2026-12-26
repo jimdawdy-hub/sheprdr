@@ -975,15 +975,16 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func trustDesktop(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let card = card(id),
-              let session = sessions[id] as? RDPDesktopSession,
+              let session = sessions[id], session.target.transport == .rdp,
               case let .needsCertificateTrust(fingerprint) = session.status,
               let original = connectionProfiles[id], let login = session.loginForTrustRetry else { return }
+        let saved = login.password != nil && recovery[id] != nil
         disconnect(id)
         do {
             let updated = try store.trustRDP(fingerprint, for: original)
             applySettings(updated)
             guard let tile = updated.tiles.first(where: { $0.id == id }) else { return }
-            startRDP(tile, in: card, credentials: login)
+            startRDP(tile, in: card, credentials: login, saved: saved)
         } catch {
             card.status.stringValue = error.localizedDescription
             card.status.toolTip = error.localizedDescription
