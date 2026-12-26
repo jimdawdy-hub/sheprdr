@@ -379,6 +379,7 @@ final class NativeTileCard: NSView {
 
     func showToast(_ message: String) {
         guard hasLiveDesktop else { return }
+        showPasteError(nil)
         toast?.cancel()
         status.stringValue = message
         status.toolTip = message

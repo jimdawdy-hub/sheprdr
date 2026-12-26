@@ -69,6 +69,25 @@ extension NativeWorkspaceShellTests {
     #expect(card.status.stringValue == "Connected")
 }
 
+@Test @MainActor func tileCardScreenshotToastReplacesAnEarlierPasteError() throws {
+    let card = try testCard()
+    card.hasLiveDesktop = true
+    card.showPasteError("Paste failed")
+    card.layoutSubtreeIfNeeded()
+    let error = try #require(card.subviews.compactMap { $0 as? NSTextField }.first {
+        $0.stringValue == "Paste failed"
+    })
+    try #require(card.status.isHidden && !error.isHidden)
+
+    card.showToast("Screenshot copied")
+    card.layoutSubtreeIfNeeded()
+    #expect(!card.status.isHidden)
+    #expect(card.status.stringValue == "Screenshot copied")
+    #expect(card.status.toolTip == "Screenshot copied")
+    #expect(error.isHidden && error.toolTip == nil)
+    card.showEnded(.disconnected)
+}
+
 @Test @MainActor func tileCardToastYieldsToErrorsAndRestoresCurrentActivity() async throws {
     let card = try testCard()
     let ended = try testCard()
