@@ -3,13 +3,17 @@ import AppKit
 
 /// Follows one card through profile edits, reconnects and changes in visibility.
 @MainActor
-final class TileHostActions: NSObject {
+final class TileHostActions: NSObject, NSMenuItemValidation {
     private weak var card: NativeTileCard?
     private let operations: HostOperations
     private var profile: WorkspaceConfig.Tile
     private var target: DesktopInputTarget?
     private var poll: Task<Void, Never>?
     private var nextPoll: TimeInterval?
+    private var revision = 0
+    private weak var sheet: NSWindow?
+    private var operation: Task<Void, Never>?
+    private var dismissal: Task<Void, Never>?
 
     init(card: NativeTileCard, operations: HostOperations) {
         self.card = card
@@ -18,12 +22,16 @@ final class TileHostActions: NSObject {
         super.init()
     }
 
-    deinit { poll?.cancel() }
+    deinit {
+        poll?.cancel()
+        operation?.cancel()
+        dismissal?.cancel()
+    }
 
     func update(profile: WorkspaceConfig.Tile, target: DesktopInputTarget?, visible: Bool, now: TimeInterval) {
         guard card != nil else { return }
         if self.profile != profile || self.target != target {
-            pauseTelemetry()
+            invalidate()
             self.profile = profile
             self.target = target
         }
@@ -47,8 +55,22 @@ final class TileHostActions: NSObject {
     }
 
     func stop() {
-        pauseTelemetry()
+        invalidate()
         card = nil
+    }
+
+    private func invalidate() {
+        revision += 1
+        pauseTelemetry()
+        if let sheet {
+            self.sheet = nil
+            sheet.sheetParent?.endSheet(sheet, returnCode: .cancel)
+        }
+        if operation != nil || dismissal != nil { present(nil) }
+        operation?.cancel()
+        operation = nil
+        dismissal?.cancel()
+        dismissal = nil
     }
 
     private func pauseTelemetry() {
@@ -73,6 +95,104 @@ final class TileHostActions: NSObject {
             detail.append("VRAM \(used) / \(total) MiB")
         }
         card?.showTelemetry(brief.joined(separator: " · "), detail: detail.joined(separator: "\n"))
+    }
+
+    func append(to menu: NSMenu) {
+        guard card != nil, profile.sshTarget != nil || profile.wakeMAC != nil else { return }
+        if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
+        func add(_ title: String, _ selector: Selector) {
+            let item = menu.addItem(withTitle: title, action: selector, keyEquivalent: "")
+            item.target = self
+            item.tag = revision
+        }
+        if profile.sshTarget != nil {
+            add("Open SSH in Terminal", #selector(openSSH(_:)))
+            add("Restart Remote Desktop Service…", #selector(restart(_:)))
+        }
+        if profile.wakeMAC != nil { add("Wake-on-LAN", #selector(wake(_:))) }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        card != nil && menuItem.tag == revision && operation == nil && sheet == nil
+    }
+
+    @objc private func openSSH(_ item: NSMenuItem) {
+        guard validateMenuItem(item), let ssh = profile.sshTarget else { return }
+        run("Opening Terminal…", success: "SSH opened in Terminal") { try await $0.openTerminal(target: ssh) }
+    }
+
+    @objc private func wake(_ item: NSMenuItem) {
+        guard validateMenuItem(item), let mac = profile.wakeMAC else { return }
+        run("Sending wake packet…", success: "Wake packet sent") { try await $0.wake(mac: mac) }
+    }
+
+    @objc private func restart(_ item: NSMenuItem) {
+        guard validateMenuItem(item), let ssh = profile.sshTarget else { return }
+        let service: HostService = profile.kind == .rdp ? .xrdp : .sunshine
+        let name = service == .xrdp ? "xrdp" : "Sunshine"
+        let warning = service == .xrdp
+            ? "This restarts Linux xrdp only. Windows and GNOME Remote Desktop are unsupported."
+            : "This restarts the sunshine user service."
+        let detail = "\(warning) Active sessions on \(profile.host ?? profile.label) may disconnect."
+        confirm("Restart \(name) on \(ssh)?", detail: detail, button: "Restart") { controller in
+            controller.run("Restarting \(name)…", success: "\(name) restarted") {
+                try await $0.restart(service, target: ssh)
+            }
+        }
+    }
+
+    private func confirm(_ title: String, detail: String, button: String,
+                         perform: @escaping (TileHostActions) -> Void) {
+        guard let owner = card?.window, owner.attachedSheet == nil, sheet == nil, operation == nil else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: button).hasDestructiveAction = true
+        sheet = alert.window
+        alert.beginSheetModal(for: owner) { [weak self, revision] response in
+            guard let self, self.revision == revision else { return }
+            self.sheet = nil
+            if response == .alertSecondButtonReturn { perform(self) }
+        }
+    }
+
+    private func run(_ progress: String, success: String, perform: @escaping (HostOperations) async throws -> Void) {
+        dismissal?.cancel()
+        dismissal = nil
+        present(progress)
+        operation = Task { [weak self, operations] in
+            let result: String
+            do {
+                try await perform(operations)
+                result = success
+            } catch {
+                result = error.localizedDescription
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.operation = nil
+            self.finish(result)
+        }
+    }
+
+    private func present(_ text: String?) {
+        if target == nil, card?.doctorButton.isHidden == false {
+            // A failed connection already uses the video area for its diagnostic.
+            card?.showPasteError(text)
+        } else {
+            card?.showTransfer(text)
+        }
+    }
+
+    private func finish(_ message: String) {
+        present(message)
+        dismissal = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.present(nil)
+            self?.dismissal = nil
+        }
     }
 }
 #endif

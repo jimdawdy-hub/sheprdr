@@ -27,8 +27,27 @@ private struct HostActionFixture {
     func remove() { try? FileManager.default.removeItem(at: directory) }
 
     func wait(for condition: () -> Bool) async throws {
-        for _ in 0..<400 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<400 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
         try #require(condition())
+    }
+
+    func window(for card: NativeTileCard) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.contentView = card
+        return window
+    }
+
+    func sheetText(in window: NSWindow) throws -> String {
+        let content = try #require(window.attachedSheet?.contentView)
+        func text(in view: NSView) -> [String] {
+            if let field = view as? NSTextField { return [field.stringValue] }
+            return view.subviews.flatMap { text(in: $0) }
+        }
+        return text(in: content).joined(separator: " ")
     }
 }
 
@@ -79,5 +98,54 @@ private struct HostActionFixture {
     #expect(fixture.record == "poll\npoll\npoll\n")
     actions.stop()
     #expect(badge.stringValue.isEmpty && badge.toolTip == nil)
+}
+
+extension NativeWorkspaceShellTests {
+    @Test(arguments: [true, false])
+    func tileHostActionsConfirmTheExactOfflineServiceAndInvalidateStaleChoices(rdp: Bool) async throws {
+        let fixture = try HostActionFixture(#"printf '%s\n' "$@" >> "$0.record""#)
+        defer { fixture.remove() }
+        var settings = WorkspaceProfile(host: "desktop.invalid", kind: rdp ? .rdp : .moonlight)
+        settings.sshTarget = "guest@synthetic"
+        settings.wakeMAC = "02:00:00:00:00:01"
+        let card = try NativeTileCard(tile: fixture.store.preview(profile: settings))
+        let owner = fixture.window(for: card)
+        defer { owner.orderOut(nil) }
+        let actions = TileHostActions(card: card, operations: fixture.operations)
+        defer { actions.stop() }
+        let menu = NSMenu()
+        actions.append(to: menu)
+        #expect(menu.items.map(\.title) == ["Open SSH in Terminal", "Restart Remote Desktop Service…", "Wake-on-LAN"])
+        let restart = menu.indexOfItem(withTitle: "Restart Remote Desktop Service…")
+        try #require(restart >= 0)
+        menu.performActionForItem(at: restart)
+        let text = try fixture.sheetText(in: owner)
+        #expect(text.contains("guest@synthetic") && text.contains("desktop.invalid"))
+        #expect(text.lowercased().contains(rdp ? "xrdp" : "sunshine"))
+        if rdp { #expect(text.contains("Windows") && text.contains("GNOME")) }
+        let sheet = try #require(owner.attachedSheet)
+        let cancel = try #require(buttons("Cancel", in: sheet).first)
+        #expect(buttons("Restart", in: sheet).first?.hasDestructiveAction == true)
+        cancel.performClick(nil)
+        try await fixture.wait { owner.attachedSheet == nil }
+        #expect(fixture.record.isEmpty)
+
+        menu.performActionForItem(at: restart)
+        try #require(owner.attachedSheet != nil)
+        settings.sshTarget = "guest@other"
+        let changed = try fixture.store.preview(profile: settings)
+        actions.update(profile: changed, target: nil, visible: false, now: 1)
+        try await fixture.wait { owner.attachedSheet == nil }
+        menu.performActionForItem(at: restart)
+        #expect(owner.attachedSheet == nil && fixture.record.isEmpty)
+        let current = NSMenu()
+        actions.append(to: current)
+        current.performActionForItem(at: restart)
+        let confirmation = try #require(owner.attachedSheet)
+        try #require(buttons("Restart", in: confirmation).first).performClick(nil)
+        try await fixture.wait { !fixture.record.isEmpty }
+        let command = rdp ? "sudo -n systemctl restart xrdp" : "systemctl --user restart sunshine"
+        #expect(fixture.record.hasSuffix("\nguest@other\n\(command)\n"))
+    }
 }
 #endif
