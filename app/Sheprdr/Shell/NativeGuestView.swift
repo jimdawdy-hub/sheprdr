@@ -1,6 +1,7 @@
 #if canImport(CSheprdrRDP)
 import AppKit
 import AVFoundation
+import VideoToolbox
 
 @MainActor
 final class NativeGuestView: NSView {
@@ -39,6 +40,15 @@ final class NativeGuestView: NSView {
     }
     var streamCanAcceptFrames: Bool { streamLayer.sampleBufferRenderer.isReadyForMoreMediaData }
     var streamNeedsReset: Bool { streamLayer.sampleBufferRenderer.requiresFlushToResumeDecoding }
+
+    func nativeScreenshot() -> CGImage? {
+        if let rdpFrame { return rdpFrame }
+        guard #available(macOS 14.4, *), streamSize != nil,
+              let pixels = streamLayer.sampleBufferRenderer.displayedPixelBuffer() else { return nil }
+        var image: CGImage?
+        guard VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &image) == noErr else { return nil }
+        return image
+    }
 
     override var isFlipped: Bool { true }
 
