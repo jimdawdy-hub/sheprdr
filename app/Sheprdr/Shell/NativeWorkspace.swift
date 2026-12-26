@@ -508,6 +508,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.target = self
             item.representedObject = id
         }
+        if sessions[id]?.status == .ready { item("Copy Screenshot", #selector(copyTile(_:))) }
         item("Connection Doctor", #selector(diagnose(_:)))
         item("Edit Profile", #selector(editTile(_:)))
         let title = splitPins.contains(id) ? "Unpin from Split" : "Pin for Split"
@@ -521,6 +522,21 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item("Disconnect", #selector(disconnectTile(_:)))
         item("Remove", #selector(removeTile(_:)))
         return menu
+    }
+
+    @objc private func copyTile(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { copyScreenshot(id) }
+    }
+
+    private func copyScreenshot(_ id: String) {
+        guard let card = card(id), let view = card.video,
+              let session = sessions[id], session.status == .ready else { return }
+        Task { [weak self, pasteboard] in
+            let copied = await DesktopScreenshot.copy(session, from: view, to: pasteboard) {
+                self?.sessions[id] === session
+            }
+            if copied { card.showToast("Screenshot copied") }
+        }
     }
 
     @objc private func editTile(_ sender: NSMenuItem) {
@@ -673,6 +689,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         add("Zoom", "Layout") { $0.toggleZoom() }
         add("Pop Out / Snap Back", "Layout") { $0.popOutSelection() }
+        if let id = displayedSelection, sessions[id]?.status == .ready, let card = card(id) {
+            add("Copy Screenshot", card.tile.label) { $0.copyScreenshot(id) }
+        }
         add(Self.numberPreference, config.window.numberShortcuts ? "On" : "Off") { $0.toggleNumbers() }
         add("Reconnect All", "Desktops") { $0.reconnectAll() }
         add("Disconnect All", "Desktops") { $0.disconnectAll() }

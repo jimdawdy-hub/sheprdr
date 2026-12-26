@@ -512,5 +512,42 @@ extension NativeWorkspaceShellTests {
             #expect(!label.isHidden && label.stringValue.contains("window"))
         }
     }
+
+    @Test func copyScreenshotUsesTheTileOrPaletteSelectionAndLeavesNewerSessionsAlone() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let board = shell.pasteboard
+            try #require(board.name != NSPasteboard.Name.general)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let one = try attachReady(cards[0], to: window)
+            try attachReady(cards[1], to: window)
+            let context = try #require(CGContext(data: nil, width: 19, height: 12, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            cards[1].video?.presentRDP(try #require(context.makeImage()), revision: 2)
+            cards[0].focusButton.performClick(nil)
+            let menu = try #require(cards[1].makeMenu?())
+            let copy = try #require(menu.item(withTitle: "Copy Screenshot"))
+            menu.performActionForItem(at: menu.index(of: copy))
+            for _ in 0..<90 where board.data(forType: .png) == nil { try await Task.sleep(for: .milliseconds(15)) }
+            let image = try #require(board.data(forType: .png).flatMap(NSBitmapImageRep.init(data:)))
+            #expect(image.pixelsWide == 19 && image.pixelsHigh == 12)
+            #expect(cards[1].status.stringValue == "Screenshot copied")
+            board.clearContents()
+            try runCommand("Copy Screenshot", from: view)
+            for _ in 0..<90 where board.data(forType: .png) == nil { try await Task.sleep(for: .milliseconds(15)) }
+            let focused = try #require(board.data(forType: .png).flatMap(NSBitmapImageRep.init(data:)))
+            #expect(focused.pixelsWide == 8 && focused.pixelsHigh == 8)
+            #expect(cards[0].status.stringValue == "Screenshot copied" && !one.disconnected)
+            board.clearContents()
+            board.setString("newer", forType: .string)
+            menu.performActionForItem(at: menu.index(of: copy))
+            try attachReady(cards[1], to: window, generation: 12)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(board.string(forType: .string) == "newer")
+        }
+    }
 }
 #endif
