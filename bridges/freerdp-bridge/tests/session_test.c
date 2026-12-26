@@ -5,6 +5,7 @@
 #include <freerdp/addin.h>
 #include <freerdp/channels/disp.h>
 #include <freerdp/client/channels.h>
+#include <freerdp/error.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,11 +93,15 @@ static void test_invalid_connection_options_are_rejected(void) {
 }
 
 // The loopback TLS fixture stops after the first application message.
-static void check_certificate(int port, const char *expected, const char *mode) {
+static void check_certificate(int port, const char *expected, const char *mode, bool nla) {
     const bool first = strcmp(mode, "first") == 0;
     const bool changed = strcmp(mode, "changed") == 0;
+    const bool needs_credentials = strcmp(mode, "missing") == 0;
+    const bool supply_credentials = nla && !needs_credentials;
     const SheprdrRDPOptions options = {
         .host = "127.0.0.1", .port = (uint16_t)port, .width = 800, .height = 600, .generation = 1,
+        .username = supply_credentials ? "LAB\\fixture" : NULL,
+        .password = supply_credentials ? "test-only" : NULL,
         .certificate_sha256 = first ? NULL : changed ?
             "0000000000000000000000000000000000000000000000000000000000000000" : expected,
     };
@@ -112,6 +117,8 @@ static void check_certificate(int port, const char *expected, const char *mode) 
     while (sheprdr_rdp_status(session).phase == SHEPRDR_RDP_CONNECTING && monotonic_seconds() < limit)
         nanosleep(&interval, NULL);
     CHECK(sheprdr_rdp_status(session).phase == SHEPRDR_RDP_FAILED);
+    if (needs_credentials)
+        CHECK(sheprdr_rdp_status(session).protocol_error == FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS);
     const SheprdrRDPCertificateFailure failure = sheprdr_rdp_certificate_failure(session);
     CHECK(failure.certificate_changed == changed);
     CHECK(!failure.certificate_outside_validity);
@@ -124,8 +131,8 @@ static void check_certificate(int port, const char *expected, const char *mode) 
 }
 
 int main(int argc, char **argv) {
-    if (argc == 4) {
-        check_certificate(atoi(argv[1]), argv[2], argv[3]);
+    if (argc == 5) {
+        check_certificate(atoi(argv[1]), argv[2], argv[3], strcmp(argv[4], "nla") == 0);
         return 0;
     }
     CHECK(freerdp_channels_load_static_addin_entry(DISP_CHANNEL_NAME, NULL, NULL,

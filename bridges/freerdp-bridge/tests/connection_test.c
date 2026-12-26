@@ -84,11 +84,34 @@ static void test_graphics_negotiation(void) {
     assert(plugin->Terminated(plugin) == CHANNEL_RC_OK);
 }
 
+static void test_account_forms(void) {
+    const struct { const char *account, *user, *domain; } cases[] = {
+        {"LAB\\fixture", "fixture", "LAB"},
+        {".\\fixture", "fixture", "."},
+        {"fixture@example.invalid", "fixture@example.invalid", ""},
+        {"fixture", "fixture", ""},
+    };
+    for (size_t i = 0; i < ARRAYSIZE(cases); ++i) {
+        const SheprdrRDPOptions options = {
+            .host = "127.0.0.1", .port = 3391, .width = 800, .height = 600, .username = cases[i].account,
+        };
+        assert(configure(context->instance, &options));
+        const char *user = freerdp_settings_get_string(context->settings, FreeRDP_Username);
+        const char *domain = freerdp_settings_get_string(context->settings, FreeRDP_Domain);
+        assert(user && strcmp(user, cases[i].user) == 0);
+        assert(domain && strcmp(domain, cases[i].domain) == 0);
+        assert(freerdp_settings_get_uint32(context->settings, FreeRDP_ServerPort) == options.port);
+        assert(!freerdp_settings_get_bool(context->settings, FreeRDP_RdpSecurity));
+        assert(!freerdp_settings_get_bool(context->settings, FreeRDP_IgnoreCertificate));
+    }
+}
+
 int main(void) {
     freerdp *instance = freerdp_new();
     assert(instance && freerdp_context_new(instance));
     context = instance->context;
     test_graphics_negotiation();
+    test_account_forms();
     freerdp_context_free(instance);
     freerdp_free(instance);
     return 0;

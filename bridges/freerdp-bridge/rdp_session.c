@@ -72,6 +72,7 @@ typedef struct {
     SheprdrRDPSession *owner;
     RdpgfxClientContext *gfx;
     bool gfx_initialized;
+    bool nla_needs_credentials;
 } SessionContext;
 
 static pthread_once_t register_addins_once = PTHREAD_ONCE_INIT;
@@ -148,7 +149,9 @@ static int verify_certificate(freerdp *instance, const BYTE *data, size_t length
 
 static BOOL authenticate(freerdp *instance, char **username, char **password,
                          char **domain, rdp_auth_reason reason) {
-    (void)instance;
+    // FreeRDP reports a declined credential prompt as cancellation. Mark the
+    // NLA case so a profile without credentials can show the sign-in action.
+    if (reason == AUTH_NLA) ((SessionContext *)instance->context)->nla_needs_credentials = true;
     (void)username;
     (void)password;
     (void)domain;
@@ -455,7 +458,10 @@ static void *transport_worker(void *value) {
         atomic_store(&session->phase, SHEPRDR_RDP_READY);
         run_connection(session);
     }
-    atomic_store(&session->protocol_error, freerdp_get_last_error(session->instance->context));
+    const SessionContext *context = (const SessionContext *)session->instance->context;
+    atomic_store(&session->protocol_error, !connected && context->nla_needs_credentials
+        ? FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS
+        : freerdp_get_last_error(session->instance->context));
     sheprdr_frame_store_end(session->frames, session->generation);
     atomic_store(&session->phase, atomic_load(&session->stopping) ? SHEPRDR_RDP_STOPPED : SHEPRDR_RDP_FAILED);
     if (connected) freerdp_disconnect(session->instance);
