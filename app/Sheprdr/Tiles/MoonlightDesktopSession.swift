@@ -67,6 +67,19 @@ final class MoonlightDesktopSession: NativeDesktopSession {
         }
     }
 
+    var allowsAutomaticReconnect: Bool {
+        guard let pointer = handle?.pointer else { return false }
+        return Self.isTransient(sheprdr_moonlight_status(pointer))
+    }
+
+    static func isTransient(_ status: SheprdrMoonlightStatus) -> Bool {
+        guard status.phase == SHEPRDR_MOONLIGHT_FAILED else { return false }
+        switch status.error_code {
+        case -100, -101, ETIMEDOUT, ECONNREFUSED, EHOSTUNREACH, ENETUNREACH, ECONNRESET, EPIPE: return true
+        default: return false
+        }
+    }
+
     static func connectionFailure(_ code: Int32) -> NativeDesktopStatus {
         switch code {
         case 0: return .disconnected
