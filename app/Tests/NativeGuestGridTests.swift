@@ -67,4 +67,58 @@ private func filmstripFixture(count: Int) throws -> (NSWindow, NativeGuestGrid, 
     #expect(grid.contentView.bounds.origin == .zero)
     #expect(main.visibleRect == main.bounds)
 }
+
+@Test @MainActor func filmstripClicksPromoteOnceWithoutSendingPointerEventsToTheGuest() throws {
+    let (window, grid, cards) = try filmstripFixture(count: 3)
+    defer { window.orderOut(nil) }
+    let card = cards[1]
+    let video = try #require(card.video)
+    let bitmap = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    video.presentRDP(try #require(bitmap.makeImage()), revision: 1)
+    var guestEvents = 0
+    video.onPointer = { _ in guestEvents += 1 }
+    var selected = 0
+    card.onSelectThumbnail = {
+        selected += 1
+        grid.show([card, cards[0], cards[2]], mode: .hero)
+        grid.layoutSubtreeIfNeeded()
+    }
+    defer { card.onSelectThumbnail = nil }
+    for onHeader in [false, true] {
+        grid.show(cards, mode: .hero)
+        grid.layoutSubtreeIfNeeded()
+        let point = onHeader ? NSPoint(x: 30, y: 14) : NSPoint(x: video.frame.midX, y: video.frame.midY)
+        let hit = try #require(card.hitTest(card.convert(point, to: card.superview)))
+        let location = card.convert(point, to: nil)
+        let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        #expect(hit === card)
+        #expect(hit.acceptsFirstMouse(for: click))
+        hit.mouseDown(with: click)
+        let release = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: location, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 1))
+        hit.mouseUp(with: release)
+        #expect(!card.isThumbnail && card.superview === grid.documentView)
+        let center = NSPoint(x: video.frame.midX, y: video.frame.midY)
+        #expect(card.hitTest(card.convert(center, to: card.superview)) === video)
+    }
+    #expect(selected == 2)
+    #expect(guestEvents == 0)
+}
+
+@Test @MainActor func filmstripShowsFailureActionsOnlyWhenTheCardCanReceiveThem() throws {
+    let (window, grid, cards) = try filmstripFixture(count: 2)
+    defer { window.orderOut(nil) }
+    let failing = cards[1]
+    failing.showEnded(.failed("Host unreachable"))
+    grid.layoutSubtreeIfNeeded()
+    #expect(failing.doctorButton.isHidden)
+    grid.show([failing, cards[0]], mode: .hero)
+    grid.layoutSubtreeIfNeeded()
+    #expect(!failing.doctorButton.isHidden)
+    grid.show(cards, mode: .hero)
+    grid.layoutSubtreeIfNeeded()
+    #expect(failing.doctorButton.isHidden)
+}
 #endif

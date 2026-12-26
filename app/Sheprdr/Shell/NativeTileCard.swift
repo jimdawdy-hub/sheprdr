@@ -18,6 +18,7 @@ final class NativeTileCard: NSView {
     var makeMenu: (() -> NSMenu)?
     var onRename: ((String) -> Void)?
     var onReorder: ((String) -> Void)?
+    var onSelectThumbnail: (() -> Void)?
     private static let tileIDType = NSPasteboard.PasteboardType("org.sheprdr.tile-id")
     private var dragStart: NSPoint?
     private let dot = NSView()
@@ -28,6 +29,7 @@ final class NativeTileCard: NSView {
     private let pending = NSTextField(labelWithString: "↻")
     private var pendingReconnect = false
     private var awaitingTrust = false
+    private var hasFailure = false
     private let pasteError = NSTextField(labelWithString: "")
     private(set) var clipboardConnected = false
     private(set) var needsRDPSignIn = false
@@ -45,7 +47,12 @@ final class NativeTileCard: NSView {
     }
 
     var isThumbnail = false {
-        didSet { if oldValue != isThumbnail { needsLayout = true } }
+        didSet {
+            guard oldValue != isThumbnail else { return }
+            dragStart = nil
+            doctorButton.isHidden = isThumbnail || !hasFailure
+            needsLayout = true
+        }
     }
 
     var isDetached = false {
@@ -161,17 +168,25 @@ final class NativeTileCard: NSView {
 
     required init?(coder: NSCoder) { return nil }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        isThumbnail || super.acceptsFirstMouse(for: event)
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        if hit === dot || hit === transport || hit === agentPill || (hit === heading && !heading.isEditable) {
+        if isThumbnail || hit === dot || hit === transport || hit === agentPill || (hit === heading && !heading.isEditable) {
             return self
         }
         return hit
     }
 
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
         dragStart = nil
+        if isThumbnail {
+            onSelectThumbnail?()
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
         if event.clickCount == 1, point.y < (video?.frame.minY ?? 0), onReorder != nil,
            !event.modifierFlags.contains(.control), !heading.isEditable {
             dragStart = point
@@ -266,10 +281,6 @@ final class NativeTileCard: NSView {
         let width = bounds.width
         dot.frame = NSRect(x: 10, y: header / 2 - 4, width: 8, height: 8)
         var right = width - 6
-        if isThumbnail && !doctorButton.isHidden {
-            right -= 24
-            doctorButton.frame = NSRect(x: right, y: 2, width: 24, height: 24)
-        }
         for button in [moreButton, popOutButton, sendClipboard, zoomButton] {
             button.isHidden = isThumbnail
             if button.isHidden { continue }
@@ -360,6 +371,7 @@ final class NativeTileCard: NSView {
     func showConnecting() {
         guard primary.title != "Cancel" || status.stringValue != "Connecting…" else { return }
         needsRDPSignIn = false
+        hasFailure = false
         doctorButton.isHidden = true
         hideTrustRequest()
         showPasteError(nil)
@@ -400,9 +412,10 @@ final class NativeTileCard: NSView {
             status.stringValue = "Disconnected."
         }
         status.toolTip = status.stringValue
-        doctorButton.isHidden = result == .disconnected
-        dot.layer?.backgroundColor = (doctorButton.isHidden ? NSColor.systemGray : .systemRed).cgColor
-        if !doctorButton.isHidden {
+        hasFailure = result != .disconnected
+        doctorButton.isHidden = isThumbnail || !hasFailure
+        dot.layer?.backgroundColor = (hasFailure ? NSColor.systemRed : .systemGray).cgColor
+        if hasFailure {
             notice.stringValue = status.stringValue
             notice.toolTip = notice.stringValue
             notice.isHidden = false
