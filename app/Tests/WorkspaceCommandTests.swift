@@ -597,10 +597,8 @@ extension NativeWorkspaceShellTests {
     @Test(arguments: [false, true])
     func watchFromMenuAndPaletteFiresOnceAndOpensOnlyTheSameConnection(returnToMac: Bool) async throws {
         let app = NSApplication.shared
-        if app.activationPolicy() != .regular {
-            try #require(app.setActivationPolicy(.regular))
-            app.finishLaunching()
-        }
+        // A test helper needs activation for key-window events, without becoming a second Dock app.
+        if app.activationPolicy() != .accessory { try #require(app.setActivationPolicy(.accessory)) }
         var tick: TimeInterval = 1000
         let center = WatchdogCenter()
         try await withWorkspace(prepare: { shell in
