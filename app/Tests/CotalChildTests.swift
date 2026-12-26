@@ -36,7 +36,7 @@ struct CotalChildTests {
         #expect(unavailable == 0)
     }
 
-    @Test(arguments: ["wait", "trap - TERM; wait", "/bin/sleep 0.15"])
+    @Test(arguments: ["wait", "trap - TERM; wait", "exit 0", "/bin/sleep 0.15"])
     func stoppingAnExecutableWrapperAlsoStopsItsPrivateWatcher(wrapper: String) async throws {
         let file = try observer("""
         trap '' TERM
@@ -46,7 +46,9 @@ struct CotalChildTests {
         """)
         defer { try? FileManager.default.removeItem(at: file) }
         var output = Data()
-        let watch = CotalWatch(executable: file, space: "main", onOutput: { output.append($0) }, onUnavailable: {})
+        var unavailable = false
+        let watch = CotalWatch(executable: file, space: "main", onOutput: { output.append($0) },
+                               onUnavailable: { unavailable = true })
         watch.start()
         defer { watch.stop() }
         for _ in 0..<150 where !output.contains(10) { try await Task.sleep(for: .milliseconds(20)) }
@@ -55,16 +57,18 @@ struct CotalChildTests {
         defer { for pid in pids where getpgid(pid) == pids[0] { kill(pid, SIGKILL) } }
         if !wrapper.contains("wait") {
             for _ in 0..<100 where kill(pids[0], 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
-            try #require(kill(pids[0], 0) == -1)
+            try #require(getpgid(pids[0]) == -1 && errno == ESRCH)
         }
         try #require(getpgid(pids[1]) == pids[0])
         watch.stop()
         for _ in 0..<40 where kill(pids[1], 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(kill(pids[1], 0) == -1 && errno == ESRCH)
+        #expect(!unavailable)
     }
 
-    @Test func realExitAndMissingExecutableReachTheRosterAsDistinctFailures() async throws {
-        let file = try observer("exit 23")
+    @Test(arguments: ["exit 23", "exec 1>&-\n/bin/sleep 0.02\nexit 23"])
+    func realExitAndMissingExecutableReachTheRosterAsDistinctFailures(script: String) async throws {
+        let file = try observer(script)
         defer { try? FileManager.default.removeItem(at: file) }
         let missing = file.appendingPathExtension("missing")
         for (path, expected) in [(file, CotalRoster.Issue.watchExited(23)), (missing, .launchFailed)] {
