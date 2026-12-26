@@ -150,6 +150,21 @@ struct RDPClipboardTests {
         #expect(first.reads + second.reads + next.reads == 0)
     }
 
+    @Test func pausingOneWaySharingForBroadcastRevokesOutstandingClipboardOffers() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let peer = Peer("unchecked")
+        let direction = WorkspaceConfig.Clipboard(mode: "mac_to_guest", maxBytes: 64)
+        controller.update(sessions: ["unchecked": peer], focus: nil, config: direction)
+        copy("before broadcast", to: board)
+        controller.poll()
+        try #require(peer.texts == ["before broadcast"])
+        controller.update(sessions: [:], focus: nil, config: direction)
+        controller.update(sessions: [:], focus: nil, config: direction)
+        #expect(peer.revoked == 1)
+    }
+
     @Test func restrictingSharingWithdrawsExistingRDPOffersBeforeTheNextGuestRequest() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

@@ -124,6 +124,7 @@ final class RDPClipboardController {
         limit = config.maxBytes
         for (id, peer) in peers {
             guard sessions[id] === peer.session, peer.live else {
+                if oneWay { peer.session.revokeClipboardOffer() }
                 peer.session.setClipboardActive(false)
                 peers[id] = nil
                 report(id, "unavailable")
