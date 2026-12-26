@@ -144,7 +144,9 @@ struct NativeWorkspaceShellTests {
         let suite = "SheprdrTests-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let shell = try NativeWorkspace(store: WorkspaceSettingsStore(url: file), defaults: defaults)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let shell = try NativeWorkspace(store: WorkspaceSettingsStore(url: file), defaults: defaults, pasteboard: board)
         shell.lookupPassword = { _, _ in nil }
         shell.savePassword = { _, _, _ in Issue.record("Unexpected password write"); return -1 }
         shell.workspaceEvents = NotificationCenter()

@@ -59,9 +59,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var online = true
     private let mesh = WorkspaceMesh()
     private var clipboard: NativeClipboardController?
+    let pasteboard: NSPasteboard
+    private lazy var rdpClipboard = RDPClipboardController(pasteboard: pasteboard)
+    private var nextClipboardPoll: TimeInterval = 0
     private var pendingPaste: Task<Void, Never>?
 
-    init(store: WorkspaceSettingsStore, defaults: UserDefaults = .standard) throws {
+    init(store: WorkspaceSettingsStore, defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general) throws {
+        self.pasteboard = pasteboard
         self.store = store
         self.defaults = defaults
         let config = store.config
@@ -163,6 +167,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         monitorInput()
         mesh.onChange = { [weak self] in self?.renderRoster() }
         mesh.configure(config.cotal)
+        rdpClipboard.onStatus = { [weak self] id, state in self?.card(id)?.updateClipboard(state: state) }
         configureClipboard()
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -187,6 +192,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         clearInput()
+        rdpClipboard.stop()
         clipboard?.stop()
         frames?.invalidate()
         frameSampling?.cancel()
@@ -295,7 +301,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         configureClipboard()
     }
 
+    private func updateClipboardScope() {
+        rdpClipboard.update(sessions: sessions, focus: router.target, config: config.clipboard)
+        clipboard?.setFocus(router.target?.id)
+    }
+
     private func configureClipboard() {
+        updateClipboardScope()
         let active = cards.filter { !removed.contains($0.tile.id) }.map { connectionProfiles[$0.tile.id] ?? $0.tile }
         let next = NativeClipboardController(config: config, profiles: active) { [weak self] status in
             guard let id = status.target else { return }
@@ -812,7 +824,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func clearInput() {
         cancelPaste()
         apply(router.deactivate())
-        clipboard?.setFocus(nil)
+        updateClipboardScope()
         for card in cards where card.selected { card.selected = false }
     }
 
@@ -896,7 +908,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         owner.makeFirstResponder(owner.contentView)
         apply(router.focus(target))
         if changed, target != nil { session?.synchronizeKeys(capsLock: NSEvent.modifierFlags.contains(.capsLock)) }
-        clipboard?.setFocus(router.target?.id)
+        updateClipboardScope()
         for other in cards { other.selected = other === card && target != nil }
     }
 
@@ -908,7 +920,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func sendClipboard(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let card = card(id), card.hasLiveDesktop, card.clipboardConnected else { return }
-        clipboard?.sendCurrent(to: id)
+        if sessions[id] is any RDPClipboardSession {
+            do { try rdpClipboard.sendCurrent(to: id) }
+            catch { card.showPasteError(error.localizedDescription) }
+        } else {
+            clipboard?.sendCurrent(to: id)
+        }
     }
 
     private func point(at id: String, event: GuestPointerEvent) {
@@ -1104,6 +1121,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         paceFrames(every: sessions.isEmpty ? nil : interval)
+        if now >= nextClipboardPoll {
+            nextClipboardPoll = now + 0.12
+            updateClipboardScope()
+            rdpClipboard.poll()
+        }
         scheduleFrameSample()
     }
 

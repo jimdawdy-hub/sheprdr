@@ -100,5 +100,46 @@ extension NativeWorkspaceShellTests {
             #expect(dynamic.resizes.count == 3 && dynamic.resizes.last == pixels())
         }
     }
+
+    @Test func nativeClipboardFollowsFocusAndSharesOneTileButtonAndPastePath() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let board = shell.pasteboard
+            try #require(board.name != NSPasteboard.Name.general)
+            board.clearContents()
+            board.setString("already copied", forType: .string)
+            let peers = try cards.prefix(2).map { card in
+                try attachReady(card, to: window)
+                let peer = RDPClipboardTests.Peer(card.tile.id)
+                shell.attach(peer, profile: card.tile)
+                return peer
+            }
+            cards[0].focusButton.performClick(nil)
+            #expect(peers[0].active && !peers[1].active)
+            #expect(cards[0].clipboardConnected && cards[0].sendClipboard.isEnabled)
+            #expect(cards[0].sendClipboard.toolTip?.contains("RDP") == true)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(peers.allSatisfy { $0.offered.isEmpty })
+            cards[0].sendClipboard.performClick(nil)
+            #expect(peers[0].texts == ["already copied"] && peers[0].manual == [true])
+            board.clearContents()
+            board.setString("new Mac copy", forType: .string)
+            for _ in 0..<60 where peers[0].texts.count < 2 { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(peers[0].texts.last == "new Mac copy" && peers[1].texts.isEmpty)
+            cards[1].focusButton.performClick(nil)
+            try #require(!peers[0].active && peers[1].active)
+            peers[1].next = .unicode(try GuestPasteText("guest copy", limit: 128).rdpData)
+            for _ in 0..<60 where board.string(forType: .string) != "guest copy" { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(board.string(forType: .string) == "guest copy")
+            cards[1].primary.performClick(nil)
+            #expect(!peers[1].active && !cards[1].clipboardConnected)
+            cards[0].focusButton.performClick(nil)
+            shell.applicationDidResignActive(Notification(name: NSApplication.didResignActiveNotification))
+            #expect(!peers[0].active)
+        }
+    }
 }
 #endif
