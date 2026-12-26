@@ -32,6 +32,9 @@ struct SheprdrMoonlightSession {
     uint64_t generation;
     SheprdrMoonlightStatus status;
     bool closing, paused, needs_keyframe;
+    SheprdrMoonlightAudio audio;
+    void *audio_context;
+    uint32_t audio_epoch;
     Control controls[max_controls];
     size_t input_head, input_count, input_bytes;
     SheprdrMoonlightFrame *frames[max_frames];
@@ -148,6 +151,23 @@ static bool receive_video(SheprdrMoonlightSession *stream, MlHeader header) {
     return true;
 }
 
+static void request_audio(SheprdrMoonlightSession *stream) {
+    enqueue(stream, (MlHeader){ML_AUDIO, 0, stream->audio != NULL, stream->audio_epoch}, NULL);
+}
+
+static bool receive_audio(SheprdrMoonlightSession *stream, MlHeader header) {
+    int16_t samples[ML_AUDIO_FRAMES * ML_AUDIO_CHANNELS];
+    if (!ml_read_body(stream->fd, samples, header.size)) return false;
+    pthread_mutex_lock(&stream->lock);
+    // Reject old PCM that was already in flight when the user muted or resumed.
+    bool current = ready(stream) && !stream->paused && stream->audio_epoch == header.value;
+    SheprdrMoonlightAudio callback = current ? stream->audio : NULL;
+    void *context = stream->audio_context;
+    pthread_mutex_unlock(&stream->lock);
+    if (callback) callback(context, samples, header.size / sizeof(int16_t));
+    return true;
+}
+
 static bool receive_status(SheprdrMoonlightSession *stream) {
     SheprdrMoonlightStatus status;
     if (!ml_read_body(stream->fd, &status, sizeof(status))) return false;
@@ -158,8 +178,10 @@ static bool receive_status(SheprdrMoonlightSession *stream) {
     }
     pthread_mutex_lock(&stream->lock);
     if (!stream->closing) {
+        const bool connecting = stream->status.phase == SHEPRDR_MOONLIGHT_CONNECTING;
         stream->status = status;
         if (status.phase != SHEPRDR_MOONLIGHT_READY) finish(stream, status.phase, status.error_code);
+        else if (connecting && stream->audio) request_audio(stream);
     }
     bool running = !stream->closing;
     pthread_mutex_unlock(&stream->lock);
@@ -174,6 +196,8 @@ static void *read_stream(void *context) {
             if (!receive_video(stream, header)) break;
         } else if (header.kind == ML_STATUS) {
             if (!receive_status(stream)) break;
+        } else if (header.kind == ML_PCM) {
+            if (!receive_audio(stream, header)) break;
         } else break;
     }
     pthread_mutex_lock(&stream->lock);
@@ -273,6 +297,17 @@ void sheprdr_moonlight_set_video_paused(SheprdrMoonlightSession *stream, bool pa
 void sheprdr_moonlight_request_keyframe(SheprdrMoonlightSession *stream) {
     pthread_mutex_lock(&stream->lock);
     if (enqueue(stream, (MlHeader){ML_KEYFRAME}, NULL)) discard_frames(stream);
+    pthread_mutex_unlock(&stream->lock);
+}
+
+void sheprdr_moonlight_set_audio(SheprdrMoonlightSession *stream, SheprdrMoonlightAudio callback, void *context) {
+    pthread_mutex_lock(&stream->lock);
+    if (!stream->closing && (stream->audio != callback || stream->audio_context != context)) {
+        stream->audio = callback;
+        stream->audio_context = context;
+        if (++stream->audio_epoch == 0) stream->audio_epoch++;
+        if (ready(stream)) request_audio(stream);
+    }
     pthread_mutex_unlock(&stream->lock);
 }
 

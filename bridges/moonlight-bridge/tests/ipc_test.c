@@ -31,6 +31,8 @@ static void test_socket_frames(void) {
         {.kind = ML_VIDEO, .size = 0}, {.kind = ML_VIDEO, .size = 8 * 1024 * 1024 + 1},
         {.kind = ML_TEXT, .size = UINT32_MAX}, {.kind = ML_KEY, .value = 65536},
         {.kind = ML_PAUSE, .value = 2}, {.kind = ML_BUTTON, .size = 1},
+        {.kind = ML_AUDIO, .value = 1, .flags = 0}, {.kind = ML_PCM, .size = 3, .value = 1},
+        {.kind = ML_PCM, .size = UINT32_MAX - 3, .value = 1},
         {.kind = ML_STATUS, .size = 1}, {.kind = ML_START, .size = 1}, {.kind = UINT32_MAX},
     };
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {

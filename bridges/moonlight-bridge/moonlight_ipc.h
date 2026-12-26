@@ -5,10 +5,10 @@
 #include <sys/types.h>
 
 // Private to the app and the helper shipped in the same bundle and architecture.
-enum { ML_CHANNEL_FD = 3 };
+enum { ML_CHANNEL_FD = 3, ML_AUDIO_FRAMES = 960, ML_AUDIO_CHANNELS = 2 };
 enum {
     ML_START = 1, ML_STATUS, ML_VIDEO, ML_KEY, ML_TEXT, ML_POINTER,
-    ML_BUTTON, ML_SCROLL, ML_PAUSE, ML_KEYFRAME,
+    ML_BUTTON, ML_SCROLL, ML_PAUSE, ML_KEYFRAME, ML_AUDIO, ML_PCM,
 };
 
 typedef struct {

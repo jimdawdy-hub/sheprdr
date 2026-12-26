@@ -54,6 +54,9 @@ static bool valid_header(MlHeader h) {
     case ML_BUTTON: return h.size == 0 && h.value <= UINT8_MAX && h.flags <= 1;
     case ML_PAUSE: return h.size == 0 && h.value <= 1;
     case ML_KEYFRAME: return h.size == 0;
+    case ML_AUDIO: return h.size == 0 && h.value <= 1 && h.flags != 0;
+    case ML_PCM: return h.value != 0 && h.size && h.size % (ML_AUDIO_CHANNELS * sizeof(int16_t)) == 0 &&
+                        h.size <= ML_AUDIO_FRAMES * ML_AUDIO_CHANNELS * sizeof(int16_t);
     default: return false;
     }
 }

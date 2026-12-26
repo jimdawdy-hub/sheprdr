@@ -8,6 +8,7 @@
 #include <Limelight.h>
 #include <errno.h>
 #include <openssl/crypto.h>
+#include <opus.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -18,9 +19,15 @@
 
 enum {
     frames_capacity = 24,
+    audio_capacity = 12,
     max_frame_bytes = 8 * 1024 * 1024,
     max_queue_bytes = 16 * 1024 * 1024,
 };
+
+typedef struct {
+    uint32_t size;
+    int16_t samples[ML_AUDIO_FRAMES * ML_AUDIO_CHANNELS];
+} AudioBlock;
 
 struct SheprdrMoonlightFrame {
     uint64_t generation;
@@ -43,6 +50,12 @@ struct SheprdrMoonlightSession {
     SheprdrMoonlightStatus status;
     SheprdrMoonlightFrame *frames[frames_capacity];
     size_t next, frames_count, queued_bytes;
+    bool audio_enabled;
+    uint32_t audio_epoch;
+    int audio_frames;
+    OpusDecoder *decoder;
+    AudioBlock audio[audio_capacity];
+    size_t audio_head, audio_count;
 };
 
 // moonlight-common-c keeps its stream in process globals. LiStopConnection
@@ -70,6 +83,49 @@ static void discard_frames(SheprdrMoonlightSession *stream) {
     }
     stream->queued_bytes = 0;
     stream->needs_keyframe = true;
+}
+
+static void discard_audio(SheprdrMoonlightSession *stream) {
+    if (stream->decoder) opus_decoder_destroy(stream->decoder);
+    stream->decoder = NULL;
+    stream->audio_count = 0;
+}
+
+static int audio_setup(int configuration, POPUS_MULTISTREAM_CONFIGURATION opus, void *context, int flags) {
+    (void)flags;
+    // Unsupported audio must not prevent an otherwise valid video connection.
+    if (!opus || configuration != AUDIO_CONFIGURATION_STEREO || opus->sampleRate != 48000 ||
+        opus->channelCount != ML_AUDIO_CHANNELS || opus->streams != 1 || opus->coupledStreams != 1 ||
+        opus->samplesPerFrame <= 0 || opus->samplesPerFrame > ML_AUDIO_FRAMES) return 0;
+    SheprdrMoonlightSession *stream = context;
+    pthread_mutex_lock(&stream->lock);
+    stream->audio_frames = opus->samplesPerFrame;
+    pthread_mutex_unlock(&stream->lock);
+    return 0;
+}
+
+static void audio_sample(char *data, int length) {
+    SheprdrMoonlightSession *stream = atomic_load(&active_stream);
+    if (!stream || length < 0 || (length && !data)) return;
+    pthread_mutex_lock(&stream->lock);
+    if (stream->stopping || stream->terminated || stream->video_paused ||
+        !stream->audio_enabled || !stream->audio_frames) goto done;
+    if (!stream->decoder) stream->decoder = opus_decoder_create(48000, ML_AUDIO_CHANNELS, NULL);
+    if (!stream->decoder) goto done;
+    // Keep only recent PCM when video backpressure delays the socket writer.
+    if (stream->audio_count == audio_capacity) {
+        stream->audio_head = (stream->audio_head + 1) % audio_capacity;
+        stream->audio_count--;
+    }
+    AudioBlock *block = &stream->audio[(stream->audio_head + stream->audio_count) % audio_capacity];
+    int frames = opus_decode(stream->decoder, (const uint8_t *)data, length, block->samples, stream->audio_frames, 0);
+    if (frames > 0) {
+        block->size = (uint32_t)frames * ML_AUDIO_CHANNELS * sizeof(int16_t);
+        stream->audio_count++;
+        pthread_cond_signal(&stream->changed);
+    }
+done:
+    pthread_mutex_unlock(&stream->lock);
 }
 
 static int video_setup(int format, int width, int height, int rate, void *context, int flags) {
@@ -196,15 +252,24 @@ static void send_updates(SheprdrMoonlightSession *stream) {
     uint64_t revision = 0;
     while (!stream->stopping && !stream->terminated) {
         bool update = !announced || revision != stream->status.frame_revision;
-        if (!stream->channel || (!update && !stream->frames_count)) {
+        if (!stream->channel || (!update && !stream->frames_count && !stream->audio_count)) {
             pthread_cond_wait(&stream->changed, &stream->lock);
             continue;
         }
         const int fd = *stream->channel;
         const SheprdrMoonlightStatus status = stream->status;
         SheprdrMoonlightFrame *frame = pop_frame(stream);
+        const uint32_t epoch = stream->audio_epoch;
+        AudioBlock pcm;
+        pcm.size = 0;
+        if (stream->audio_count) {
+            pcm = stream->audio[stream->audio_head];
+            stream->audio_head = (stream->audio_head + 1) % audio_capacity;
+            stream->audio_count--;
+        }
         pthread_mutex_unlock(&stream->lock);
         bool sent = !update || ml_send(fd, (MlHeader){ML_STATUS, sizeof(status)}, &status);
+        if (pcm.size) sent = sent && ml_send(fd, (MlHeader){ML_PCM, pcm.size, epoch}, pcm.samples);
         if (frame) {
             MlHeader header = {ML_VIDEO, (uint32_t)frame->length, frame->sequence, frame->keyframe};
             sent = sent && ml_send(fd, header, frame->bytes);
@@ -227,12 +292,16 @@ static void *stream_worker(void *context) {
     LiInitializeVideoCallbacks(&decoder);
     decoder.setup = video_setup;
     decoder.submitDecodeUnit = video_frame;
+    AUDIO_RENDERER_CALLBACKS audio;
+    LiInitializeAudioCallbacks(&audio);
+    audio.init = audio_setup;
+    audio.decodeAndPlaySample = audio_sample;
 
     pthread_mutex_lock(&stream->lock);
     const bool start = !stream->stopping;
     pthread_mutex_unlock(&stream->lock);
     const int result = start ? LiStartConnection(&stream->server, &stream->config, &listener, &decoder,
-                                                 NULL, stream, 0, NULL, 0) : -1;
+                                                 &audio, stream, 0, stream, 0) : -1;
     pthread_mutex_lock(&stream->lock);
     if (result == 0) {
         stream->status.phase = SHEPRDR_MOONLIGHT_READY;
@@ -352,6 +421,7 @@ void sheprdr_moonlight_stop(SheprdrMoonlightSession *stream) {
 void sheprdr_moonlight_destroy(SheprdrMoonlightSession *stream) {
     if (stream == NULL) return;
     sheprdr_moonlight_stop(stream);
+    discard_audio(stream);
     free((void *)stream->server.address);
     free((void *)stream->server.serverInfoAppVersion);
     free((void *)stream->server.serverInfoGfeVersion);
@@ -393,7 +463,10 @@ void sheprdr_moonlight_set_video_paused(SheprdrMoonlightSession *stream, bool pa
     pthread_mutex_lock(&stream->lock);
     if (can_send(stream) && stream->video_paused != paused) {
         stream->video_paused = paused;
-        if (paused) discard_frames(stream);
+        if (paused) {
+            discard_frames(stream);
+            discard_audio(stream);
+        }
         else LiRequestIdrFrame();
     }
     pthread_mutex_unlock(&stream->lock);
@@ -464,6 +537,13 @@ static bool handle_control(int fd, SheprdrMoonlightSession *stream, MlHeader h) 
     case ML_BUTTON: return sheprdr_moonlight_button(stream, (uint8_t)h.value, h.flags);
     case ML_SCROLL: return sheprdr_moonlight_scroll(stream, (int16_t)h.value, (int16_t)h.flags);
     case ML_PAUSE: sheprdr_moonlight_set_video_paused(stream, h.value); return true;
+    case ML_AUDIO:
+        pthread_mutex_lock(&stream->lock);
+        discard_audio(stream);
+        stream->audio_enabled = h.value;
+        stream->audio_epoch = h.flags;
+        pthread_mutex_unlock(&stream->lock);
+        return true;
     case ML_KEYFRAME: sheprdr_moonlight_request_keyframe(stream); return true;
     default: return false;
     }

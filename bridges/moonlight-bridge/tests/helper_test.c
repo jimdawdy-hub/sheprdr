@@ -15,6 +15,18 @@
 
 extern _Atomic unsigned int fixture_events;
 
+static void expect_silent_marker(int fd, uint64_t revision, bool hidden) {
+    CHECK(ml_send(fd, (MlHeader){ML_KEY, 0, 0x77ff, 0x100}, NULL));
+    MlHeader header;
+    SheprdrMoonlightStatus status;
+    CHECK(ml_read_header(fd, &header) && header.kind == ML_STATUS);
+    CHECK(ml_read_body(fd, &status, header.size) && status.frame_revision == revision);
+    if (hidden) return;
+    CHECK(ml_read_header(fd, &header) && header.kind == ML_VIDEO && header.size == 4);
+    uint8_t payload[4];
+    CHECK(ml_read_body(fd, payload, sizeof(payload)) && header.value == 77);
+}
+
 static void *serve(void *argument) {
     int fd = *(int *)argument;
     CHECK(ml_serve(fd, 0) == 0);
@@ -49,8 +61,13 @@ int main(void) {
     CHECK(ml_send(fd, (MlHeader){ML_POINTER, 0, 27, 14}, NULL));
     CHECK(ml_send(fd, (MlHeader){ML_BUTTON, 0, 2, 0}, NULL));
     CHECK(ml_send(fd, (MlHeader){ML_SCROLL, 0, (uint16_t)-7, 9}, NULL));
+    expect_silent_marker(fd, 2, false);
+    CHECK(ml_send(fd, (MlHeader){ML_AUDIO, 0, 1, 1}, NULL));
     CHECK(ml_send(fd, (MlHeader){ML_PAUSE, 0, 1}, NULL));
+    expect_silent_marker(fd, 3, true);
+    CHECK(ml_send(fd, (MlHeader){ML_AUDIO, 0, 0, 2}, NULL));
     CHECK(ml_send(fd, (MlHeader){ML_PAUSE, 0, 0}, NULL));
+    expect_silent_marker(fd, 4, false);
     CHECK(ml_send(fd, (MlHeader){ML_KEYFRAME}, NULL));
     CHECK(shutdown(fd, SHUT_WR) == 0);
     CHECK(pthread_join(helper, NULL) == 0);

@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,6 +91,50 @@ static void crash_and_replace(void) {
     sheprdr_moonlight_destroy(replacement);
 }
 
+static void audio_received(void *context, const int16_t *samples, size_t count) {
+    _Atomic unsigned int *blocks = context;
+    CHECK(samples && count == 240 * 2);
+    bool audible = false;
+    for (size_t i = 0; i < count; i++) if (samples[i]) audible = true;
+    CHECK(audible);
+    atomic_fetch_add(blocks, 1);
+}
+
+static void test_audio_pulse(SheprdrMoonlightSession *stream) {
+    // The fixture produces an Opus block followed by a video marker.
+    CHECK(sheprdr_moonlight_key(stream, 0x77ff, true, 0));
+    const struct timespec pause = {.tv_nsec = 1000000};
+    for (int i = 0; i < 2000; i++) {
+        SheprdrMoonlightFrame *frame = sheprdr_moonlight_take_frame(stream);
+        if (frame) {
+            CHECK(sheprdr_moonlight_frame_sequence(frame) == 77);
+            sheprdr_moonlight_frame_free(frame);
+            return;
+        }
+        nanosleep(&pause, NULL);
+    }
+    CHECK(!"missing audio marker");
+}
+
+static void optional_audio(void) {
+    _Atomic unsigned int blocks = 0;
+    SheprdrMoonlightSession *stream = start(31);
+    CHECK(stream);
+    first_frame(stream, 31);
+    test_audio_pulse(stream);
+    CHECK(blocks == 0);
+    sheprdr_moonlight_set_audio(stream, audio_received, &blocks);
+    test_audio_pulse(stream);
+    CHECK(blocks == 1);
+    sheprdr_moonlight_set_audio(stream, NULL, NULL);
+    test_audio_pulse(stream);
+    CHECK(blocks == 1);
+    sheprdr_moonlight_set_audio(stream, audio_received, &blocks);
+    test_audio_pulse(stream);
+    CHECK(blocks == 2);
+    sheprdr_moonlight_destroy(stream);
+}
+
 static int descriptor_count(void) {
     int count = 0;
     for (int fd = 0; fd < 256; fd++) if (fcntl(fd, F_GETFD) >= 0) count++;
@@ -131,6 +176,8 @@ int main(int argc, char **argv) {
     const int before = descriptor_count();
     if (argc == 2 && !strcmp(argv[1], "missing")) {
         for (int i = 1; i <= 8; i++) CHECK(start(i) == NULL);
+    } else if (argc == 2 && !strcmp(argv[1], "audio")) {
+        optional_audio();
     } else {
         CHECK(setenv("SHEPRDR_TEST_PARENT_ONLY", "sentinel", 1) == 0);
         int source = open("/dev/null", O_RDONLY);
