@@ -54,6 +54,7 @@ struct WorkspaceConfig: Decodable {
         let macHotkey: Hotkey
         private let useNumberShortcuts: Bool?
         let autoReconnect: Bool?
+        let followFocusAudio: Bool?
         var numberShortcuts: Bool { useNumberShortcuts ?? true }
 
         var keybindings: [String: String] {
@@ -68,6 +69,7 @@ struct WorkspaceConfig: Decodable {
             case macHotkey = "mac_hotkey"
             case useNumberShortcuts = "number_shortcuts"
             case autoReconnect = "auto_reconnect"
+            case followFocusAudio = "follow_focus_audio"
         }
     }
 
