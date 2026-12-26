@@ -102,6 +102,9 @@ struct WorkspaceConfig: Decodable {
         let codec: String?
         let fps: Int?
         let sshTarget: String?
+        let telemetry: Bool?
+        let uploadDirectory: String?
+        let wakeMAC: String?
         let clipboardSession: String?
         let username: String?
         let certificateSHA256: String?
@@ -128,6 +131,9 @@ struct WorkspaceConfig: Decodable {
             case dynamicResolution = "dynamic_resolution"
             case windowTitle = "window_title"
             case sshTarget = "ssh_target"
+            case telemetry
+            case uploadDirectory = "upload_directory"
+            case wakeMAC = "wake_mac"
             case clipboardSession = "clipboard_session"
             case certificateSHA256 = "certificate_sha256"
         }
@@ -146,6 +152,8 @@ struct WorkspaceConfig: Decodable {
                     ("session_type", sessionType != nil), ("host", host != nil), ("port", port != nil), ("width", width != nil), ("height", height != nil),
                     ("app", app != nil), ("codec", codec != nil), ("fps", fps != nil),
                     ("ssh_target", sshTarget != nil), ("window_title", windowTitle != nil),
+                    ("telemetry", telemetry != nil), ("upload_directory", uploadDirectory != nil),
+                    ("wake_mac", wakeMAC != nil),
                     ("clipboard_session", clipboardSession != nil),
                     ("username", username != nil), ("certificate_sha256", certificateSHA256 != nil),
                 ], prefix: prefix)
@@ -166,6 +174,15 @@ struct WorkspaceConfig: Decodable {
             }
             if let sshTarget, !WorkspaceConfig.isSSHTarget(sshTarget) {
                 throw InvalidSetting("\(prefix).ssh_target", "must be an SSH host or user@host destination.")
+            }
+            if telemetry == true, sshTarget == nil {
+                throw InvalidSetting("\(prefix).telemetry", "requires an SSH target (ssh_target).")
+            }
+            if let uploadDirectory, !HostOperations.isUploadDirectory(uploadDirectory) {
+                throw InvalidSetting("\(prefix).upload_directory", "must begin with ~/ or / and use folder names such as Downloads.")
+            }
+            if let wakeMAC, !HostOperations.isWakeMAC(wakeMAC) {
+                throw InvalidSetting("\(prefix).wake_mac", "must be a device address such as 02:00:00:00:00:01.")
             }
             if let clipboardSession,
                sshTarget == nil || clipboardSession == "-" || !WorkspaceConfig.matches(clipboardSession, "[A-Za-z0-9_-]{1,32}") {
