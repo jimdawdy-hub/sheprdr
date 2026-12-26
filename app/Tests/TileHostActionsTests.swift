@@ -345,5 +345,131 @@ extension NativeWorkspaceShellTests {
             try await operations.restart(.xrdp, target: "guest@synthetic")
         }
     }
+
+    @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
+    func workspaceHostSettingsUpdateTheLiveDesktopAndPauseUsageWhileHidden() async throws {
+        let fixture = try HostActionFixture("""
+        echo poll >> "$0.record"
+        echo "cpu 100 0 20 800 5 3 2 0"
+        echo "cpu 120 0 26 860 15 5 4 0"
+        echo "MemTotal: 8388608 kB"
+        echo "MemAvailable: 3145728 kB"
+        """)
+        defer { fixture.remove() }
+        var now = 1000.0
+        try await withWorkspace(prepare: { shell in
+            shell.hostOperations = fixture.operations
+            shell.uptime = { now }
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let card = cards[0]
+            let peer = try attachReady(card, to: window)
+            shell.frames?.fire()
+            let menu = try #require(card.makeMenu?())
+            #expect(menu.item(withTitle: "Open SSH in Terminal") == nil)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Edit Profile"))
+            let editor = try #require(NSApp.windows.first { $0.isVisible && $0.title == "VM Setup" })
+            defer { editor.close() }
+            let form = try #require(editor.contentView)
+            let target = try #require(form.setupControl("SSH target", as: NSTextField.self))
+            let telemetry = try #require(form.setupViews.first { $0.identifier?.rawValue == "vm.telemetry" } as? NSButton)
+            let save = try #require(form.setupViews.first { $0.identifier?.rawValue == "vm.save" } as? NSButton)
+            target.stringValue = "guest@new"
+            telemetry.state = .on
+            save.performClick(nil)
+            editor.orderOut(nil)
+            window.level = .floating
+            window.orderFrontRegardless()
+            try await fixture.wait { card.video?.isVisibleForPresentation == true }
+            shell.frames?.fire()
+            #expect(card.tile.sshTarget == "guest@new" && !peer.disconnected)
+            #expect(card.makeMenu?().item(withTitle: "Open SSH in Terminal") != nil)
+            let fields = card.subviews.compactMap { $0 as? NSTextField }
+            for _ in 0..<100 where fixture.record.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(fixture.record == "poll\n")
+            for _ in 0..<80 where !fields.contains(where: { $0.stringValue.contains("CPU 30%") }) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(fields.contains { $0.stringValue.contains("CPU 30%") })
+            cards[1].zoomButton.performClick(nil)
+            now += 20
+            shell.frames?.fire()
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(fixture.record == "poll\n")
+            #expect(!fields.contains { $0.stringValue.contains("CPU 30%") })
+            telemetry.state = .off
+            target.stringValue = ""
+            save.performClick(nil)
+            cards[1].zoomButton.performClick(nil)
+            shell.frames?.fire()
+            #expect(card.makeMenu?().item(withTitle: "Open SSH in Terminal") == nil && !peer.disconnected)
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(fixture.record == "poll\n")
+        }
+    }
+
+    @Test(arguments: ["Address", "RDP port", "User name", "Protocol"])
+    func workspaceHostChangesCannotRetargetAnOldDesktopOrLeaveActionableStaleMenus(_ field: String) async throws {
+        let fixture = try HostActionFixture("echo poll >> \"$0.record\"")
+        defer { fixture.remove() }
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.sshTarget = "guest@original"
+            try store.save(profile: profile)
+        }, prepare: { $0.hostOperations = fixture.operations }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.sshTarget != nil })
+            let original = try attachReady(card, to: window)
+            shell.frames?.fire()
+            let old = try #require(card.makeMenu?())
+            let restart = "Restart Remote Desktop Service…"
+            let action = try #require(old.item(withTitle: restart))
+            let edit = old.indexOfItem(withTitle: "Edit Profile")
+            old.performActionForItem(at: edit)
+            let editor = try #require(NSApp.windows.first { $0.isVisible && $0.title == "VM Setup" })
+            defer { editor.close() }
+            let form = try #require(editor.contentView)
+            let ssh = try #require(form.setupControl("SSH target", as: NSTextField.self))
+            let save = try #require(form.setupViews.first { $0.identifier?.rawValue == "vm.save" } as? NSButton)
+            let before = card.tile
+            if field == "Protocol" {
+                let picker = try #require(form.setupControl(field, as: NSPopUpButton.self))
+                picker.selectItem(at: 1)
+                picker.sendAction(picker.action, to: picker.target)
+            } else {
+                let input = try #require(form.setupControl(field, as: NSTextField.self))
+                input.stringValue = field == "RDP port" ? "3391" : "different.invalid"
+            }
+            ssh.stringValue = "guest@different"
+            save.performClick(nil)
+            try #require(!before.hasSameRDPLogin(as: card.tile) && !original.disconnected)
+            let stale = action.target as? TileHostActions
+            #expect(stale?.validateMenuItem(action) != true)
+            shell.frames?.fire()
+            #expect(card.onFiles == nil)
+            #expect(card.makeMenu?().item(withTitle: restart) == nil)
+            card.primary.performClick(nil)
+            #expect(original.disconnected)
+            let offline = try #require(card.makeMenu?())
+            let newAction = try #require(offline.item(withTitle: restart))
+            offline.performActionForItem(at: offline.index(of: newAction))
+            let first = try #require(window.attachedSheet)
+            #expect(try fixture.sheetText(in: window).contains("guest@different"))
+            window.endSheet(first, returnCode: .cancel)
+            try await fixture.wait { window.attachedSheet == nil }
+            ssh.stringValue = ""
+            save.performClick(nil)
+            #expect(card.tile.sshTarget == nil)
+            #expect(card.makeMenu?().item(withTitle: restart) == nil)
+            #expect(fixture.record.isEmpty)
+        }
+    }
 }
 #endif

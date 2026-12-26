@@ -274,9 +274,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         removed = Set(config.hiddenTiles)
         let visible = ids.subtracting(removed)
         for id in existing.keys where !visible.contains(id) {
-            hostActions.removeValue(forKey: id)?.stop()
             detached[id]?.close()
             disconnect(id)
+            hostActions.removeValue(forKey: id)?.stop()
         }
         if let selected, !visible.contains(selected) { self.selected = nil }
         if let zoomed, !visible.contains(zoomed) { self.zoomed = nil }
@@ -323,9 +323,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             card.video?.onPointer = { [weak self] event in self?.point(at: tile.id, event: event) }
             card.onEditProfile = { [weak self] in self?.editProfile(tile.id) }
-            if visible.contains(tile.id), hostActions[tile.id] == nil {
-                hostActions[tile.id] = TileHostActions(card: card, operations: hostOperations)
-            }
+            if visible.contains(tile.id) { configureHostActions(card, connectedProfile: old) }
             card.onSelectThumbnail = { [weak self] in self?.select(tile.id) }
             card.makeMenu = { [weak self] in self?.tileMenu(tile.id) ?? NSMenu() }
             return card
@@ -1264,11 +1262,24 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private func configureHostActions(_ card: NativeTileCard, connectedProfile: WorkspaceConfig.Tile?) {
+        let tile = card.tile
+        // A saved endpoint can change while the card is still displaying its predecessor.
+        if let old = connectedProfile,
+           old.kind != tile.kind || old.host != tile.host || old.port != tile.port || old.username != tile.username {
+            hostActions.removeValue(forKey: tile.id)?.stop()
+            return
+        }
+        let actions = hostActions[tile.id] ?? TileHostActions(card: card, operations: hostOperations)
+        hostActions[tile.id] = actions
+        let session = connectedProfile == nil ? nil : sessions[tile.id]
+        actions.update(profile: tile, target: session?.status == .ready ? session?.target : nil,
+                       visible: card.video?.isVisibleForPresentation == true, now: uptime())
+    }
+
     private func retireTile(_ id: String) {
         stopAudio(id)
-        if let card = card(id) {
-            hostActions[id]?.update(profile: card.tile, target: nil, visible: false, now: uptime())
-        }
+        if let card = card(id), !removed.contains(id) { configureHostActions(card, connectedProfile: nil) }
     }
 
     private func disconnect(_ id: String) {
@@ -1329,8 +1340,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard var display = presentation[id] else { continue }
                 let visible = card.video?.isVisibleForPresentation == true
                 updateAudio(card, visible: visible)
-                hostActions[id]?.update(profile: connectionProfiles[id] ?? card.tile,
-                                        target: session.target, visible: visible, now: now)
+                hostActions[id]?.update(profile: card.tile, target: session.target, visible: visible, now: now)
                 let present = display.shouldPresent(revision: session.frameRevision,
                     visible: visible, thumbnail: card.isThumbnail,
                     streaming: session.target.transport == .moonlight, now: now)
