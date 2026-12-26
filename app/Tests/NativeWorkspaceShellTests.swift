@@ -491,7 +491,9 @@ struct NativeWorkspaceShellTests {
             let waiting = try attachReady(cards[1], to: window)
             waiting.status = .connecting
             let active = try attachReady(cards[2], to: window)
-            try await Task.sleep(for: .milliseconds(150))
+            for _ in 0..<100 where sidebar.states["omarchy"] == nil {
+                try await Task.sleep(for: .milliseconds(20))
+            }
             root.layoutSubtreeIfNeeded()
             grid.layoutSubtreeIfNeeded()
             #expect(cards[2].frame.origin == .zero)
@@ -508,7 +510,9 @@ struct NativeWorkspaceShellTests {
             menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 1"))
             #expect(root.focusedGuest?() == active.target)
             active.status = .failed("Host unreachable")
-            try await Task.sleep(for: .milliseconds(150))
+            for _ in 0..<100 where sidebar.states["omarchy"] != nil {
+                try await Task.sleep(for: .milliseconds(20))
+            }
             #expect(root.focusedGuest?() == nil)
             #expect(cards[2].window == nil && cards[1].window === window)
             #expect(drawer.title == "Offline (2)")
@@ -518,6 +522,28 @@ struct NativeWorkspaceShellTests {
             #expect(drawer.title == "Offline (3)")
             #expect(waiting.disconnected)
             #expect(!buttons("Connect", in: window).filter { $0.identifier?.rawValue == "vm104" }.isEmpty)
+        }
+    }
+
+    @Test func sidebarConnectOpensSignInEvenWithOfflineCollapsed() async throws {
+        try await withWorkspace { window in
+            let drawer = try #require(buttons("Offline (3)", in: window).first)
+            drawer.performClick(nil)
+            #expect(buttons("Remove", in: window).isEmpty)
+            let connect = try #require(buttons("Connect", in: window).first { $0.identifier?.rawValue == "vm104" })
+            var presented = false
+            let cancel = Timer(timeInterval: 0.15, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    presented = NSApp.modalWindow != nil
+                    NSApp.abortModal()
+                }
+            }
+            RunLoop.main.add(cancel, forMode: .modalPanel)
+            defer { cancel.invalidate() }
+            connect.performClick(nil)
+            #expect(presented)
+            #expect(buttons("Remove", in: window).count == 3)
+            #expect(!buttons("Connect", in: window).isEmpty)
         }
     }
 

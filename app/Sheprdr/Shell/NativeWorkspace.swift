@@ -129,7 +129,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.addTitlebarAccessoryViewController(detach)
         updateSidebarLayout()
         sidebar.onBeginAddressEditing = { [weak self] in self?.clearInput() }
-        sidebar.onHost = { [weak self] in self?.select($0) }
+        sidebar.onHost = { [weak self] id in
+            guard let self, let card = card(id) else { return }
+            if sessions[id] == nil && connecting[id] == nil {
+                if offlineCollapsed { toggleOffline() }
+                connectCard(card.primary)
+            } else { select(id) }
+        }
         sidebar.onOpenWorkspace = { [weak self] in self?.openWorkspace($0) }
         sidebar.onSaveWorkspace = { [weak self] in self?.saveWorkspace() }
         sidebar.onDeleteWorkspace = { [weak self] in self?.updateWorkspace($0, members: nil) }
