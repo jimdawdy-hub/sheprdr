@@ -354,7 +354,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func updateClipboardScope() {
-        rdpClipboard.update(sessions: clipboardSessions, focus: router.target, config: config.clipboard)
+        var current = clipboardSessions
+        for card in cards where current[card.tile.id] != nil && !matchesConnectedDesktop(card.tile) {
+            current.removeValue(forKey: card.tile.id)
+        }
+        rdpClipboard.update(sessions: current, focus: router.target, config: config.clipboard)
         clipboard?.setFocus(router.target?.id)
     }
 
@@ -1109,6 +1113,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if !owner.isKeyWindow { owner.makeKeyAndOrderFront(nil) }
         let session = sessions[id]
+        if session?.status == .ready, !matchesConnectedDesktop(card.tile) {
+            clearInput()
+            card.showToast("Reconnect to use the edited profile")
+            return
+        }
         let target = session.flatMap { $0.status == .ready && card.video?.hasFrame == true ? $0.target : nil }
         let changed = router.target != target
         if changed { cancelPaste() }

@@ -340,5 +340,45 @@ extension NativeWorkspaceShellTests {
             #expect(!FileManager.default.fileExists(atPath: log.path))
         }
     }
+
+    @Test func editedRDPDestinationCannotReceiveSharedCopiesOrCaptureInputUntilReconnect() async throws {
+        var url: URL?
+        try await withWorkspace(configure: { file in
+            url = file
+            try WorkspaceSettingsStore(url: file).save(clipboardMode: "shared")
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let card = try #require(root.setupViews.compactMap { $0 as? NativeTileCard }.first { $0.tile.kind == .rdp })
+            try attachReady(card, to: window)
+            let peer = RDPClipboardTests.Peer(card.tile.id)
+            shell.attach(peer, profile: card.tile)
+            var now = ProcessInfo.processInfo.systemUptime + 5
+            shell.uptime = { now }
+            shell.frames?.fire()
+            try #require(peer.active)
+            var profile = WorkspaceProfile(tile: card.tile)
+            profile.host = "other.invalid"
+            try WorkspaceSettingsStore(url: #require(url)).save(profile: profile)
+            let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            view.performActionForItem(at: view.indexOfItem(withTitle: "Use ⌘1–9 to Focus Desktops"))
+            try #require(card.tile.host == profile.host)
+            card.focusButton.performClick(nil)
+            #expect(root.focusedGuest?() == nil && !card.selected)
+            #expect(card.status.stringValue.contains("Reconnect"))
+            shell.pasteboard.clearContents()
+            shell.pasteboard.setString("for new desktop", forType: .string)
+            root.paste(nil)
+            now += 1
+            shell.frames?.fire()
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(!peer.active && peer.offered.isEmpty && peer.pasted.isEmpty)
+
+            let replacement = RDPClipboardTests.Peer(card.tile.id, 2)
+            shell.attach(replacement, profile: card.tile)
+            card.focusButton.performClick(nil)
+            #expect(root.focusedGuest?() == replacement.target && replacement.active)
+        }
+    }
 }
 #endif
