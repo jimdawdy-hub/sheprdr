@@ -101,6 +101,34 @@ extension NativeWorkspaceShellTests {
     #expect(ended.status.toolTip == "Connection lost.")
 }
 
+@Test @MainActor func tileCardDescribesNativeRDPClipboardIndependentlyOfSSH() throws {
+    let card = try testCard()
+    let ssh = try testCard(ssh: true)
+    let sunshine = try testCard(kind: .moonlight, ssh: true)
+    func checkRDPTooltip(_ card: NativeTileCard) throws {
+        let hint = try #require(card.sendClipboard.toolTip?.lowercased())
+        #expect(hint.contains("two-way") && hint.contains("text") && hint.contains("image"))
+        #expect(!hint.contains("ssh") && !hint.contains("helper"))
+    }
+    try checkRDPTooltip(card)
+    try checkRDPTooltip(ssh)
+    card.hasLiveDesktop = true
+    card.updateClipboard(state: "connected")
+    try checkRDPTooltip(card)
+    card.updateProfile(ssh.tile, pendingReconnect: false)
+    #expect(card.sendClipboard.isEnabled)
+    for state in ["focused", "sent", "no_text", "send_failed", "invalid_clipboard_data",
+                  "clipboard_unavailable", "helper_unavailable", "unavailable"] {
+        card.updateClipboard(state: state)
+        try checkRDPTooltip(card)
+    }
+    #expect(!card.sendClipboard.isEnabled)
+    card.updateProfile(sunshine.tile, pendingReconnect: false)
+    #expect(card.sendClipboard.toolTip == "Connecting clipboard…")
+    card.updateClipboard(state: "unavailable")
+    #expect(card.sendClipboard.toolTip?.contains("SSH") == true)
+}
+
 @Test @MainActor func tileCardHasAUniformDarkFrameAtMinimumGridSize() throws {
     let rdp = try testCard()
     let sunshine = try testCard(kind: .moonlight, ssh: true)

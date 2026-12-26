@@ -20,6 +20,7 @@ final class NativeTileCard: NSView {
     var onReorder: ((String) -> Void)?
     var onSelectThumbnail: (() -> Void)?
     private static let tileIDType = NSPasteboard.PasteboardType("org.sheprdr.tile-id")
+    private static let rdpClipboardHint = "RDP clipboard · Two-way text and images"
     private var dragStart: NSPoint?
     private let dot = NSView()
     private let heading = NSTextField(labelWithString: "")
@@ -333,10 +334,14 @@ final class NativeTileCard: NSView {
 
     func updateProfile(_ profile: WorkspaceConfig.Tile, pendingReconnect: Bool) {
         if needsRDPSignIn && !tile.hasSameRDPLogin(as: profile) { showEnded(.disconnected) }
-        if tile.sshTarget != profile.sshTarget || sendClipboard.toolTip == nil {
+        let rdp = profile.kind == .rdp
+        if tile.kind != profile.kind || (!rdp && tile.sshTarget != profile.sshTarget) || sendClipboard.toolTip == nil {
             clipboardConnected = false
             sendClipboard.isEnabled = false
-            sendClipboard.toolTip = profile.sshTarget == nil ? "Paste Mac text with ⌘V" : "Connecting clipboard…"
+            sendClipboard.contentTintColor = .secondaryLabelColor
+            sendClipboard.setAccessibilityLabel(rdp ? "Send current Mac text or image" : "Send current Mac text")
+            sendClipboard.toolTip = rdp ? Self.rdpClipboardHint :
+                (profile.sshTarget == nil ? "Paste Mac text with ⌘V" : "Connecting clipboard…")
         }
         tile = profile
         if !heading.isEditable { heading.stringValue = profile.label }
@@ -455,22 +460,28 @@ final class NativeTileCard: NSView {
     }
 
     func updateClipboard(state: String) {
+        let rdp = tile.kind == .rdp
+        let detail: String
         switch state {
         case "connected", "focused":
             clipboardConnected = true
-            sendClipboard.toolTip = state == "focused" ? "Clipboard sharing • Send current Mac text" : "Clipboard connected • Send current Mac text"
-        case "unavailable":
+            let status = state == "focused" ? "Clipboard sharing" : "Clipboard connected"
+            detail = rdp ? "\(status) • Send current Mac clipboard" : "\(status) • Send current Mac text"
+        case "unavailable", "helper_unavailable":
             clipboardConnected = false
-            sendClipboard.toolTip = "Clipboard unavailable. Check SSH trust and the graphical login."
-        case "helper_unavailable":
-            clipboardConnected = false
-            sendClipboard.toolTip = "Mac clipboard helper unavailable"
-        case "clipboard_unavailable": sendClipboard.toolTip = "Mac pasteboard unavailable"
-        case "no_text": sendClipboard.toolTip = "Mac clipboard has no text within the size limit"
-        case "send_failed", "invalid_clipboard_data": sendClipboard.toolTip = "Clipboard transfer failed"
-        case "sent": sendClipboard.toolTip = "Text sent to clipboard helper"
+            if rdp {
+                detail = "Unavailable. Check clipboard redirection on the remote desktop."
+            } else {
+                detail = state == "helper_unavailable" ? "Mac clipboard helper unavailable" :
+                    "Clipboard unavailable. Check SSH trust and the graphical login."
+            }
+        case "clipboard_unavailable": detail = "Mac pasteboard unavailable"
+        case "no_text": detail = rdp ? "No supported content within the size limit" : "Mac clipboard has no text within the size limit"
+        case "send_failed", "invalid_clipboard_data": detail = "Clipboard transfer failed"
+        case "sent": detail = rdp ? "Clipboard sent to desktop" : "Text sent to clipboard helper"
         default: return
         }
+        sendClipboard.toolTip = rdp ? Self.rdpClipboardHint + "\n" + detail : detail
         sendClipboard.isEnabled = hasLiveDesktop && clipboardConnected
         sendClipboard.contentTintColor = clipboardConnected ? .controlAccentColor : .secondaryLabelColor
     }
