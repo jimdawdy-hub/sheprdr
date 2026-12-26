@@ -416,9 +416,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         offlineBar.title = "Offline (\(count))"
         offlineBar.image = NSImage(systemSymbolName: offlineCollapsed ? "chevron.right" : "chevron.down",
                                    accessibilityDescription: nil)
-        var visible = orderedCards.filter {
-            detached[$0.tile.id] == nil && (zoomed == nil || $0.tile.id == zoomed)
-        }
+        var visible = orderedCards.filter { detached[$0.tile.id] == nil }
+        if let zoomed, let card = visible.first(where: { $0.tile.id == zoomed }) {
+            visible = [card]
+        } else { zoomed = nil }
         if layoutMode != .grid, let index = visible.firstIndex(where: { $0.tile.id == selected }) {
             let active = visible.remove(at: index)
             visible.insert(active, at: 0)
@@ -818,6 +819,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func select(_ id: String) {
         guard let card = card(id) else { return }
+        if offlineCollapsed, sidebar.states[id] == nil, detached[id] == nil { toggleOffline() }
         if layoutMode == .split, detached[id] == nil, splitPins.count == 2, !splitPins.contains(id) {
             splitPins[1] = id
         }

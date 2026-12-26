@@ -352,5 +352,35 @@ extension NativeWorkspaceShellTests {
             #expect(instructions.contains("Command Palette") && instructions.contains("Pin for Split"))
         }
     }
+
+    @Test func collapsedDesktopsCanBeRevealedAndNeverLeaveZoomEmpty() async throws {
+        try await withWorkspace { window in
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let sidebar = try #require(root.subviews.compactMap { $0 as? WorkspaceSidebar }.first)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let active = try attachReady(cards[1], to: window)
+            try attachReady(cards[2], to: window)
+            for _ in 0..<100 where sidebar.states.count != 2 { try await Task.sleep(for: .milliseconds(20)) }
+            let bar = try #require(buttons("Offline (1)", in: window).first)
+            bar.performClick(nil)
+            try #require(cards[0].window == nil)
+            try runCommand("vm100", from: menu)
+            #expect(cards[0].window === window)
+            try runCommand("Zoom", from: menu)
+            #expect(cards[0].window === window && cards[1].window == nil)
+            try runCommand("Grid", from: menu)
+            if cards[0].window != nil { bar.performClick(nil) }
+            cards[1].zoomButton.performClick(nil)
+            #expect(cards[2].window == nil)
+            active.status = .disconnected
+            for _ in 0..<100 where sidebar.states["vm104"] != nil { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(cards[2].window === window)
+            #expect(cards[1].window == nil && root.focusedGuest?() == nil)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Overview / Zoom"))
+            #expect(cards[2].window === window)
+        }
+    }
 }
 #endif
