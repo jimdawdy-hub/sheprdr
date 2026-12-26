@@ -35,6 +35,17 @@ final class NativeTileCard: NSView {
     private let pasteError = NSTextField(labelWithString: "")
     private var toast: Task<Void, Never>?
     private(set) var clipboardConnected = false
+    private var clipboardDetail: String?
+    var clipboardDisabled = false {
+        didSet {
+            guard oldValue != clipboardDisabled else { return }
+            updateClipboardControl()
+            needsLayout = true
+        }
+    }
+    var oneWayClipboard = false {
+        didSet { if oldValue != oneWayClipboard { updateClipboardControl() } }
+    }
     private(set) var needsRDPSignIn = false
     var activity = "" {
         didSet { if hasLiveDesktop && activity != oldValue { updateReadyStatus() } }
@@ -64,7 +75,7 @@ final class NativeTileCard: NSView {
             guard oldValue != hasLiveDesktop else { return }
             ready = hasLiveDesktop
             focusButton.isEnabled = hasLiveDesktop
-            sendClipboard.isEnabled = hasLiveDesktop && clipboardConnected
+            updateClipboardControl()
         }
     }
 
@@ -319,7 +330,7 @@ final class NativeTileCard: NSView {
         dot.frame = NSRect(x: 10, y: header / 2 - 4, width: 8, height: 8)
         var right = width - 6
         for button in [moreButton, popOutButton, sendClipboard, speakerButton, zoomButton] {
-            button.isHidden = isThumbnail
+            button.isHidden = isThumbnail || (button === sendClipboard && clipboardDisabled)
             if button.isHidden { continue }
             right -= 24
             button.frame = NSRect(x: right, y: header / 2 - 12, width: 24, height: 24)
@@ -373,13 +384,11 @@ final class NativeTileCard: NSView {
         let rdp = profile.kind == .rdp
         if tile.kind != profile.kind || (!rdp && tile.sshTarget != profile.sshTarget) || sendClipboard.toolTip == nil {
             clipboardConnected = false
-            sendClipboard.isEnabled = false
-            sendClipboard.contentTintColor = .secondaryLabelColor
+            clipboardDetail = nil
             sendClipboard.setAccessibilityLabel(rdp ? "Send current Mac text or image" : "Send current Mac text")
-            sendClipboard.toolTip = rdp ? Self.rdpClipboardHint :
-                (profile.sshTarget == nil ? "Paste Mac text with ⌘V" : "Connecting clipboard…")
         }
         tile = profile
+        updateClipboardControl()
         if !heading.isEditable { heading.stringValue = profile.label }
         heading.toolTip = profile.label
         transport.stringValue = profile.kind == .rdp ? "RDP" : "SUNSHINE"
@@ -524,9 +533,21 @@ final class NativeTileCard: NSView {
         case "sent": detail = rdp ? "Clipboard sent to desktop" : "Text sent to clipboard helper"
         default: return
         }
-        sendClipboard.toolTip = rdp ? Self.rdpClipboardHint + "\n" + detail : detail
-        sendClipboard.isEnabled = hasLiveDesktop && clipboardConnected
+        clipboardDetail = detail
+        updateClipboardControl()
+    }
+
+    private func updateClipboardControl() {
+        sendClipboard.isHidden = isThumbnail || clipboardDisabled
+        sendClipboard.isEnabled = !clipboardDisabled && hasLiveDesktop && clipboardConnected
         sendClipboard.contentTintColor = clipboardConnected ? .controlAccentColor : .secondaryLabelColor
+        if tile.kind == .rdp {
+            let hint = oneWayClipboard ? "RDP clipboard · Mac → guest only · Text and images" : Self.rdpClipboardHint
+            sendClipboard.toolTip = [hint, clipboardDetail].compactMap { $0 }.joined(separator: "\n")
+        } else {
+            let detail = clipboardDetail ?? (tile.sshTarget == nil ? "Paste Mac text with ⌘V" : "Connecting clipboard…")
+            sendClipboard.toolTip = oneWayClipboard ? "Mac → guest only\n" + detail : detail
+        }
     }
 }
 

@@ -50,4 +50,36 @@ private func accessoryCard(_ kind: WorkspaceConfig.Kind = .rdp, width: CGFloat =
     card.showEnded(.disconnected)
     #expect(!speaker.isEnabled && speaker.state == .off)
 }
+
+@Test @MainActor func tileAccessoriesKeepClipboardPolicyAcrossSessionAndLayoutChanges() throws {
+    let card = try accessoryCard()
+    let button = card.sendClipboard
+    let sunshine = try accessoryCard(.moonlight)
+    card.oneWayClipboard = true
+    for profile in [card.tile, sunshine.tile, card.tile] {
+        card.updateProfile(profile, pendingReconnect: false)
+        card.hasLiveDesktop = true
+        card.updateClipboard(state: "connected")
+        #expect(button.isEnabled && !button.isHidden)
+        #expect(button.toolTip?.contains("Mac → guest only") == true)
+        #expect(button.toolTip?.contains("Two-way") == false)
+        card.clipboardDisabled = true
+        card.hasLiveDesktop = false
+        card.isThumbnail = true
+        card.layoutSubtreeIfNeeded()
+        card.updateClipboard(state: "focused")
+        card.hasLiveDesktop = true
+        card.isThumbnail = false
+        card.layoutSubtreeIfNeeded()
+        #expect(!button.isEnabled && button.isHidden)
+        card.clipboardDisabled = false
+        card.layoutSubtreeIfNeeded()
+        #expect(button.isEnabled && !button.isHidden)
+        #expect(button.toolTip?.contains("Mac → guest only") == true)
+        #expect(button.toolTip?.contains("Clipboard sharing") == true)
+    }
+    card.oneWayClipboard = false
+    #expect(button.toolTip?.contains("Two-way") == true)
+    #expect(button.toolTip?.contains("Mac → guest only") == false)
+}
 #endif
