@@ -121,6 +121,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.addTitlebarAccessoryViewController(detach)
         updateSidebarLayout()
         sidebar.onBeginAddressEditing = { [weak self] in self?.clearInput() }
+        sidebar.onOpenWorkspace = { [weak self] in self?.openWorkspace($0) }
         sidebar.wireAddress(target: self, action: #selector(addVM))
         sidebar.returnToMac.target = self
         sidebar.returnToMac.action = #selector(returnToMac)
@@ -193,12 +194,19 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func reconcileCards() {
         let existing = Dictionary(uniqueKeysWithValues: cards.map { ($0.tile.id, $0) })
-        let guests = config.tiles.filter { $0.kind != .macAnchor }
+        let order = Dictionary(uniqueKeysWithValues: zip(config.desktopOrder, config.desktopOrder.indices))
+        let guests = config.tiles.filter { $0.kind != .macAnchor }.sorted {
+            order[$0.id, default: .max] < order[$1.id, default: .max]
+        }
         let ids = Set(guests.map(\.id))
-        removed.formIntersection(ids)
-        for id in existing.keys where !ids.contains(id) { disconnect(id) }
-        if let selected, !ids.contains(selected) { self.selected = nil }
-        if let zoomed, !ids.contains(zoomed) { self.zoomed = nil }
+        removed = Set(config.hiddenTiles)
+        let visible = ids.subtracting(removed)
+        for id in existing.keys where !visible.contains(id) {
+            detached[id]?.close()
+            disconnect(id)
+        }
+        if let selected, !visible.contains(selected) { self.selected = nil }
+        if let zoomed, !visible.contains(zoomed) { self.zoomed = nil }
         cards = guests.map { tile in
             let card = existing[tile.id] ?? NativeTileCard(tile: tile)
             let old = connectionProfiles[tile.id]
@@ -338,23 +346,26 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func card(_ id: String) -> NativeTileCard? { cards.first { $0.tile.id == id } }
 
+    private func arrange(order: [String], hidden: Set<String>) {
+        do { applySettings(try store.saveArrangement(order: order, hidden: order.filter(hidden.contains))) }
+        catch { NSAlert(error: error).runModal() }
+    }
+
+    private func openWorkspace(_ name: String?) {
+        let ids = cards.map(\.tile.id)
+        let members = name.flatMap { config.workspaces[$0] } ?? ids
+        let hidden = Set(ids).subtracting(members)
+        arrange(order: members + ids.filter(hidden.contains), hidden: hidden)
+    }
+
     @objc private func removeCard(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
-        removed.insert(id)
-        disconnect(id)
-        if selected == id { selected = nil }
-        if zoomed == id { zoomed = nil }
-        layoutGrid()
-        renderRoster()
-        configureClipboard()
+        arrange(order: cards.map(\.tile.id), hidden: removed.union([id]))
     }
 
     @objc private func addBack(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
-        removed.remove(id)
-        layoutGrid()
-        renderRoster()
-        configureClipboard()
+        arrange(order: cards.map(\.tile.id), hidden: removed.subtracting([id]))
     }
 
     @objc private func toggleZoom() {

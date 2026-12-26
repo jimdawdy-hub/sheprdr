@@ -18,7 +18,8 @@ struct NativeWorkspaceShellTests {
         func key(_ code: UInt16, down: Bool, repeated: Bool) { keys.append("\(code):\(down ? "down" : "up")") }
         func pointer(_ event: GuestPointerEvent) {}
         func synchronizeKeys(capsLock: Bool) {}
-        func disconnect() {}
+        var disconnected = false
+        func disconnect() { disconnected = true }
     }
 
     @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."))
@@ -113,6 +114,7 @@ struct NativeWorkspaceShellTests {
     }
 
     private func withWorkspace(observer: String = "/usr/bin/false",
+                               configure: (URL) throws -> Void = { _ in },
                                _ run: @MainActor (NSWindow) async throws -> Void) async throws {
         let app = NSApplication.shared
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -125,6 +127,7 @@ struct NativeWorkspaceShellTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("config.toml")
         try Data(text.utf8).write(to: file)
+        try configure(file)
         let suite = "SheprdrTests-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -371,6 +374,55 @@ struct NativeWorkspaceShellTests {
             for _ in 0..<50 where other.frame == oldFrame { try await Task.sleep(for: .milliseconds(20)) }
             #expect(other.frame != oldFrame)
             #expect(cards[2].window == nil && cards[1].window === window)
+        }
+    }
+
+    @Test func savedWorkspaceRestoresOrderAndVisibilityAcrossEdits() async throws {
+        var url: URL?
+        try await withWorkspace(configure: { file in
+            url = file
+            let store = try WorkspaceSettingsStore(url: file)
+            try store.saveWorkspace(name: "Compare", tiles: ["vm104", "vm100"])
+            try store.saveArrangement(order: ["omarchy", "vm104", "vm100"], hidden: ["vm100"])
+        }) { window in
+            let file = try #require(url)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            @MainActor func order() -> [String] {
+                root.layoutSubtreeIfNeeded()
+                grid.layoutSubtreeIfNeeded()
+                return (grid.documentView?.subviews.compactMap { $0 as? NativeTileCard } ?? [])
+                    .sorted { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }.map(\.tile.id)
+            }
+            #expect(order() == ["omarchy", "vm104"])
+            let third = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.id == "omarchy" })
+            let session = try attachReady(third, to: window)
+            third.popOutButton.performClick(nil)
+            let detached = try #require(third.window)
+            defer { if detached !== window { detached.close() } }
+            let compare = try #require(buttons("Compare", in: window).first)
+            compare.performClick(nil)
+            #expect(!detached.isVisible)
+            #expect(session.disconnected)
+            #expect(!third.selected)
+            #expect(order() == ["vm104", "vm100"])
+            let saved = try WorkspaceSettingsStore(url: file).config
+            #expect(saved.hiddenTiles == ["omarchy"])
+            #expect(saved.desktopOrder.prefix(2) == ["vm104", "vm100"])
+            let zoom = try #require(buttons("Zoom", in: window).first { $0.identifier?.rawValue == "vm104" })
+            zoom.performClick(nil)
+            let remove = try #require(buttons("Remove", in: window).first { $0.identifier?.rawValue == "vm104" })
+            remove.performClick(nil)
+            #expect(order() == ["vm100"])
+            #expect(try Set(WorkspaceSettingsStore(url: file).config.hiddenTiles) == ["omarchy", "vm104"])
+            let restore = try #require(buttons("Add Back", in: window).first { $0.identifier?.rawValue == "vm104" })
+            restore.performClick(nil)
+            #expect(try WorkspaceSettingsStore(url: file).config.hiddenTiles == ["omarchy"])
+            let all = try #require(buttons("All Hosts", in: window).first)
+            all.performClick(nil)
+            #expect(order() == ["vm104", "vm100", "omarchy"])
+            #expect(try WorkspaceSettingsStore(url: file).config.hiddenTiles.isEmpty)
         }
     }
 
