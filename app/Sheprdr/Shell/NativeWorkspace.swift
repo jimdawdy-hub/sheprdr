@@ -318,8 +318,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         popOutSelection()
     }
 
+    private var displayedSelection: String? {
+        selected ?? orderedCards.first { $0.window === window }?.tile.id
+    }
+
     @objc private func popOutSelection() {
-        guard let id = selected,
+        guard let id = displayedSelection,
               let card = card(id) else { return }
         if let other = detached[id] {
             other.close()
@@ -570,7 +574,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func toggleZoom() {
         if let selected, let other = detached[selected] { other.zoom(nil); return }
-        zoomed = zoomed == nil ? selected ?? cards.first(where: { !removed.contains($0.tile.id) })?.tile.id : nil
+        zoomed = zoomed == nil ? displayedSelection : nil
         layoutGrid()
     }
 

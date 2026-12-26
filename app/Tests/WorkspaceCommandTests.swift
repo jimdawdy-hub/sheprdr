@@ -468,5 +468,24 @@ extension NativeWorkspaceShellTests {
             #expect(!panel.isVisible && root.focusedGuest?() == nil)
         }
     }
+
+    @Test func toolbarActionsUseTheFirstDisplayedDesktopWhenNothingIsSelected() async throws {
+        try await withWorkspace { window in
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let sidebar = try #require(root.subviews.compactMap { $0 as? WorkspaceSidebar }.first)
+            try attachReady(cards[2], to: window)
+            for _ in 0..<100 where sidebar.states.count != 1 { try await Task.sleep(for: .milliseconds(20)) }
+            let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            view.performActionForItem(at: view.indexOfItem(withTitle: "Overview / Zoom"))
+            #expect(cards[2].window === window && cards[0].window == nil)
+            view.performActionForItem(at: view.indexOfItem(withTitle: "Overview / Zoom"))
+            view.performActionForItem(at: view.indexOfItem(withTitle: "Pop Out / Snap Back"))
+            let owner = try #require(cards[2].window)
+            #expect(owner !== window && cards[0].window === window)
+            if owner !== window { owner.close() }
+        }
+    }
 }
 #endif
