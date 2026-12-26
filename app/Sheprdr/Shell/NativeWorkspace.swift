@@ -442,8 +442,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         grid.show(visible, mode: layoutMode)
         if let target = router.target, card(target.id)?.window == nil { clearInput() }
-        empty.stringValue = cards.isEmpty ? "Add a VM to open a desktop." : "Use Add Back to restore a desktop."
         empty.isHidden = !visible.isEmpty
+        if visible.isEmpty {
+            if count > 0 && offlineCollapsed { empty.stringValue = "Expand Offline below to see your desktops." }
+            else if !detached.isEmpty { empty.stringValue = "Close a pop-out window to return its desktop here." }
+            else { empty.stringValue = cards.isEmpty ? "Add a VM to open a desktop." : "Use Add Back to restore a desktop." }
+        }
     }
 
     private func card(_ id: String) -> NativeTileCard? { cards.first { $0.tile.id == id } }

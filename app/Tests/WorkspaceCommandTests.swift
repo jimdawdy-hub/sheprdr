@@ -487,5 +487,22 @@ extension NativeWorkspaceShellTests {
             if owner !== window { owner.close() }
         }
     }
+
+    @Test func anEmptyGridExplainsWhereTheDesktopsWent() async throws {
+        try await withWorkspace { window in
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let label = try #require(root.subviews.compactMap { $0 as? NSTextField }.first)
+            let bar = try #require(buttons("Offline (3)", in: window).first)
+            bar.performClick(nil)
+            #expect(!label.isHidden && label.stringValue.contains("Offline"))
+            bar.performClick(nil)
+            #expect(label.isHidden)
+            for card in cards { card.popOutButton.performClick(nil) }
+            defer { for card in cards where card.window !== window { card.window?.close() } }
+            #expect(!label.isHidden && label.stringValue.contains("window"))
+        }
+    }
 }
 #endif
