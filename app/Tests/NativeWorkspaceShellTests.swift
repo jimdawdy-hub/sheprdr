@@ -197,6 +197,39 @@ struct NativeWorkspaceShellTests {
         #expect(!labels(content).contains { $0.contains("Cotal") })
     }
 
+    @Test func changingLayoutsKeepsTheOriginalLiveViewsAndOneSelection() async throws {
+        try await withWorkspace { window in
+            let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let control = window.titlebarAccessoryViewControllers.compactMap { $0.view as? NSSegmentedControl }.first
+            let content = try #require(window.contentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            content.layoutSubtreeIfNeeded()
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            try #require(cards.count == 3)
+            @MainActor func choose(_ name: String) {
+                let index = view.indexOfItem(withTitle: name)
+                #expect(index >= 0)
+                if index >= 0 { view.performActionForItem(at: index) }
+                grid.layoutSubtreeIfNeeded()
+            }
+            choose("Hero + Filmstrip")
+            #expect(control?.selectedSegment == 1)
+            #expect(cards[0].frame.height > grid.contentSize.height * 0.68)
+            #expect(cards[0].frame.height < grid.contentSize.height * 0.81)
+            #expect(cards[1].frame.height == cards[2].frame.height)
+            #expect(cards[1].frame.height < cards[0].frame.height / 2)
+            #expect(cards.allSatisfy { $0.window === window })
+            choose("2-Up Split")
+            #expect(control?.selectedSegment == 2)
+            #expect(cards[0].frame.width == cards[1].frame.width)
+            #expect(cards[0].frame.maxX < cards[1].frame.minX)
+            #expect(cards[2].window == nil)
+            choose("Grid")
+            #expect(control?.selectedSegment == 0)
+            #expect(cards.allSatisfy { $0.superview === grid.documentView })
+        }
+    }
+
     @Test func rejectedRDPLoginOffersFreshSignIn() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView)

@@ -8,6 +8,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let defaults: UserDefaults
     private var config: WorkspaceConfig
     private let grid = NativeGuestGrid()
+    private var layoutMode = GuestGridLayout.Mode.grid
+    private lazy var layoutControl = NSSegmentedControl(labels: GuestGridLayout.Mode.allCases.map(\.rawValue),
+        trackingMode: .selectOne, target: self, action: #selector(changeLayout(_:)))
     private let sidebar = WorkspaceSidebar()
     private let divider = NSBox()
     private let sidebarToggle = NSButton()
@@ -101,6 +104,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         accessory.layoutAttribute = .leading
         accessory.view = sidebarToggle
         window.addTitlebarAccessoryViewController(accessory)
+        let layouts = NSTitlebarAccessoryViewController()
+        layouts.layoutAttribute = .trailing
+        layoutControl.sizeToFit()
+        layoutControl.selectedSegment = 0
+        layouts.view = layoutControl
+        window.addTitlebarAccessoryViewController(layouts)
         updateSidebarLayout()
         sidebar.onBeginAddressEditing = { [weak self] in self?.clearInput() }
         sidebar.wireAddress(target: self, action: #selector(addVM))
@@ -224,9 +233,18 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         clipboard?.setFocus(router.target?.id)
     }
 
+    @objc private func changeLayout(_ sender: AnyObject) {
+        let index = (sender as? NSMenuItem)?.tag ?? layoutControl.selectedSegment
+        guard GuestGridLayout.Mode.allCases.indices.contains(index) else { return }
+        layoutMode = GuestGridLayout.Mode.allCases[index]
+        layoutControl.selectedSegment = index
+        layoutGrid()
+    }
+
     private func layoutGrid() {
-        let visible = cards.filter { !removed.contains($0.tile.id) && (zoomed == nil || $0.tile.id == zoomed) }
-        grid.show(visible)
+        var visible = cards.filter { !removed.contains($0.tile.id) && (zoomed == nil || $0.tile.id == zoomed) }
+        if layoutMode == .split { visible = Array(visible.prefix(2)) }
+        grid.show(visible, mode: layoutMode)
         empty.stringValue = cards.isEmpty ? "Add a VM to open a desktop." : "Use Add Back to restore a desktop."
         empty.isHidden = !visible.isEmpty
     }
@@ -742,6 +760,12 @@ extension NativeWorkspace {
             edit.addItem(withTitle: label, action: Selector(action), keyEquivalent: key)
         }
         let view = submenu("View")
+        for (index, mode) in GuestGridLayout.Mode.allCases.enumerated() {
+            let item = view.addItem(withTitle: mode.rawValue, action: #selector(changeLayout(_:)), keyEquivalent: "")
+            item.tag = index
+            item.target = self
+        }
+        view.addItem(.separator())
         view.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "").target = self
         let full = view.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         full.target = window
