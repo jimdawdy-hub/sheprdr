@@ -1,6 +1,12 @@
 // Hold the writer still to exercise the actual bounded queues deterministically.
+#include "../moonlight_ipc.h"
+static bool hold_after_key_down(int fd, MlHeader header, const void *body);
+#define ml_send hold_after_key_down
 #include "../moonlight_client.c"
+#undef ml_send
+#include <stdatomic.h>
 #include <stdio.h>
+#include <time.h>
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -15,7 +21,58 @@ static void frame(SheprdrMoonlightSession *stream, int peer, uint32_t sequence, 
     CHECK(receive_video(stream, (MlHeader){ML_VIDEO, sizeof(bytes), sequence, keyframe}));
 }
 
+static SheprdrMoonlightSession *disconnecting;
+static _Atomic bool key_down;
+static bool key_up;
+static const struct timespec delay = {.tv_nsec = 1000000};
+
+static bool hold_after_key_down(int fd, MlHeader header, const void *body) {
+    bool sent = ml_send(fd, header, body);
+    if (sent && header.kind == ML_KEY && (header.flags & 0x100)) {
+        key_down = true;
+        while (sheprdr_moonlight_status(disconnecting).phase == SHEPRDR_MOONLIGHT_READY) nanosleep(&delay, NULL);
+    }
+    return sent;
+}
+
+static void *record_keys(void *context) {
+    int fd = *(int *)context;
+    MlHeader header;
+    MlStart start;
+    CHECK(ml_read_header(fd, &header) && header.kind == ML_START);
+    CHECK(ml_read_body(fd, &start, sizeof(start)));
+    CHECK(ml_read_header(fd, &header) && header.kind == ML_KEY && header.flags == 0x100);
+    key_up = ml_read_header(fd, &header) && header.kind == ML_KEY && header.flags == 0 && header.value == 16;
+    close(fd);
+    pthread_mutex_lock(&disconnecting->lock);
+    finish(disconnecting, SHEPRDR_MOONLIGHT_STOPPED, 0);
+    pthread_mutex_unlock(&disconnecting->lock);
+    return NULL;
+}
+
+static void release_before_disconnect(void) {
+    int pair[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    SheprdrMoonlightSession stream = {
+        .lock = PTHREAD_MUTEX_INITIALIZER, .pending = PTHREAD_COND_INITIALIZER,
+        .status.phase = SHEPRDR_MOONLIGHT_READY, .fd = pair[0],
+    };
+    disconnecting = &stream;
+    CHECK(pthread_create(&stream.reader, NULL, record_keys, &pair[1]) == 0);
+    CHECK(pthread_create(&stream.writer, NULL, write_controls, &stream) == 0);
+    CHECK(sheprdr_moonlight_key(&stream, 16, true, 0));
+    while (!key_down) nanosleep(&delay, NULL);
+    // A pending paste must not reach the guest after disconnect starts.
+    CHECK(sheprdr_moonlight_text(&stream, "stale", 5));
+    CHECK(sheprdr_moonlight_key(&stream, 16, false, 0));
+    sheprdr_moonlight_stop(&stream);
+    CHECK(key_up);
+    CHECK(pthread_cond_destroy(&stream.pending) == 0);
+    CHECK(pthread_mutex_destroy(&stream.lock) == 0);
+}
+
 int main(void) {
+    release_before_disconnect();
     int pair[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     SheprdrMoonlightSession stream = {

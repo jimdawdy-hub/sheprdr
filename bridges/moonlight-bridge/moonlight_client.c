@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 // No libmoonlight symbols or process-global session in the AppKit process.
@@ -31,7 +32,7 @@ struct SheprdrMoonlightSession {
     MlStart start;
     uint64_t generation;
     SheprdrMoonlightStatus status;
-    bool closing, paused, needs_keyframe;
+    bool draining, closing, paused, needs_keyframe;
     SheprdrMoonlightAudio audio;
     void *audio_context;
     uint32_t audio_epoch;
@@ -59,11 +60,11 @@ static void discard_frames(SheprdrMoonlightSession *stream) {
 
 static void finish(SheprdrMoonlightSession *stream, SheprdrMoonlightPhase phase, int error) {
     stream->closing = true;
-    stream->status.phase = phase;
-    stream->status.error_code = error;
+    stream->status.phase = stream->draining ? SHEPRDR_MOONLIGHT_STOPPED : phase;
+    stream->status.error_code = stream->draining ? 0 : error;
     discard_frames(stream);
     shutdown(stream->fd, SHUT_RDWR);
-    pthread_cond_signal(&stream->pending);
+    pthread_cond_broadcast(&stream->pending);
 }
 
 static bool ready(SheprdrMoonlightSession *stream) {
@@ -104,6 +105,12 @@ static void *write_controls(void *context) {
     pthread_mutex_lock(&stream->lock);
     while (!stream->closing && sent) {
         if (!stream->input_count) {
+            if (stream->draining) {
+                // Leave the read half open until the helper consumes releases
+                // and returns EOF. Shutting down both ends can race video writes.
+                shutdown(stream->fd, SHUT_WR);
+                break;
+            }
             pthread_cond_wait(&stream->pending, &stream->lock);
             continue;
         }
@@ -111,12 +118,15 @@ static void *write_controls(void *context) {
         stream->input_head = (stream->input_head + 1) % max_controls;
         stream->input_count--;
         stream->input_bytes -= next.header.size;
+        bool release = (next.header.kind == ML_KEY && !(next.header.flags & 0x100)) ||
+                       (next.header.kind == ML_BUTTON && !next.header.flags);
+        bool deliver = !stream->draining || release;
         pthread_mutex_unlock(&stream->lock);
-        sent = ml_send(stream->fd, next.header, next.body);
+        if (deliver) sent = ml_send(stream->fd, next.header, next.body);
         OPENSSL_clear_free(next.body, next.header.size);
         pthread_mutex_lock(&stream->lock);
     }
-    if (!stream->closing) finish(stream, SHEPRDR_MOONLIGHT_FAILED, EPIPE);
+    if (!stream->closing && !sent) finish(stream, SHEPRDR_MOONLIGHT_FAILED, EPIPE);
     pthread_mutex_unlock(&stream->lock);
     return NULL;
 }
@@ -177,7 +187,7 @@ static bool receive_status(SheprdrMoonlightSession *stream) {
         return false;
     }
     pthread_mutex_lock(&stream->lock);
-    if (!stream->closing) {
+    if (!stream->closing && !stream->draining) {
         const bool connecting = stream->status.phase == SHEPRDR_MOONLIGHT_CONNECTING;
         stream->status = status;
         if (status.phase != SHEPRDR_MOONLIGHT_READY) finish(stream, status.phase, status.error_code);
@@ -239,6 +249,20 @@ cleanup:
 void sheprdr_moonlight_stop(SheprdrMoonlightSession *stream) {
     if (!stream || stream->fd < 0) return;
     pthread_mutex_lock(&stream->lock);
+    // The input router enqueues key/button releases immediately before
+    // disconnect. Give only those events a short grace period off AppKit.
+    struct timespec deadline;
+    if (ready(stream) && clock_gettime(CLOCK_REALTIME, &deadline) == 0) {
+        stream->draining = true;
+        stream->status.phase = SHEPRDR_MOONLIGHT_STOPPED;
+        pthread_cond_signal(&stream->pending);
+        deadline.tv_nsec += 150000000;
+        if (deadline.tv_nsec >= 1000000000) {
+            deadline.tv_sec++;
+            deadline.tv_nsec -= 1000000000;
+        }
+        while (!stream->closing && pthread_cond_timedwait(&stream->pending, &stream->lock, &deadline) == 0) {}
+    }
     finish(stream, SHEPRDR_MOONLIGHT_STOPPED, 0);
     pthread_mutex_unlock(&stream->lock);
     pthread_join(stream->writer, NULL);
