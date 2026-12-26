@@ -76,12 +76,40 @@ final class RDPDesktopSession: NativeDesktopSession {
         }
     }
 
+    var allowsAutomaticReconnect: Bool {
+        guard let pointer = handle?.pointer else { return false }
+        let state = sheprdr_rdp_status(pointer)
+        return state.phase == SHEPRDR_RDP_FAILED && Self.isTransient(state.protocol_error)
+    }
+
+    static func isTransient(_ code: UInt32) -> Bool {
+        // Only DNS, unreachable host, transport loss, activation timeout and booting hosts are safe to retry.
+        switch code {
+        case 0x00020004, 0x00020005, 0x00020006, 0x0002000D, 0x0002001C, 0x0002001D: return true
+        default: return false
+        }
+    }
+
     static func connectionFailure(_ code: UInt32) -> NativeDesktopStatus {
         switch code {
         case 0: return .disconnected
-        // FreeRDP CONNECT_LOGON_FAILURE and CONNECT_NO_OR_MISSING_CREDENTIALS.
-        case 0x00020014, 0x0002001B: return .signInRequired
-        default: return .failed(String(format: "RDP connection ended (0x%08X).", code))
+        case 0x00010001, 0x00010002, 0x0001000B, 0x0001000C, 0x00011196:
+            return .failed("The RDP server closed the session.")
+        case 0x00010005: return .failed("Another connection took over this RDP session.")
+        case 0x0001000A, 0x00020009, 0x00020014, 0x00020015, 0x0002001B: return .signInRequired
+        case 0x00020004, 0x00020005: return .failed("RDP host name not found. Check DNS and the profile address.")
+        case 0x00020006: return .failed("RDP host unreachable or port refused. Check the address and port.")
+        case 0x00020008: return .failed("RDP TLS handshake failed. Check the server certificate and clock.")
+        case 0x0002000C: return .failed("RDP security negotiation failed. Check the server’s TLS and login settings.")
+        case 0x0002000D: return .failed("The RDP network connection was lost.")
+        case 0x0002001C: return .failed("The RDP connection timed out.")
+        default:
+            let detail = sheprdr_rdp_error(code)
+            guard let message = detail.message, let category = detail.category,
+                  !String(cString: category).contains("UNKNOWN"), String(cString: message) != "Unknown error." else {
+                return .failed("RDP connection ended. Open Connection Doctor to check the host.")
+            }
+            return .failed(String(cString: message))
         }
     }
 

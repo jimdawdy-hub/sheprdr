@@ -62,8 +62,23 @@ final class MoonlightDesktopSession: NativeDesktopSession {
         switch status.phase {
         case SHEPRDR_MOONLIGHT_CONNECTING: return .connecting
         case SHEPRDR_MOONLIGHT_READY: return .ready
-        case SHEPRDR_MOONLIGHT_FAILED: return .failed("Moonlight connection ended (\(status.error_code)).")
+        case SHEPRDR_MOONLIGHT_FAILED: return Self.connectionFailure(status.error_code)
         default: return .disconnected
+        }
+    }
+
+    static func connectionFailure(_ code: Int32) -> NativeDesktopStatus {
+        switch code {
+        case 0: return .disconnected
+        case -100: return .failed("No video received. Check that UDP port 47998 can reach this Mac.")
+        case -101: return .failed("Incomplete video frames. Check network stability or lower the bitrate.")
+        case -102: return .failed("Sunshine ended the stream early. Check screen capture on the host.")
+        case -103: return .failed("The host stopped streaming protected content.")
+        case -104: return .failed("The host could not convert video. Check the resolution and HDR settings.")
+        case ETIMEDOUT: return .failed("The Sunshine connection timed out.")
+        case ECONNREFUSED: return .failed("Connection refused. Check that Sunshine is running.")
+        case EHOSTUNREACH, ENETUNREACH: return .failed("The Sunshine host is unreachable.")
+        default: return .failed("Moonlight connection ended. Open Connection Doctor to check the host.")
         }
     }
 
