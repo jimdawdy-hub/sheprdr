@@ -1,6 +1,6 @@
 # Sheprdr
 
-Sheprdr puts your RDP and Sunshine desktops in one Intel Mac window alongside your Cotal roster. You can zoom a desktop, send it keyboard and pointer input, and share text with its clipboard. One Sunshine desktop can stream at a time.
+Sheprdr puts RDP and Sunshine desktops in one Intel Mac workspace. Switch layouts, move a desktop to another monitor, and paste text into the focused guest. Cotal is optional and off by default.
 
 **v.0.0.1** is the first private alpha. It was tested on an Intel Mac running macOS 14.8.7 with two KDE xrdp sessions and an Omarchy Sunshine session. [Release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.0.1) · [Mac acceptance](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)
 
@@ -21,13 +21,15 @@ codesign --verify --deep --strict app/.build/Sheprdr.app
 
 ### Configure and launch
 
-On first launch, **VM Setup** opens with an empty workspace and portable defaults. Enter an IP address or hostname manually, or choose a local network or your tailnet (your Tailscale network) and click **Scan**. Choose the detected address and service, name the desktop, and select RDP/xrdp or Sunshine. **Test Connection** reports the stages it can verify. The guest can still require a login or pairing PIN. You can save an offline profile.
+On first launch, **VM Setup** opens with an empty workspace. Enter a hostname or IP address, or select a local network or Tailscale network and click **Scan**. Select a scan result to fill in the address and service. Sheprdr suggests a MagicDNS or local mDNS name when available and keeps the detected address for the connection.
+
+If you enter an address by hand, choose **RDP / xrdp** or **Sunshine**. **Test Connection** checks the selected service. The guest can still require a login or pairing PIN. You can save an offline profile.
 
 The first save creates `~/.config/sheprdr/config.toml`. For manual setup, copy the [portable starter](app/Sheprdr/Config/starter.toml) to that path and edit it. The [example configuration](config.example.toml) shows named RDP and Sunshine profiles, clipboard settings, and agent mappings. If you skip Setup, use **Add VM** or **Settings** in the sidebar at any time.
 
-On the first connection to a self-signed RDP desktop, click **Trust & Connect** if you recognize the address. Sheprdr remembers its certificate in the profile and reconnects automatically. If that certificate changes, Sheprdr blocks the connection. After confirming the guest was reinstalled or its certificate was replaced, use **Forget Certificate** in VM Setup, save, and reconnect. RDP passwords can be saved in macOS Keychain. Sunshine uses PIN pairing.
+On the first connection to a self-signed RDP desktop, click **Trust & Connect** if you recognize the address. Sheprdr remembers its certificate in the profile and reconnects automatically. If that certificate changes, Sheprdr blocks the connection. After confirming the guest was reinstalled or its certificate was replaced, use **Forget Certificate** in VM Setup, save, and reconnect. Choose **Save in Keychain** at sign-in to reuse an RDP password. For Sunshine, enter the displayed PIN on the server during first pairing.
 
-To validate an existing file, run:
+Check an existing configuration with the bundled executable.
 
 ```sh
 app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --check-config "$HOME/.config/sheprdr/config.toml"
@@ -37,18 +39,54 @@ To try a separate file, run `app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --nat
 
 ## Use the workspace
 
-- Select **Connect** on a remote tile. For xrdp, enter the guest credentials and use **Save in Keychain** if you want the app to reuse them. For Sunshine, approve the displayed PIN on the server during first pairing. Subsequent connections use the saved identity.
-- Click the guest picture, its **Focus** button, or a mapped Cotal card to send input to that desktop. Roster cards show the last known state during an observer outage and refresh after reconnection.
-- **Remove** disconnects a viewer and frees its tile for this run. **Add Back** restores it. All saved profiles appear at the next launch.
-- **Return to Mac** minimizes Sheprdr and releases guest input. Restore the window to see the same live sessions. Click a guest or **Focus** to resume typing.
-- **View** offers fullscreen and overview/zoom. **Settings → Keybindings** edits the zoom and Return to Mac shortcuts. The defaults are **Control–Option–Shift–Z** and **Control–Option–Shift–M**. **Shift–Control–Option–Q** detaches a focused Moonlight stream.
-- The sidebar shows mesh health independently of agent activity. Explicit agent mappings take precedence. Unmapped `mac-*` agents and Spark appear in **Mac Workspace**. Other unmatched names appear in **Unassigned**.
+Select **Connect** on a tile or next to an offline host in the sidebar. Click the guest picture or **Focus** to send input to that desktop. The accent border marks the active desktop. **Return to Mac** minimizes Sheprdr and releases guest input. Restore the window and click a desktop to resume typing.
+
+### Organize hosts and workspaces
+
+- Double-click a tile title to rename it. Drag the title onto another tile to change the saved order. Connected desktops appear first, followed by connecting and offline desktops.
+- Click **Offline** below the grid to collapse or expand offline tiles. **Remove** disconnects a desktop and keeps it hidden across launches. Use **Add Back** under **Hosts** to restore the tile. The profile stays in **Settings → VM Setup**.
+- Click **+** beside **Workspaces** to save the current group and its order. The group includes collapsed offline tiles. Reuse a name to replace the group.
+- Opening a saved workspace disconnects and hides desktops outside the group. **All Hosts** restores every tile. Right-click a workspace and choose **Delete Workspace** to delete only the group.
+
+Sheprdr saves the order and hidden tiles under `[navigator]` and named groups under `[workspaces]` in `config.toml`.
+
+### Switch desktops and layouts
+
+Choose a layout in the toolbar or the **View** menu. The menu also offers full screen.
+
+| Shortcut | Action |
+| --- | --- |
+| **⌃⌘G** | **Grid** shows equal-sized tiles. |
+| **⌃⌘H** | **Hero + Filmstrip** enlarges one desktop. Scroll the thumbnail row and click another desktop to enlarge it. |
+| **⌃⌘S** | **2-Up Split** shows two desktops side by side. |
+| **⌃⌘P** | **Pop Out / Snap Back** moves the selected tile into a resizable window. Close the window to return the tile. |
+| **⌘1** through **⌘9** | Focus a desktop by position, with connected desktops first. In **Hero + Filmstrip**, the selected desktop becomes the large view. |
+| **⌘K** | Open the **Command Palette**. Type part of a desktop name or command. Use the arrow keys to select, Return to run, or Escape to close. |
+| **⌃⌥⇧Z** | Toggle **Overview / Zoom**. |
+| **⌃⌥⇧M** | **Return to Mac**. |
+| **⌃⌥⇧Q** | Disconnect the focused Moonlight stream. |
+
+Use **Settings → Keybindings** to change the default zoom and Return to Mac shortcuts. Turn off numbered shortcuts there if the guest needs **⌘1** through **⌘9**.
+
+### Check a failed connection
+
+Click the stethoscope on a failed tile to open **Connection Doctor**. It checks ping, the configured RDP port (default 3389), Sunshine port 47989, and SSH port 22. It also reports the Tailscale path when available. A firewall can block ping while the service still answers. Choose **Retry** or **Edit Profile**. If a saved RDP certificate changed, verify the replacement before choosing **Forget Certificate**.
+
+### Enable Cotal
+
+The `[cotal]` section is optional. Existing configurations without `enabled = true` keep the watcher off and hide the mesh and agent status.
+
+In **Settings → Integrations**, select **Enable Cotal**. Check the executable path and space, then click **Save Integrations**.
+
+Right-click a tile header and choose **Assign Agent to Tile**. Sheprdr saves exact agent names under `[cotal.agent_tiles]` and shows their status on the assigned tile. Select a mapped agent in the sidebar to focus its desktop. Unmapped `mac-*` agents and Spark appear under the Mac. Other unmatched names appear under **Unassigned**.
+
+Click the **Cotal Mesh** health badge to open **Mesh Inspector**. The inspector shows the space and last snapshot time. It explains warnings, gaps in updates, and malformed or oversized records. **Restart Watch** restarts the observer without disconnecting desktops.
 
 ### Paste from the Mac
 
 Copy plain text, click the connected desktop or its **Focus** button, then press **Command–V** or choose **Edit → Paste**. You can copy before selecting the desktop. This works with the default profile and requires no SSH setup. In an RDP terminal that uses Control–Shift–V, press **Command–Shift–V**. Use the guest’s own paste shortcut to paste its existing clipboard.
 
-RDP uses its clipboard channel for this action and needs clipboard redirection enabled on the server. Sunshine receives the text through Moonlight’s text input. The workspace clipboard byte limit applies to both.
+RDP requires clipboard redirection on the server. Sunshine receives the text through Moonlight text input. Both routes send plain text from the Mac to the guest and respect the workspace byte limit. Image paste is unsupported. Automatic sharing and guest-to-Mac copies require the SSH helper below.
 
 ### Enable automatic or two-way clipboard sharing
 
@@ -70,7 +108,7 @@ printf '%s\n' "$XDG_SESSION_ID"
 Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the host or SSH alias configured on the Mac. The app uses the Mac's SSH identities and known-host verification. If you omit the login ID, the relay requires exactly one matching live owner.
 
 - `focused` shares newly copied text between the Mac and the focused guest.
-- **Send current Mac text** sends a copy made before selecting the guest.
+- To send text copied before you selected the guest, click the clipboard icon in the tile header.
 - `shared` passes new text among all configured clipboard peers. Choose this explicitly in `[clipboard]`.
 - Clipboard transfers support UTF-8 plain text up to the configured `max_bytes` limit of at most 1 MiB.
 
@@ -87,7 +125,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 
 Run `make test` for the shared tests and `make test-native` on the Intel Mac for the native bridge and app suites. For a disposable Wayland test compositor, set `SHEPRDR_WAYLAND_TEST_DISPLAY` to its absolute socket path under `/tmp` and have `wl-copy` and `wl-paste` available.
 
-On the Intel test Mac, standalone Command Line Tools required a SwiftPM overlay for Swift Testing. The [build record](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7264869281) shows that setup and the verification commands. [Architecture and test plan](ARCHITECTURE.md)
+On the Intel test Mac, standalone Command Line Tools required a SwiftPM overlay for Swift Testing. The [build record](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7264869281) shows that setup and the verification commands. [Original implementation handoff and test plan](ARCHITECTURE.md)
 
 Set `SHEPRDR_FRAME_STATS=1` before launching from a terminal to emit opt-in JSON frame samples to stderr. Use counter differences within the same connection generation and Moonlight renderer epoch. RDP reports drawn and coalesced framebuffer revisions. Moonlight reports submissions and sequence gaps, plus AVFoundation presentation and drop counters on macOS 14.4 or later.
 
