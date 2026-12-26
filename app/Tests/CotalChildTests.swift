@@ -89,6 +89,33 @@ struct CotalChildTests {
         for pid in pids { #expect(kill(pid, 0) == -1 && errno == ESRCH) }
     }
 
+    @Test(arguments: [true, false])
+    func stoppingOrReleasingReapsARedirectedChildEvenIfTheWrapperAcceptsTERM(stop: Bool) async throws {
+        let file = try observer("""
+        trap '' TERM
+        /bin/sleep 12 </dev/null >/dev/null 2>&1 &
+        trap - TERM
+        echo $$ $!
+        wait
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var output = Data()
+        var watch: CotalWatch? = CotalWatch(executable: file, space: "main", onOutput: { output.append($0) },
+                                            onUnavailable: { Issue.record("Unexpected watcher failure") })
+        watch?.start()
+        defer { watch?.stop() }
+        for _ in 0..<150 where !output.contains(10) { try await Task.sleep(for: .milliseconds(20)) }
+        let pids = String(decoding: output, as: UTF8.self).split(whereSeparator: \.isWhitespace).compactMap { Int32($0) }
+        try #require(pids.count == 2 && pids.allSatisfy { $0 > 1 && getpgid($0) == pids[0] })
+        defer {
+            for pid in pids.reversed() where getpgid(pid) == pids[0] { kill(pid, SIGKILL) }
+            while waitpid(pids[0], nil, 0) < 0 && errno == EINTR {}
+        }
+        if stop { watch?.stop() } else { watch = nil }
+        for _ in 0..<40 where kill(pids[1], 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        for pid in pids { #expect(kill(pid, 0) == -1 && errno == ESRCH) }
+    }
+
     @Test(arguments: ["exit 23", "exec 1>&-\n/bin/sleep 0.02\nexit 23"])
     func realExitAndMissingExecutableReachTheRosterAsDistinctFailures(script: String) async throws {
         let file = try observer(script)

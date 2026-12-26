@@ -27,6 +27,11 @@ final class CotalWatch {
         self.onUnavailable = onUnavailable
     }
 
+    deinit {
+        retry?.cancel()
+        if let child { Self.terminate(child) }
+    }
+
     func start() {
         guard !started else { return }
         started = true
@@ -99,7 +104,7 @@ final class CotalWatch {
         self.child?.inheritedExit = exit
     }
 
-    private static func ownsWriter(in group: pid_t, readFD: Int32) -> Bool {
+    private nonisolated static func ownsWriter(in group: pid_t, readFD: Int32) -> Bool {
         var read = pipe_fdinfo()
         let size = Int32(MemoryLayout<pipe_fdinfo>.size)
         guard proc_pidfdinfo(getpid(), readFD, PROC_PIDFDPIPEINFO, &read, size) == size,
@@ -123,6 +128,10 @@ final class CotalWatch {
     private func retireChild() {
         guard let child else { return }
         self.child = nil
+        Self.terminate(child)
+    }
+
+    private nonisolated static func terminate(_ child: Child) {
         defer { child.reader.cancel() }
         guard child.inheritedExit != nil else { return child.process.terminate() }
         let pid = child.process.pid
