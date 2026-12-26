@@ -666,11 +666,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return commands
     }
 
-    private func disconnectAll() {
+    @objc private func disconnectAll() {
         for id in Set(sessions.keys).union(connecting.keys) { disconnect(id) }
     }
 
-    private func reconnectAll() {
+    @objc private func reconnectAll() {
         disconnectAll()
         for card in cards where !removed.contains(card.tile.id) { connectCard(card.primary) }
     }
@@ -1333,6 +1333,8 @@ extension NativeWorkspace {
                                   keyEquivalent: available("p", ["ctrl", "cmd"]))
         popOut.target = self
         popOut.keyEquivalentModifierMask = [.control, .command]
+        view.addItem(withTitle: "Reconnect All", action: #selector(reconnectAll), keyEquivalent: "").target = self
+        view.addItem(withTitle: "Disconnect All", action: #selector(disconnectAll), keyEquivalent: "").target = self
         let auto = view.addItem(withTitle: "Auto-Reconnect", action: #selector(toggleReconnect), keyEquivalent: "")
         auto.target = self
         auto.state = config.window.autoReconnect == false ? .off : .on
