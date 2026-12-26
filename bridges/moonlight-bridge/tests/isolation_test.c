@@ -175,7 +175,10 @@ int main(int argc, char **argv) {
     CHECK(strcmp(sheprdr_moonlight_launch_parameters(), LiGetLaunchUrlQueryParameters()) == 0);
     const int before = descriptor_count();
     if (argc == 2 && !strcmp(argv[1], "missing")) {
-        for (int i = 1; i <= 8; i++) CHECK(start(i) == NULL);
+        for (int i = 1; i <= 8; i++) {
+            CHECK(start(i) == NULL);
+            CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+        }
     } else if (argc == 2 && !strcmp(argv[1], "audio")) {
         optional_audio();
     } else {

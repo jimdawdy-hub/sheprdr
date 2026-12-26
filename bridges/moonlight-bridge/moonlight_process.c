@@ -67,7 +67,8 @@ static bool spawn_helper(const char *path, int child, pid_t *pid) {
 int ml_spawn(pid_t *pid) {
     char path[PATH_MAX];
     int pair[2];
-    if (!helper_path(path) || socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) return -1;
+    // Avoid creating even a transient child for a missing helper on macOS.
+    if (!helper_path(path) || access(path, X_OK) != 0 || socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) return -1;
     // Keep the source distinct from fd 3 and stdio even when the app was
     // launched with one of those descriptors closed.
     int child = fcntl(pair[1], F_DUPFD_CLOEXEC, ML_CHANNEL_FD + 1);
