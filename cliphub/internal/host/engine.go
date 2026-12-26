@@ -138,7 +138,7 @@ func (e *engine) handle(next event) {
 		return
 	}
 	if next.link != nil {
-		if e.focus.mode == clipboard.Shared {
+		if e.focus.mode != clipboard.Focused {
 			e.pollMac()
 		}
 		if previous, exists := e.links[next.guest]; exists {

@@ -113,6 +113,25 @@ func TestHostEngineRoutesRealFramesAcrossTwoFocusedGuestLinks(t *testing.T) {
 	}
 }
 
+func TestOneWayHostSkipsCopiesMadeBeforeGuestConnected(t *testing.T) {
+	local := clipboard.SessionID{1}
+	focus, err := NewFocus(clipboard.MacToGuest, 1024, "mac", local, "guest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	board := &testBoard{}
+	loop := engine{focus: focus, board: board, local: "mac", localSession: local,
+		maxBytes: 1024, links: make(map[string]linkState), status: make(map[string]string)}
+	board.userCopy("private text")
+	host, peer := net.Pipe()
+	defer host.Close()
+	defer peer.Close()
+	loop.handle(event{guest: "guest", session: clipboard.SessionID{2}, link: host})
+	if loop.revision != board.sample.Revision {
+		t.Fatal("next poll would forward a Mac copy made before the guest connected")
+	}
+}
+
 func TestOneWayHostDeliversNewMacCopiesToReceiveOnlyGuest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	board := &testBoard{sample: Sample{Revision: 1, Text: "before connection", PlainText: true}, writes: make(chan string, 2)}
