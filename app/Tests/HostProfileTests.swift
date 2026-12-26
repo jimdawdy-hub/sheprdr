@@ -28,3 +28,58 @@ import Testing
         }
     }
 }
+
+@Test func hostProfileRoundTripsHostFieldsWithoutInsertingDefaults() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let store = try WorkspaceSettingsStore(url: url)
+    for kind in [WorkspaceConfig.Kind.rdp, .moonlight] {
+        let fresh = WorkspaceProfile(host: "desktop.test", kind: kind)
+        let initial = try #require(try store.save(profile: fresh).tiles.last)
+        #expect(initial.telemetry == nil && initial.uploadDirectory == nil && initial.wakeMAC == nil)
+        var edit = WorkspaceProfile(tile: initial)
+        #expect(!edit.telemetry && edit.uploadDirectory == "~/Downloads" && edit.wakeMAC.isEmpty)
+        edit.sshTarget = "user@desktop"
+        edit.telemetry = true
+        edit.uploadDirectory = "~/Documents"
+        edit.wakeMAC = "02:01:02:03:04:05"
+        try store.save(profile: edit)
+        let read = try #require(try WorkspaceSettingsStore(url: url).config.tiles.last)
+        #expect(read.telemetry == true && read.uploadDirectory == edit.uploadDirectory && read.wakeMAC == edit.wakeMAC)
+        var clear = WorkspaceProfile(tile: read)
+        #expect(clear.telemetry && clear.uploadDirectory == edit.uploadDirectory && clear.wakeMAC == edit.wakeMAC)
+        clear.telemetry = false
+        clear.sshTarget = ""
+        clear.uploadDirectory = ""
+        clear.wakeMAC = ""
+        let cleared = try #require(try store.save(profile: clear).tiles.last)
+        #expect(cleared.telemetry == false && cleared.uploadDirectory == nil && cleared.wakeMAC == nil)
+        #expect(WorkspaceProfile(tile: cleared).uploadDirectory == "~/Downloads")
+    }
+}
+
+@Test func hostProfilePreservesCommentsAndRejectsConcurrentEditsOfTheSameSetting() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let store = try WorkspaceSettingsStore(url: url)
+    let initial = try #require(try store.save(profile: WorkspaceProfile(host: "office.test")).tiles.last)
+    let source = try String(contentsOf: url, encoding: .utf8)
+    let external = source + """
+    telemetry = false # leave off
+    upload_directory = '~/Downloads' # default
+    custom_note = 'untouched'
+
+    """
+    try external.write(to: url, atomically: true, encoding: .utf8)
+    var rename = WorkspaceProfile(tile: initial)
+    rename.label = "Renamed"
+    let renamed = try #require(try store.save(profile: rename).tiles.last)
+    let expected = external.replacingOccurrences(of: #"label = "office.test""#, with: #"label = "Renamed""#)
+    #expect(try String(contentsOf: url, encoding: .utf8) == expected)
+    var form = WorkspaceProfile(tile: renamed)
+    form.uploadDirectory = "/srv/data"
+    let current = expected.replacingOccurrences(of: "'~/Downloads'", with: "'~/NewFolder'")
+    try current.write(to: url, atomically: true, encoding: .utf8)
+    #expect(throws: WorkspaceEditError.self) { try store.save(profile: form) }
+    #expect(try String(contentsOf: url, encoding: .utf8) == current)
+}
