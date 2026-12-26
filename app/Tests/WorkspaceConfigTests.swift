@@ -3,6 +3,15 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceConfigTests {
+    @Test func hostOperationsAcceptOnlySingleSSHDestinations() {
+        for destination in ["office-host", "user.name@desktop.local", "lab_2"] {
+            #expect(WorkspaceConfig.isSSHTarget(destination))
+        }
+        for destination in ["", "-oProxyCommand=bad", "host\nhostname", "user@-p", "vm;echo", "vm:/tmp", "@", "a@b@c"] {
+            #expect(!WorkspaceConfig.isSSHTarget(destination))
+        }
+    }
+
     @Test func validatesRecoveryAndDynamicDisplayOptions() throws {
         let source = try String(contentsOf: example, encoding: .utf8)
         for (prefix, setting) in [("[window]", "auto_reconnect = 3"),

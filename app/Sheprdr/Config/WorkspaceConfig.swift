@@ -355,7 +355,7 @@ struct WorkspaceConfig: Decodable {
         }
     }
 
-    private static func isSSHTarget(_ target: String) -> Bool {
+    static func isSSHTarget(_ target: String) -> Bool {
         let parts = target.components(separatedBy: "@")
         if parts.count == 1 {
             return matches(parts[0], "[A-Za-z0-9_][A-Za-z0-9_.-]*")
