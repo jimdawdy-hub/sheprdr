@@ -197,6 +197,27 @@ struct RDPClipboardTests {
         #expect(session.pasted.count == 2)
     }
 
+    @Test func backgroundSyncSkipsPrivateCopiesAndFileRepresentations() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let session = Peer("one")
+        controller.update(sessions: ["one": session], focus: nil, config: shared)
+        for type in [NSPasteboard.PasteboardType.fileURL, .init("org.nspasteboard.ConcealedType"),
+                     .init("org.nspasteboard.TransientType")] {
+            board.clearContents()
+            let item = NSPasteboardItem()
+            #expect(item.setString("file:///test/fixture", forType: type))
+            #expect(item.setString("private", forType: .string))
+            #expect(board.writeObjects([item]))
+            controller.poll()
+        }
+        #expect(session.offered.isEmpty)
+        copy("safe", to: board)
+        controller.poll()
+        #expect(session.texts == ["safe"])
+    }
+
     @Test func explicitPushCanTargetUnfocusedPeersWhileBackgroundSyncWaitsForACK() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

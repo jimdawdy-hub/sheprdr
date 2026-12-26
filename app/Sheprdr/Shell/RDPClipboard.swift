@@ -135,8 +135,14 @@ final class RDPClipboardController {
         statuses = statuses.filter { sessions[$0.key] != nil }
     }
 
-    private func local(limit: Int, images: Bool) throws -> RDPClipboardPacket {
+    private func local(limit: Int, images: Bool, automatic: Bool = false) throws -> RDPClipboardPacket {
         let types = board.types ?? []
+        guard !types.contains(.fileURL) else { throw GuestPasteError.noText }
+        // Honor password managers' privacy markers before requesting any pasteboard data.
+        if automatic && (types.contains(.init("org.nspasteboard.ConcealedType")) ||
+                         types.contains(.init("org.nspasteboard.TransientType"))) {
+            throw GuestPasteError.noText
+        }
         if images {
             if types.contains(.png), let data = board.data(forType: .png) { return .png(data) }
             if types.contains(.tiff), let data = board.data(forType: .tiff) { return .tiff(data) }
@@ -188,7 +194,7 @@ final class RDPClipboardController {
                 _ = peer.session.takeClipboard()
                 peer.pending = nil
             }
-            guard let packet = try? local(limit: limit, images: true) else { return }
+            guard let packet = try? local(limit: limit, images: true, automatic: true) else { return }
             process(packet, from: nil, active: active)
             return
         }
