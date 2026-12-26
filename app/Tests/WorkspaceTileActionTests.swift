@@ -128,5 +128,33 @@ extension NativeWorkspaceShellTests {
             }
         }
     }
+
+    @Test(arguments: [true, false])
+    func invalidLegacyDesktopSizeOffersAnActionableDoctorError(_ wide: Bool) async throws {
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            let tile = try #require(store.config.tiles.first { $0.id == "vm100" })
+            var profile = WorkspaceProfile(tile: tile)
+            profile.host = "127.0.0.1"
+            profile.username = ""
+            if wide { profile.width = 9000 } else { profile.height = 9000 }
+            try store.save(profile: profile)
+        }) { window in
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.id == "vm100" })
+            try #require(card.tile.host == "127.0.0.1" && card.tile.username == nil)
+            let connect = Timer(timeInterval: 0.15, repeats: false) { _ in
+                MainActor.assumeIsolated { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+            }
+            RunLoop.main.add(connect, forMode: .modalPanel)
+            defer { connect.invalidate() }
+            card.primary.performClick(nil)
+            #expect(!card.doctorButton.isHidden)
+            #expect(card.status.stringValue.contains("8192") && card.status.stringValue.contains("VM Setup"))
+            #expect(card.primary.title == "Reconnect")
+        }
+    }
 }
 #endif

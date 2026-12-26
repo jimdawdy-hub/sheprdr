@@ -888,6 +888,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         guard tile.kind == .rdp else { return }
+        guard (tile.width ?? 0) <= 8192, (tile.height ?? 0) <= 8192 else {
+            card.showEnded(.failed("Set the desktop width and height to 8192 pixels or less in VM Setup."))
+            return
+        }
         guard let (profile, credentials) = rdpLogin(for: tile, promptForSignIn: card.needsRDPSignIn) else { return }
         startRDP(profile, in: card, credentials: credentials)
     }
