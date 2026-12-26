@@ -3,6 +3,28 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsStoreTests {
+    @Test func movingAnRDPProfileCannotTransferAConcurrentLoginOrCertificate() throws {
+        try withConfig { url in
+            let store = try WorkspaceSettingsStore(url: url)
+            let initial = try store.save(profile: WorkspaceProfile(host: "desk.test"))
+            let original = try #require(initial.tiles.last)
+            var form = WorkspaceProfile(tile: original)
+            form.port = 3390
+            let source = try String(contentsOf: url, encoding: .utf8)
+            let pin = String(repeating: "ab", count: 32)
+            for field in ["username = 'guest'", "certificate_sha256 = '\(pin)'"] {
+                let external = Data((source + field + "\n").utf8)
+                try external.write(to: url, options: .atomic)
+                #expect(throws: WorkspaceEditError.self) { try store.save(profile: form) }
+                #expect(try Data(contentsOf: url) == external)
+            }
+            let renamed = source.replacingOccurrences(of: "label = \"desk.test\"", with: "label = 'Renamed'")
+            try renamed.write(to: url, atomically: true, encoding: .utf8)
+            let moved = try #require(try store.save(profile: form).tiles.last)
+            #expect(moved.port == 3390 && moved.label == "Renamed")
+        }
+    }
+
     @Test func reconnectToggleRejectsAnExternalChangeUnderTheFileLock() throws {
         try withConfig { url in
             let stale = try WorkspaceSettingsStore(url: url)

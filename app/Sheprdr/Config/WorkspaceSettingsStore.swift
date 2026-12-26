@@ -172,6 +172,14 @@ final class WorkspaceSettingsStore {
             guard disk[key] == before[key] || disk[key] == edited[key] else { throw WorkspaceEditError.changed(key) }
             values[key] = edited[key]
         }
+        // A concurrent login or certificate belongs to the endpoint that approved it.
+        if original.kind == .rdp || profile.kind == .rdp {
+            let identity = ["kind", "host", "port", "username", "certificate_sha256"]
+            if identity.contains(where: { edited[$0] != before[$0] }),
+               identity.contains(where: { values[$0] != edited[$0] }) {
+                throw WorkspaceEditError.changed("RDP connection settings")
+            }
+        }
         return try SettingsTOML.update(text, section: .tile(index), before: disk, after: values)
     }
 
