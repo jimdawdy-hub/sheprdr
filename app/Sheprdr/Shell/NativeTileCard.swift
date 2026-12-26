@@ -13,6 +13,7 @@ final class NativeTileCard: NSView {
     let popOutButton = icon("macwindow.on.rectangle", "Pop Out")
     let doctorButton = icon("stethoscope", "Connection Doctor")
     let sendClipboard = icon("doc.on.clipboard", "Send current Mac text")
+    let speakerButton = icon("speaker.slash.fill", "Unmute desktop audio")
     let removeButton = icon("xmark", "Remove")
     private let moreButton = icon("ellipsis", "More")
     var makeMenu: (() -> NSMenu)?
@@ -39,9 +40,29 @@ final class NativeTileCard: NSView {
         didSet { if hasLiveDesktop && activity != oldValue { updateReadyStatus() } }
     }
 
+    var audible = false {
+        didSet {
+            guard oldValue != audible else { return }
+            let title = audible ? "Mute desktop audio" : "Unmute desktop audio"
+            let symbol = audible ? "speaker.wave.2.fill" : "speaker.slash.fill"
+            speakerButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+            speakerButton.state = audible ? .on : .off
+            speakerButton.contentTintColor = audible ? .controlAccentColor : .secondaryLabelColor
+            speakerButton.title = title
+            speakerButton.toolTip = title
+            speakerButton.setAccessibilityLabel(title)
+        }
+    }
+
+    private var ready = false {
+        didSet { if ready != oldValue { speakerButton.isEnabled = ready } }
+    }
+
     var hasLiveDesktop = false {
         didSet {
             guard oldValue != hasLiveDesktop else { return }
+            ready = hasLiveDesktop
             focusButton.isEnabled = hasLiveDesktop
             sendClipboard.isEnabled = hasLiveDesktop && clipboardConnected
         }
@@ -49,6 +70,10 @@ final class NativeTileCard: NSView {
 
     var selected = false {
         didSet { if oldValue != selected { styleBorder() } }
+    }
+
+    var broadcasting = false {
+        didSet { if oldValue != broadcasting { styleBorder() } }
     }
 
     var isThumbnail = false {
@@ -142,6 +167,8 @@ final class NativeTileCard: NSView {
         moreButton.target = self
         moreButton.action = #selector(showMenu)
         focusButton.isEnabled = false
+        speakerButton.setButtonType(.toggle)
+        speakerButton.isEnabled = false
         sendClipboard.isEnabled = false
         sendClipboard.toolTip = nil
         removeButton.toolTip = "Remove from workspace. Keep this profile in Settings."
@@ -163,7 +190,7 @@ final class NativeTileCard: NSView {
         pasteError.textColor = .systemOrange
         pasteError.isHidden = true
         if let video { addSubview(video) }
-        for item in [dot, heading, transport, zoomButton, sendClipboard, popOutButton, moreButton, status,
+        for item in [dot, heading, transport, zoomButton, speakerButton, sendClipboard, popOutButton, moreButton, status,
                      pasteError, pending, doctorButton, focusButton, primary, removeButton, notice, trustButton] {
             addSubview(item)
         }
@@ -266,6 +293,11 @@ final class NativeTileCard: NSView {
     }
 
     private func styleBorder() {
+        if broadcasting {
+            layer?.borderWidth = 3
+            layer?.borderColor = NSColor(srgbRed: 0.86, green: 0.08, blue: 0.24, alpha: 1).cgColor
+            return
+        }
         layer?.borderWidth = selected ? 2 : 1 / (window?.backingScaleFactor ?? 1)
         layer?.borderColor = (selected ? NSColor.controlAccentColor : .white.withAlphaComponent(0.19)).cgColor
     }
@@ -286,14 +318,18 @@ final class NativeTileCard: NSView {
         let width = bounds.width
         dot.frame = NSRect(x: 10, y: header / 2 - 4, width: 8, height: 8)
         var right = width - 6
-        for button in [moreButton, popOutButton, sendClipboard, zoomButton] {
+        for button in [moreButton, popOutButton, sendClipboard, speakerButton, zoomButton] {
             button.isHidden = isThumbnail
             if button.isHidden { continue }
             right -= 24
             button.frame = NSRect(x: right, y: header / 2 - 12, width: 24, height: 24)
         }
-        right -= transport.intrinsicContentSize.width + 12
-        transport.frame = NSRect(x: right, y: header / 2 - 8, width: transport.intrinsicContentSize.width + 8, height: 16)
+        let badge = transport.intrinsicContentSize.width + 8
+        transport.isHidden = right - badge - 32 < min(heading.intrinsicContentSize.width, 92) + (agentPill == nil ? 0 : 36)
+        if !transport.isHidden {
+            right -= badge + 4
+            transport.frame = NSRect(x: right, y: header / 2 - 8, width: badge, height: 16)
+        }
         if let agentPill {
             let size = min(agentPill.intrinsicContentSize.width + 8, max(0, (right - 28) * 0.52))
             right -= size + 4
@@ -354,6 +390,7 @@ final class NativeTileCard: NSView {
     }
 
     func showTrustRequest(for profile: WorkspaceConfig.Tile, fingerprint: String) {
+        ready = false
         guard trustFingerprint != fingerprint else { return }
         trustFingerprint = fingerprint
         let address = "\(DesktopDiscovery.urlHost(profile.host ?? "")):\(profile.port ?? 3389)"
@@ -400,6 +437,7 @@ final class NativeTileCard: NSView {
     }
 
     func showConnecting() {
+        ready = false
         guard primary.title != "Cancel" || status.stringValue != "Connecting…" else { return }
         resetActivity()
         needsRDPSignIn = false
@@ -422,6 +460,7 @@ final class NativeTileCard: NSView {
                 hasLiveDesktop = video.hasFrame
             }
         }
+        ready = true
         updateReadyStatus()
         if primary.title != "Disconnect" { primary.title = "Disconnect" }
     }
@@ -438,6 +477,7 @@ final class NativeTileCard: NSView {
     }
 
     func showEnded(_ result: NativeDesktopStatus) {
+        ready = false
         hideTrustRequest()
         showPasteError(nil)
         hasLiveDesktop = false
