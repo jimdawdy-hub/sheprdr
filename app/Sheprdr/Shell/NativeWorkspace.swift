@@ -579,7 +579,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let original = router.target
         clearInput()
         palette.show(commands: paletteCommands(), relativeTo: owner) { [weak self] _ in
-            guard let self, let original, sessions[original.id]?.target == original else { return }
+            guard let self, !palette.dismissedByFocusLoss, let original, sessions[original.id]?.target == original else { return }
             select(original.id)
         }
     }

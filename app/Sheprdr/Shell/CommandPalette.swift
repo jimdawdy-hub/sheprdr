@@ -53,6 +53,7 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
     private var commands: [PaletteCommand] = []
     private var matches: [PaletteCommand] = []
     private var onDismiss: ((Bool) -> Void)?
+    private(set) var dismissedByFocusLoss = false
 
     override var canBecomeKey: Bool { true }
 
@@ -128,6 +129,7 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
 
     func show(commands: [PaletteCommand], relativeTo window: NSWindow, onDismiss: @escaping (Bool) -> Void) {
         if self.onDismiss != nil { close() }
+        dismissedByFocusLoss = false
         self.commands = commands
         self.onDismiss = onDismiss
         search.stringValue = ""
@@ -143,6 +145,7 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
 
     override func resignKey() {
         super.resignKey()
+        if onDismiss != nil { dismissedByFocusLoss = true }
         close()
     }
 

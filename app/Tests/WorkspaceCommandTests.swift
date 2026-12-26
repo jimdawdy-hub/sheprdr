@@ -382,5 +382,24 @@ extension NativeWorkspaceShellTests {
             #expect(cards[2].window === window)
         }
     }
+
+    @Test func losingPaletteFocusLeavesTheOldDesktopReleased() async throws {
+        try await withWorkspace { window in
+            let content = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let first = try attachReady(cards[0], to: window)
+            cards[0].focusButton.performClick(nil)
+            let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let lost = try palette(in: view)
+            lost.resignKey()
+            #expect(content.focusedGuest?() == nil)
+            #expect(!cards[0].selected)
+            cards[0].focusButton.performClick(nil)
+            let cancel = try palette(in: view)
+            cancel.close()
+            #expect(content.focusedGuest?() == first.target)
+        }
+    }
 }
 #endif
