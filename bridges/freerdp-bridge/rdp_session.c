@@ -417,6 +417,8 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
         freerdp_settings_set_bool(settings, FreeRDP_RdpSecurity, FALSE) &&
         freerdp_settings_set_bool(settings, FreeRDP_TlsSecurity, TRUE) &&
         freerdp_settings_set_bool(settings, FreeRDP_NlaSecurity, TRUE) &&
+        // Match DiscoveryRDPProbe. KRdp 6.7.4 can select HYBRID_EX even when it cannot accept NLA.
+        freerdp_settings_set_bool(settings, FreeRDP_ExtSecurity, FALSE) &&
         freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, FALSE) &&
         freerdp_settings_set_bool(settings, FreeRDP_ExternalCertificateManagement,
                                   options->certificate_sha256 != NULL) &&
