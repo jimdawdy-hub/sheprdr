@@ -596,11 +596,17 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             add(tile.label, tile.host ?? tile.id) { $0.selectCard(card.primary) }
         }
         if config.cotal.enabled, mesh.roster.availability == .current {
-            let groups = CotalRosterCards.groups(config: config, roster: mesh.roster)
-            for (tile, agents) in zip(config.tiles, groups) {
-                guard let card = card(tile.id) else { continue }
-                for agent in agents {
-                    add(agent.name, "\(tile.label) · \(agent.status)") { $0.selectCard(card.primary) }
+            for agent in mesh.roster.agents {
+                guard let tile = config.tile(forAgent: agent.name) else { continue }
+                let name = CotalRosterCards.display(agent.name) ?? "Unnamed agent"
+                let status = CotalRosterCards.display(agent.reportedStatus) ?? "Unknown"
+                add(name, "\(tile.label) · \(status)") { workspace in
+                    let current = workspace.mesh.roster
+                    guard current.availability == .current,
+                          current.agents.contains(where: { $0.id == agent.id && $0.name == agent.name }),
+                          workspace.config.tile(forAgent: agent.name)?.id == tile.id else { return }
+                    if tile.kind == .macAnchor { workspace.returnToMac() }
+                    else if let card = workspace.card(tile.id) { workspace.selectCard(card.primary) }
                 }
             }
         }

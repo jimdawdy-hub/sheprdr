@@ -401,5 +401,72 @@ extension NativeWorkspaceShellTests {
             #expect(content.focusedGuest?() == first.target)
         }
     }
+
+    @Test(arguments: ["disconnect", "replace", "remap", "mac"])
+    func agentPaletteIncludesTheMacAndRejectsExpiredJumps(_ change: String) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stub = directory.appendingPathComponent("observer")
+        let script = #"""
+        #!/bin/sh
+        echo '{"schemaVersion":1,"stream":"watch","type":"snapshot","target":{"space":"main"},"data":{"filter":"roster","connection":{"connected":true},"agents":[{"id":"1","name":"codex"},{"id":"2","name":"mac-codex"}]}}'
+        while [ ! -f "$0.expire" ]; do /bin/sleep 0.03; done
+        if [ -f "$0.replace" ]; then
+            echo '{"schemaVersion":1,"stream":"watch","type":"snapshot","target":{"space":"main"},"data":{"filter":"roster","connection":{"connected":true},"agents":[{"id":"3","name":"codex","reportedStatus":"Idle"}]}}'
+        else
+            echo '{"schemaVersion":1,"stream":"watch","type":"connection","target":{"space":"main"},"data":{"connected":false}}'
+        fi
+        exec /bin/sleep 10
+        """#
+        try script.write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stub.path)
+        try await withWorkspace(observer: stub.path, configure: { file in
+            try WorkspaceSettingsStore(url: file).saveCotal(enabled: true, executable: stub.path, space: "main")
+        }) { window in
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            try attachReady(cards[0], to: window)
+            let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            for _ in 0..<100 where buttons("Healthy", in: window).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            let panel = try palette(in: view)
+            let content = try #require(panel.contentView)
+            let scroll = try #require(content.subviews.compactMap { $0 as? NSScrollView }.first)
+            let list = try #require(scroll.documentView as? NSTableView)
+            let editor = try #require(panel.firstResponder as? NSTextView)
+            editor.string = "mac-codex"
+            editor.didChangeText()
+            #expect(list.numberOfRows == 1)
+            if change == "mac" {
+                panel.close()
+                try runCommand("mac-codex", from: view)
+                for _ in 0..<50 where !window.isMiniaturized { try await Task.sleep(for: .milliseconds(20)) }
+                #expect(window.isMiniaturized)
+                NSApp.unhide(nil)
+                window.deminiaturize(nil)
+                return
+            }
+            editor.string = "codex"
+            editor.didChangeText()
+            try #require(list.numberOfRows > 0)
+            if change == "remap" {
+                let menu = try #require(cards[1].makeMenu?().item(withTitle: "Assign Agent to Tile")?.submenu)
+                let item = try #require(menu.item(withTitle: "codex"))
+                menu.performActionForItem(at: menu.index(of: item))
+            } else {
+                if change == "replace" { try Data().write(to: stub.appendingPathExtension("replace")) }
+                try Data().write(to: stub.appendingPathExtension("expire"))
+                let expected = change == "replace" ? "codex · Idle" : "Disconnected"
+                for _ in 0..<100 where buttons(expected, in: window).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+                try #require(!buttons(expected, in: window).isEmpty)
+            }
+            let enter = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "\r",
+                charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+            panel.sendEvent(enter)
+            #expect(!panel.isVisible && root.focusedGuest?() == nil)
+        }
+    }
 }
 #endif
