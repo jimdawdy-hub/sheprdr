@@ -26,7 +26,14 @@ enum DiscoveryTailnet {
             guard let address = addresses.first(where: isTailnetIPv4) ?? addresses.first(where: isTailnetIPv6),
                   let host = DesktopDiscovery.normalizedAddress(address), seen.insert(host).inserted
             else { return nil }
-            let name = peer.hostname.flatMap { $0.isEmpty ? nil : $0 } ?? peer.dnsName?.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            let dns = peer.dnsName.flatMap(DesktopDiscovery.normalizedAddress)
+            let name = [dns, peer.hostname].compactMap { raw -> String? in
+                guard let raw else { return nil }
+                let label = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.init(charactersIn: ".")))
+                guard !label.isEmpty, label.utf8.count <= 253, label.rangeOfCharacter(from: .controlCharacters) == nil,
+                      IPv4Address(label) == nil, IPv6Address(label) == nil else { return nil }
+                return label
+            }.first
             return DiscoveryTarget(address: host, name: name)
         }
     }
