@@ -116,5 +116,52 @@ extension NativeWorkspaceShellTests {
             settings.close()
         }
     }
+
+    @Test func capturedHostShortcutsMatchViewMenuAndLeaveGuestKeysBalanced() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let content = try #require(window.contentView as? WorkspaceContentView)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let first = try attachReady(cards[0], to: window)
+            let second = try attachReady(cards[1], to: window)
+            cards[0].focusButton.performClick(nil)
+            @MainActor func press(_ key: String, _ code: UInt16, control: Bool = false) throws {
+                let both: NSEvent.ModifierFlags = control ? [.control, .command] : .command
+                func send(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags, _ keyCode: UInt16) throws {
+                    let event = try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
+                        charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode))
+                    _ = shell.keyboard(event)
+                }
+                try send(.flagsChanged, .command, 0x37)
+                if control { try send(.flagsChanged, both, 0x3b) }
+                try send(.keyDown, both, code)
+                try send(.keyUp, both, code)
+                if control { try send(.flagsChanged, .command, 0x3b) }
+                try send(.flagsChanged, [], 0x37)
+            }
+            try press("2", 0x13)
+            #expect(content.focusedGuest?() == second.target)
+            for (index, key, code) in [(1, "h", UInt16(0x04)), (2, "s", 0x01), (0, "g", 0x05)] {
+                let item = try #require(menu.item(withTitle: GuestGridLayout.Mode.allCases[index].rawValue))
+                #expect(item.keyEquivalent == key && item.keyEquivalentModifierMask == [.control, .command])
+                try press(key, code, control: true)
+                let control = window.titlebarAccessoryViewControllers.compactMap { $0.view as? NSSegmentedControl }.first
+                #expect(control?.selectedSegment == index)
+            }
+            try press("k", 0x28)
+            let panel = NSApp.windows.compactMap { $0 as? CommandPalette }.first { $0.isVisible }
+            #expect(panel != nil)
+            #expect(content.focusedGuest?() == nil)
+            panel?.close()
+            try press("p", 0x23, control: true)
+            let popped = try #require(cards[1].window)
+            #expect(popped !== window)
+            if popped !== window { popped.close() }
+            #expect(first.keys.isEmpty && second.keys.isEmpty)
+        }
+    }
 }
 #endif

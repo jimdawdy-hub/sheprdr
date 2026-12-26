@@ -364,9 +364,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func focusNumber(_ item: NSMenuItem) {
+        focusDesktop(at: item.tag)
+    }
+
+    private func focusDesktop(at index: Int) {
         let visible = orderedCards
-        guard visible.indices.contains(item.tag) else { return }
-        select(visible[item.tag].tile.id)
+        guard visible.indices.contains(index) else { return }
+        select(visible[index].tile.id)
     }
 
     @objc private func toggleOffline() {
@@ -628,6 +632,14 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func apply(_ effects: [NativeInputEffect]) {
         for effect in effects {
             switch effect {
+            case .palette:
+                showPalette()
+            case let .focusDesktop(number):
+                focusDesktop(at: number - 1)
+            case let .layout(index):
+                changeLayout(index: index)
+            case .popOut:
+                popOutSelection()
             case let .paste(target, terminal):
                 pasteToGuest(target, terminal: terminal)
             case .zoom:
@@ -1014,7 +1026,9 @@ extension NativeWorkspace {
         let view = submenu("View")
         view.addItem(withTitle: "Command Palette…", action: #selector(showPalette), keyEquivalent: "k").target = self
         for (index, mode) in GuestGridLayout.Mode.allCases.enumerated() {
-            let item = view.addItem(withTitle: mode.rawValue, action: #selector(changeLayout(_:)), keyEquivalent: "")
+            let item = view.addItem(withTitle: mode.rawValue, action: #selector(changeLayout(_:)),
+                                    keyEquivalent: ["g", "h", "s"][index])
+            item.keyEquivalentModifierMask = [.control, .command]
             item.tag = index
             item.target = self
         }

@@ -75,6 +75,10 @@ enum GuestPointerEvent: Equatable {
 
 enum NativeInputEffect: Equatable {
     case paste(DesktopInputTarget, terminal: Bool = false)
+    case palette
+    case focusDesktop(Int)
+    case layout(Int)
+    case popOut
     case zoom
     case mac
     case disconnect(DesktopInputTarget)
@@ -85,6 +89,7 @@ enum NativeInputEffect: Equatable {
 struct NativeInputRouter {
     let zoom: NativeShortcut
     let mac: NativeShortcut
+    let numberShortcuts: Bool
 
     static let moonlightDisconnect = NativeShortcut(modifiers: [.shift, .control, .option], key: 0x0c)
 
@@ -96,9 +101,10 @@ struct NativeInputRouter {
     private var sentButtons: Set<GuestButton> = []
     private var lastPixel: GuestPixel?
 
-    init(zoom: NativeShortcut, mac: NativeShortcut) {
+    init(zoom: NativeShortcut, mac: NativeShortcut, numberShortcuts: Bool = true) {
         self.zoom = zoom
         self.mac = mac
+        self.numberShortcuts = numberShortcuts
     }
 
     mutating func focus(_ target: DesktopInputTarget?) -> [NativeInputEffect] {
@@ -211,9 +217,25 @@ struct NativeInputRouter {
         }
         if shortcut == zoom { return .zoom }
         if shortcut == mac { return .mac }
-        if let target, pasteKey {
-            if shortcut.modifiers == [.command] { return .paste(target) }
-            if shortcut.modifiers == [.command, .shift] { return .paste(target, terminal: true) }
+        if pasteKey {
+            if shortcut.modifiers == [.command] { return target.map { .paste($0) } }
+            if shortcut.modifiers == [.command, .shift] { return target.map { .paste($0, terminal: true) } }
+        }
+        if shortcut.modifiers == [.command] {
+            if shortcut.key == 0x28 { return .palette }
+            // Top-row digits use ASCII virtual keys. Leave the numeric keypad to the guest.
+            if numberShortcuts, let digit = NativeKeyboard.virtualKey(for: shortcut.key), (0x31...0x39).contains(digit) {
+                return .focusDesktop(Int(digit - 0x30))
+            }
+        }
+        if shortcut.modifiers == [.control, .command] {
+            switch shortcut.key {
+            case 0x05: return .layout(0) // G
+            case 0x04: return .layout(1) // H
+            case 0x01: return .layout(2) // S
+            case 0x23: return .popOut    // P
+            default: break
+            }
         }
         return nil
     }
