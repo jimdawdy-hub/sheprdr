@@ -526,9 +526,12 @@ bool sheprdr_moonlight_button(SheprdrMoonlightSession *stream, uint8_t button, b
 
 bool sheprdr_moonlight_scroll(SheprdrMoonlightSession *stream, int16_t vertical, int16_t horizontal) {
     pthread_mutex_lock(&stream->lock);
-    const bool sent = can_send(stream) &&
-        (vertical == 0 || LiSendHighResScrollEvent(vertical) == 0) &&
-        (horizontal == 0 || LiSendHighResHScrollEvent(horizontal) == 0);
+    bool sent = can_send(stream) && (vertical == 0 || LiSendHighResScrollEvent(vertical) == 0);
+    if (sent && horizontal != 0) {
+        // Horizontal scrolling is an optional Sunshine extension.
+        const int result = LiSendHighResHScrollEvent(horizontal);
+        sent = result == 0 || result == LI_ERR_UNSUPPORTED;
+    }
     pthread_mutex_unlock(&stream->lock);
     return sent;
 }

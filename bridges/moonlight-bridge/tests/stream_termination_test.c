@@ -4,6 +4,8 @@ static bool interrupt_update(int fd, MlHeader header, const void *body);
 #define ml_send interrupt_update
 #define LiStartConnection fake_start
 #define LiStopConnection fake_stop
+#define LiSendHighResScrollEvent fake_vertical
+#define LiSendHighResHScrollEvent fake_horizontal
 #include "../moonlight_session.c"
 #undef ml_send
 #include <errno.h>
@@ -21,6 +23,18 @@ static ConnListenerConnectionTerminated terminate;
 static enum { NO_CALLBACK, BEFORE_RETURN, RACE_RETIREMENT } callback_timing;
 static pthread_t late;
 static uint32_t partial_kind;
+static short vertical, horizontal;
+static int vertical_result, horizontal_result;
+
+int fake_vertical(short delta) {
+    vertical = delta;
+    return vertical_result;
+}
+
+int fake_horizontal(short delta) {
+    horizontal = delta;
+    return horizontal_result;
+}
 
 // A timed-out write can leave only the last byte missing. Let the next send
 // succeed, as it would when the stalled reader resumes after the timeout.
@@ -114,7 +128,28 @@ static void partial_update_ends_at_eof(uint32_t kind) {
     CHECK(pthread_mutex_destroy(&stream.lock) == 0);
 }
 
+static void optional_wheel_extension(void) {
+    SheprdrMoonlightSession stream = {
+        .lock = PTHREAD_MUTEX_INITIALIZER, .status.phase = SHEPRDR_MOONLIGHT_READY,
+    };
+    const MlHeader diagonal = {ML_SCROLL, 0, (uint16_t)-7, 9};
+    horizontal_result = LI_ERR_UNSUPPORTED;
+    CHECK(handle_control(-1, &stream, diagonal));
+    CHECK(vertical == -7 && horizontal == 9);
+    CHECK(handle_control(-1, &stream, (MlHeader){ML_SCROLL, 0, 0, (uint16_t)-15}));
+    CHECK(horizontal == -15);
+    CHECK(handle_control(-1, &stream, (MlHeader){ML_SCROLL, 0, 21, 0}) && vertical == 21);
+    // A queue failure or a rejected standard vertical wheel is still fatal.
+    horizontal_result = -2;
+    CHECK(!handle_control(-1, &stream, diagonal));
+    vertical_result = LI_ERR_UNSUPPORTED;
+    horizontal_result = 0;
+    CHECK(!handle_control(-1, &stream, diagonal));
+    CHECK(pthread_mutex_destroy(&stream.lock) == 0);
+}
+
 int main(void) {
+    optional_wheel_extension();
     partial_update_ends_at_eof(ML_VIDEO);
     partial_update_ends_at_eof(ML_PCM);
     partial_update_ends_at_eof(ML_STATUS);
