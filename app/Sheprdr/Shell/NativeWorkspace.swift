@@ -830,7 +830,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } catch { card.showPasteError(error.localizedDescription) }
     }
 
-    private func select(_ id: String) {
+    private func select(_ id: String, reveal: Bool = true) {
         guard let card = card(id) else { return }
         if offlineCollapsed, sidebar.states[id] == nil, detached[id] == nil { toggleOffline() }
         if layoutMode == .split, detached[id] == nil,
@@ -841,7 +841,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if zoomed != nil && detached[id] == nil { zoomed = id }
         if layoutMode != .grid || zoomed != nil { layoutGrid() }
         guard let owner = card.window else { clearInput(); return }
-        if owner === window {
+        if reveal && owner === window {
             grid.layoutSubtreeIfNeeded()
             card.scrollToVisible(card.bounds)
         }
@@ -870,7 +870,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func point(at id: String, event: GuestPointerEvent) {
         guard card(id)?.isThumbnail != true else { return }
-        if case .button(_, down: true, at: _) = event { select(id) }
+        if case .button(_, down: true, at: _) = event { select(id, reveal: false) }
         guard let target = sessions[id]?.target else { return }
         apply(router.pointer(target: target, event: event))
     }

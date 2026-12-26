@@ -181,5 +181,26 @@ extension NativeWorkspaceShellTests {
             #expect(reveals == [true, true])
         }
     }
+
+    @Test func clickingAPartiallyClippedDesktopKeepsThePointerOverTheSamePixel() async throws {
+        try await withWorkspace(configure: addFourDesktops) { window in
+            window.setContentSize(NSSize(width: 760, height: 530))
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let canvas = try #require(grid.documentView)
+            let card = try #require(canvas.subviews.compactMap { $0 as? NativeTileCard }.first)
+            let session = try attachReady(card, to: window)
+            root.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            grid.contentView.scroll(to: NSPoint(x: 0, y: 64))
+            let video = try #require(card.video)
+            let before = grid.contentView.bounds.origin
+            try #require(before.y > 0 && !video.visibleRect.isEmpty)
+            let click = GuestPointerEvent.button(.left, down: true, at: GuestPixel(x: 4, y: 4))
+            video.onPointer?(click)
+            #expect(grid.contentView.bounds.origin == before)
+            #expect(session.pointers == [click] && root.focusedGuest?() == session.target)
+        }
+    }
 }
 #endif
