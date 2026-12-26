@@ -69,6 +69,7 @@ final class RDPClipboardController {
         let session: any RDPClipboardSession
         let target: DesktopInputTarget
         var active = false
+        var pushingImage = false
         var last: Copy?
         var pending: (content: RDPClipboardContent, copy: Copy)?
 
@@ -85,6 +86,7 @@ final class RDPClipboardController {
     private let board: NSPasteboard
     var onStatus: ((String, String) -> Void)?
     private var peers: [String: Peer] = [:]
+    private var focus: DesktopInputTarget?
     private var statuses: [String: String] = [:]
     private var change = 0
     private var limit = 0
@@ -103,6 +105,7 @@ final class RDPClipboardController {
 
     func update(sessions: [String: any NativeDesktopSession], focus: DesktopInputTarget?,
                 config: WorkspaceConfig.Clipboard) {
+        self.focus = focus
         var changed = limit != config.maxBytes
         limit = config.maxBytes
         for (id, peer) in peers {
@@ -178,16 +181,51 @@ final class RDPClipboardController {
     }
 
     func sendCurrent(to id: String) throws {
-        guard let peer = peers[id], peer.live, peer.session.canOfferClipboard else { throw GuestPasteError.unavailable }
+        guard let peer = peers[id], peer.live, !peer.pushingImage,
+              peer.session.canOfferClipboard else { throw GuestPasteError.unavailable }
         let currentChange = board.changeCount
-        let content = try local(limit: limit, images: true).decode(limit: limit)
-        guard peer.session.offerClipboard(content, manual: true) else {
-            report(id, "send_failed")
-            throw GuestPasteError.unavailable
-        }
+        let packet = try local(limit: limit, images: true)
         peer.pending = nil
-        peer.last = Copy(change: currentChange, fingerprint: content.fingerprint)
-        report(id, "sent")
+        if case let .plain(text) = packet {
+            let value = RDPClipboardContent.text(text)
+            guard push(value, copy: Copy(change: currentChange, fingerprint: value.fingerprint), to: peer)
+            else { throw GuestPasteError.unavailable }
+            return
+        }
+        peer.pushingImage = true
+        let token = revision, originalFocus = focus
+        let conversion = convertImage(packet, incoming: false)
+        Task { [weak self, weak peer] in
+            let result = await conversion.value
+            guard let self, let peer else { return }
+            peer.pushingImage = false
+            guard self.revision == token, self.focus == originalFocus,
+                  self.peers[id] === peer, peer.live else { return }
+            guard let (value, fingerprint, _) = result else {
+                self.report(id, "invalid_clipboard_data")
+                return
+            }
+            _ = self.push(value, copy: Copy(change: currentChange, fingerprint: fingerprint), to: peer)
+        }
+    }
+
+    private func push(_ value: RDPClipboardContent, copy: Copy, to peer: Peer) -> Bool {
+        guard peer.session.canOfferClipboard, peer.session.offerClipboard(value, manual: true) else {
+            report(peer.target.id, "send_failed")
+            return false
+        }
+        if peer.pending?.copy == copy { peer.pending = nil }
+        peer.last = copy
+        report(peer.target.id, "sent")
+        return true
+    }
+
+    private func convertImage(_ packet: RDPClipboardPacket, incoming: Bool) -> Task<(RDPClipboardContent, Int, Data?)?, Never> {
+        let limit = limit
+        return Task.detached(priority: .userInitiated) {
+            guard let value = try? packet.decode(limit: limit), case let .image(image) = value else { return nil }
+            return (value, value.fingerprint, incoming ? image.tiff : nil)
+        }
     }
 
     func poll() {
@@ -228,13 +266,11 @@ final class RDPClipboardController {
         case .png, .dib, .tiff:
             // Bound work to one conversion. Don't let a slow image replace a newer copy
             // or publish into a different set of focused/connected desktops.
-            let token = revision, limit = limit, incoming = source != nil
+            let token = revision
             converting = true
+            let conversion = convertImage(packet, incoming: source != nil)
             Task { [weak self] in
-                let result = await Task.detached(priority: .userInitiated) { () -> (RDPClipboardContent, Int, Data?)? in
-                    guard let value = try? packet.decode(limit: limit), case let .image(image) = value else { return nil }
-                    return (value, value.fingerprint, incoming ? image.tiff : nil)
-                }.value
+                let result = await conversion.value
                 guard let self else { return }
                 self.converting = false
                 guard self.revision == token, self.board.changeCount == self.change else { return }
@@ -281,7 +317,7 @@ final class RDPClipboardController {
     private func flush(_ peers: [Peer]) {
         // An untagged ACK or an explicit paste may be in flight. Keep only the newest copy.
         for peer in peers {
-            guard let pending = peer.pending, peer.live, peer.session.canOfferClipboard else { continue }
+            guard let pending = peer.pending, !peer.pushingImage, peer.live, peer.session.canOfferClipboard else { continue }
             peer.pending = nil
             if peer.session.offerClipboard(pending.content, manual: false) {
                 peer.last = pending.copy

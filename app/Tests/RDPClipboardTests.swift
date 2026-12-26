@@ -185,6 +185,37 @@ struct RDPClipboardTests {
         #expect(board.string(forType: .string) == "before change")
     }
 
+    @Test func manualImagePushCompletesOffTheClickPathAndDropsRetiredTargets() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let one = Peer("one"), two = Peer("two"), replacement = Peer("two", 2)
+        let original = ["one": one, "two": two]
+        let updated = ["one": one, "two": replacement]
+        var states = [String: String]()
+        controller.onStatus = { states[$0] = $1 }
+        board.clearContents()
+        let png = try RDPClipboardImage(dib: dib).png
+        #expect(board.setData(png, forType: .png))
+        controller.update(sessions: original, focus: one.target, config: focused)
+        try controller.sendCurrent(to: "one")
+        #expect(one.offered.isEmpty)
+        controller.update(sessions: original, focus: two.target, config: focused)
+        try controller.sendCurrent(to: "two")
+        #expect(two.offered.isEmpty)
+        controller.update(sessions: updated, focus: replacement.target, config: focused)
+        try controller.sendCurrent(to: "two")
+        #expect(replacement.offered.isEmpty)
+        for _ in 0..<150 where states["two"] != "sent" { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(states["two"] == "sent" && replacement.manual == [true])
+        #expect(one.offered.isEmpty && two.offered.isEmpty)
+        board.clearContents()
+        #expect(board.setData(Data([1, 2]), forType: .png))
+        try controller.sendCurrent(to: "two")
+        for _ in 0..<150 where states["two"] != "invalid_clipboard_data" { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(states["two"] == "invalid_clipboard_data" && replacement.manual == [true])
+    }
+
     @Test func explicitPasteSnapshotsOneValueAndRechecksTheLiveTarget() async throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
@@ -201,6 +232,7 @@ struct RDPClipboardTests {
         copy("new", to: board)
         try await first()
         try await second()
+        for _ in 0..<150 where session.offered.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         #expect(session.terminal == [true, false])
         guard case let .text(text) = session.pasted.first, case let .image(snapshot) = session.pasted.last,
               case let .image(manual) = session.offered.first else {
