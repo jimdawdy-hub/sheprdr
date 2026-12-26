@@ -107,9 +107,13 @@ struct NativeWorkspaceShellTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("config.toml")
         try Data(text.utf8).write(to: file)
-        let shell = try NativeWorkspace(store: WorkspaceSettingsStore(url: file))
+        let suite = "SheprdrTests-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let shell = try NativeWorkspace(store: WorkspaceSettingsStore(url: file), defaults: defaults)
         let notification = Notification(name: NSApplication.didFinishLaunchingNotification)
         shell.applicationDidFinishLaunching(notification)
+        #expect(!WorkspaceFirstUse.shouldOpenSetup(at: file.resolvingSymlinksInPath(), hasGuests: false, defaults: defaults))
         defer { shell.applicationWillTerminate(notification) }
         let window = try #require(app.windows.first { $0.title == "Sheprdr" })
         defer { window.orderOut(nil) }

@@ -5,6 +5,7 @@ import Security
 @MainActor
 final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store: WorkspaceSettingsStore
+    private let defaults: UserDefaults
     private var config: WorkspaceConfig
     private let grid = NativeGuestGrid()
     private let sidebar = WorkspaceSidebar()
@@ -38,8 +39,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var clipboard: NativeClipboardController?
     private var pendingPaste: Task<Void, Never>?
 
-    init(store: WorkspaceSettingsStore) throws {
+    init(store: WorkspaceSettingsStore, defaults: UserDefaults = .standard) throws {
         self.store = store
+        self.defaults = defaults
         let config = store.config
         guard let zoom = NativeKeyboard.shortcut(from: config.window.zoomHotkey),
               let mac = NativeKeyboard.shortcut(from: config.window.macHotkey) else {
@@ -117,7 +119,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
-        if WorkspaceFirstUse.shouldOpenSetup(at: store.url, hasGuests: !cards.isEmpty, defaults: .standard) {
+        if WorkspaceFirstUse.shouldOpenSetup(at: store.url, hasGuests: !cards.isEmpty, defaults: defaults) {
             showSettings()
         }
     }
