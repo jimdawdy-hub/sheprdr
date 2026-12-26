@@ -435,16 +435,38 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func tileMenu(_ id: String) -> NSMenu {
         let menu = NSMenu()
+        func item(_ title: String, _ action: Selector) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = id
+        }
+        item("Edit Profile", #selector(editTile(_:)))
         let title = splitPins.contains(id) ? "Unpin from Split" : "Pin for Split"
-        let pin = menu.addItem(withTitle: title, action: #selector(toggleSplitPin(_:)), keyEquivalent: "")
-        pin.target = self
-        pin.representedObject = id
+        item(title, #selector(toggleSplitPin(_:)))
         if let assign = mesh.assignmentMenu(for: id, assign: { [weak self] agent, target in
             guard let self else { return }
             do { applySettings(try store.assign(agent: agent, to: target)) }
             catch { NSAlert(error: error).runModal() }
         }) { menu.addItem(assign) }
+        menu.addItem(.separator())
+        item("Disconnect", #selector(disconnectTile(_:)))
+        item("Remove", #selector(removeTile(_:)))
         return menu
+    }
+
+    @objc private func editTile(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        clearInput()
+        settings.showVMSetup(profileID: id)
+    }
+
+    @objc private func disconnectTile(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { disconnect(id) }
+    }
+
+    @objc private func removeTile(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let card = card(id) else { return }
+        removeCard(card.removeButton)
     }
 
     @objc private func toggleSplitPin(_ sender: NSMenuItem) {

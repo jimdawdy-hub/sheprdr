@@ -41,5 +41,31 @@ extension NativeWorkspaceShellTests {
             #expect(cards[2].window === window && root.focusedGuest?()?.id == cards[2].tile.id)
         }
     }
+
+    @Test func tileMenuDisconnectsEditsAndRemovesOnlyItsOwnDesktop() async throws {
+        try await withWorkspace { window in
+            let content = try #require(window.contentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let first = try attachReady(cards[0], to: window)
+            let second = try attachReady(cards[1], to: window)
+            try perform("Disconnect", on: cards[1])
+            #expect(!first.disconnected && second.disconnected)
+            #expect(cards[1].primary.title == "Connect")
+            try perform("Edit Profile", on: cards[1])
+            let editor = try #require(NSApp.windows.first { $0.isVisible && $0.title == "VM Setup" })
+            defer { editor.close() }
+            @MainActor func selectedProfile(_ root: NSView) -> String? {
+                if let picker = root as? NSPopUpButton, let id = picker.selectedItem?.representedObject as? String { return id }
+                return root.subviews.compactMap(selectedProfile).first
+            }
+            let form = try #require(editor.contentView)
+            #expect(selectedProfile(form) == cards[1].tile.id)
+            editor.orderOut(nil)
+            try perform("Remove", on: cards[0])
+            #expect(first.disconnected && cards[0].window == nil)
+            #expect(cards[1].window === window && cards[2].window === window)
+        }
+    }
 }
 #endif
