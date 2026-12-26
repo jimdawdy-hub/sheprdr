@@ -349,5 +349,26 @@ extension NativeWorkspaceShellTests {
             #expect(cards[1].window == nil)
         }
     }
+
+    @Test func quittingDuringBroadcastNeverRestartsClipboardSharing() async throws {
+        let peer = RDPClipboardTests.Peer("vm104")
+        try await withWorkspace(configure: { file in
+            try WorkspaceSettingsStore(url: file).save(clipboardMode: "shared")
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let cards = try broadcastCards(window)
+            for card in cards { try attachReady(card, to: window) }
+            let profile = try #require(cards.first { $0.tile.id == peer.target.id }?.tile)
+            shell.attach(peer, profile: profile)
+            shell.frames?.fire()
+            try #require(peer.active)
+            try await chooseBroadcast(cards.filter { $0.tile.id != peer.target.id }, in: window)
+            try #require(!peer.active && peer.activations == 1)
+            shell.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+            #expect(!peer.active && peer.activations == 1)
+        }
+        #expect(!peer.active && peer.activations == 1)
+        #expect(peer.disconnects == 1)
+    }
 }
 #endif

@@ -67,6 +67,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var asleep = false
     private var online = true
     private let mesh = WorkspaceMesh()
+    private var terminating = false
     private var clipboard: NativeClipboardController?
     let pasteboard: NSPasteboard
     private lazy var rdpClipboard = RDPClipboardController(pasteboard: pasteboard)
@@ -220,6 +221,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        guard !terminating else { return }
+        terminating = true
         for actions in hostActions.values { actions.stop() }
         hostOperations.stop()
         clearInput()
@@ -350,7 +353,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // During a broadcast, only explicit pastes can cross the clipboard boundary.
     private var clipboardSessions: [String: any NativeDesktopSession] {
-        broadcast.isEmpty ? sessions : [:]
+        !terminating && broadcast.isEmpty ? sessions : [:]
     }
 
     private func updateClipboardScope() {

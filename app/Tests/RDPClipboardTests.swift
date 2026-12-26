@@ -36,6 +36,7 @@ struct RDPClipboardTests {
         var status = NativeDesktopStatus.ready
         var clipboardReady = true
         var canOfferClipboard = true
+        var activations = 0
         var active = false
         var offered: [RDPClipboardContent] = []
         var manual = [Bool]()
@@ -50,6 +51,7 @@ struct RDPClipboardTests {
             target = .init(id: id, generation: generation, transport: .rdp)
         }
         func setClipboardActive(_ on: Bool) {
+            if on && !active { activations += 1 }
             active = on
             if !on { next = nil }
         }
@@ -75,7 +77,8 @@ struct RDPClipboardTests {
         func key(_ code: UInt16, down: Bool, repeated: Bool) {}
         func pointer(_ event: GuestPointerEvent) {}
         func synchronizeKeys(capsLock: Bool) {}
-        func disconnect() {}
+        var disconnects = 0
+        func disconnect() { disconnects += 1 }
         var texts: [String] {
             offered.compactMap { if case let .text(t) = $0 { return t.text } else { return nil } }
         }
