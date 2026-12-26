@@ -257,7 +257,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         cards = guests.map { tile in
             let card = existing[tile.id] ?? NativeTileCard(tile: tile)
             if connecting[tile.id] != nil, recovery[tile.id] != nil, !canRecover(tile) {
-                disconnect(tile.id)
+                if sessions[tile.id] != nil {
+                    connecting.removeValue(forKey: tile.id)?.cancel()
+                } else if connectionProfiles[tile.id] == nil {
+                    disconnect(tile.id)
+                }
             }
             let old = connectionProfiles[tile.id]
             let pending = old.map { WorkspaceProfile(tile: $0).fields.filter { $0.key != "label" } !=

@@ -515,5 +515,46 @@ extension NativeWorkspaceShellTests {
             #expect(cards[0].primary.title == "Connect")
         }
     }
+
+    @Test func changingRetryPolicyDoesNotDisconnectAReadyGuestOrCancelAManualSunshineStart() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let live = try attachReady(cards[0], to: window)
+            var probing = false, cancelled = false, starting = false, stopped = false
+            shell.recoveryProbe = { _, _ in
+                probing = true
+                do { try await Task.sleep(for: .seconds(4)) } catch { cancelled = true }
+                return true
+            }
+            shell.attach(live, profile: cards[0].tile, reconnect: { Issue.record("Unwanted retry") })
+            shell.startMoonlight(cards[2]) {
+                starting = true
+                defer { stopped = true }
+                try await Task.sleep(for: .seconds(4))
+                throw SunshineControlError.connectionUnavailable
+            }
+            shell.workspaceEvents.post(name: NSWorkspace.willSleepNotification, object: nil)
+            shell.workspaceEvents.post(name: NSWorkspace.didWakeNotification, object: nil)
+            for _ in 0..<60 where !probing || !starting { try await Task.sleep(for: .milliseconds(15)) }
+            try #require(probing && starting)
+            for _ in 0..<60 where cards[0].primary.title != "Disconnect" { try await Task.sleep(for: .milliseconds(15)) }
+            try #require(cards[0].primary.title == "Disconnect")
+            view.performActionForItem(at: view.indexOfItem(withTitle: "Auto-Reconnect"))
+            for _ in 0..<60 where !cancelled { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(cancelled && !live.disconnected && !stopped)
+            #expect(cards[0].primary.title == "Disconnect")
+            #expect(cards[2].primary.title == "Cancel")
+            cards[1].onRename?("Different tile")
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(!live.disconnected && !stopped)
+            if cards[2].primary.title == "Cancel" { cards[2].primary.performClick(nil) }
+            for _ in 0..<60 where !stopped { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(stopped)
+        }
+    }
 }
 #endif
