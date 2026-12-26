@@ -153,11 +153,13 @@ func TestSharedPushKeepsConcealedClipboardManagerEchoOnOneGuest(t *testing.T) {
 		ack.Kind = clipboard.LeaseReady
 		loop.handle(event{guest: id, session: session, packet: ack})
 	}
-	clicked := board.userCopy("marked")
-	board.concealed = true
-	loop.sendCurrent("guest", &clicked)
-	if p, err := clipboard.ReadPacket(guest, 1024); err != nil || p.Update.Text != "marked" {
-		t.Fatalf("selected guest missed explicit push: %v", err)
+	for _, text := range []string{"marked", "second"} {
+		clicked := board.userCopy(text)
+		board.concealed = true
+		loop.sendCurrent("guest", &clicked)
+		if p, err := clipboard.ReadPacket(guest, 1024); err != nil || p.Update.Text != text {
+			t.Fatalf("selected guest missed explicit push: %v", err)
+		}
 	}
 	publish := func(sequence uint64, text string) {
 		update := clipboard.Update{Origin: "guest", Session: loop.links["guest"].session,
@@ -165,11 +167,23 @@ func TestSharedPushKeepsConcealedClipboardManagerEchoOnOneGuest(t *testing.T) {
 		loop.handle(event{guest: "guest", session: update.Session, packet: clipboard.Packet{Kind: clipboard.Copied, Update: update}})
 	}
 	publish(1, "marked")
+	publish(2, "second")
 	if !board.concealed || other.Len() != 0 {
 		t.Fatal("guest echo removed Mac privacy markers or reached a second guest")
 	}
+	board.userCopy("public")
+	loop.pollMac()
+	for _, link := range []*testLink{guest, other} {
+		if p, err := clipboard.ReadPacket(link, 1024); err != nil || p.Update.Text != "public" {
+			t.Fatalf("missing automatic Mac copy: %v", err)
+		}
+	}
+	publish(3, "marked")
+	if board.sample.Text != "public" || other.Len() != 0 {
+		t.Fatal("a delayed guest echo replaced a newer Mac copy or reached another guest")
+	}
 	for i, text := range []string{"different", "marked"} {
-		publish(uint64(i+2), text)
+		publish(uint64(i+4), text)
 		if p, err := clipboard.ReadPacket(other, 1024); err != nil || p.Update.Text != text || board.sample.Text != text {
 			t.Fatalf("fresh guest copy was lost: %v", err)
 		}

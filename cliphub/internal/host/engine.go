@@ -68,7 +68,7 @@ type linkState struct {
 	session     clipboard.SessionID
 	ackDeadline time.Time
 	waitForMac  bool
-	pushHash    *uint64
+	pushHashes  map[uint64]bool
 }
 
 type engine struct {
@@ -195,7 +195,7 @@ func (e *engine) handle(next event) {
 			return
 		}
 		// A clipboard manager can re-publish a targeted push without its Mac privacy markers.
-		echo := link.pushHash != nil && *link.pushHash == maphash.String(pushSeed, packet.Update.Text)
+		echo := link.pushHashes != nil && link.pushHashes[maphash.String(pushSeed, packet.Update.Text)]
 		if echo || e.focus.GuestLease(next.guest) != packet.Update.Lease {
 			e.focus.router.TrackRevision(next.guest, packet.Update.Session, packet.Update.Sequence)
 			return
@@ -268,8 +268,8 @@ func (e *engine) accept(origin string, update clipboard.Update) {
 		e.post(origin, "invalid_clipboard_data")
 		return
 	}
-	if link := e.links[origin]; link.pushHash != nil && len(deliveries) > 0 {
-		link.pushHash = nil
+	if link := e.links[origin]; link.pushHashes != nil && len(deliveries) > 0 {
+		link.pushHashes = nil
 		e.links[origin] = link
 	}
 	e.deliver(deliveries, false)
@@ -293,17 +293,16 @@ func (e *engine) deliver(deliveries []clipboard.Delivery, explicit bool) {
 			continue
 		}
 		if explicit || e.focus.mode == clipboard.MacToGuest || e.focus.GuestLease(delivery.Target) != 0 {
-			if !e.write(delivery.Target, delivery.Packet()) {
-				continue
-			}
-			link := e.links[delivery.Target]
-			link.pushHash = nil
-			if explicit {
-				hash := maphash.String(pushSeed, delivery.Update.Text)
-				link.pushHash = &hash
+			// A successful write does not acknowledge that the guest replaced its clipboard.
+			if e.write(delivery.Target, delivery.Packet()) && explicit {
+				link := e.links[delivery.Target]
+				if link.pushHashes == nil {
+					link.pushHashes = make(map[uint64]bool)
+				}
+				link.pushHashes[maphash.String(pushSeed, delivery.Update.Text)] = true
+				e.links[delivery.Target] = link
 				e.post(delivery.Target, "sent")
 			}
-			e.links[delivery.Target] = link
 		}
 	}
 }
