@@ -39,6 +39,8 @@ struct RDPClipboardTests {
         var active = false
         var offered: [RDPClipboardContent] = []
         var manual = [Bool]()
+        var revoked = 0
+        func revokeClipboardOffer() { revoked += 1 }
         var next: RDPClipboardPacket?
         var reads = 0
         var pasted: [RDPClipboardContent] = []
@@ -146,6 +148,27 @@ struct RDPClipboardTests {
         if case .image = first.offered.last {} else { Issue.record("one-way PNG missing") }
         #expect(next.offered.isEmpty && !next.active)
         #expect(first.reads + second.reads + next.reads == 0)
+    }
+
+    @Test func restrictingSharingWithdrawsExistingRDPOffersBeforeTheNextGuestRequest() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let peer = Peer("one")
+        let sessions = ["one": peer]
+        let direction = WorkspaceConfig.Clipboard(mode: "mac_to_guest", maxBytes: 64)
+        let disabled = WorkspaceConfig.Clipboard(mode: "none", maxBytes: 64)
+        controller.update(sessions: sessions, focus: nil, config: direction)
+        copy("one-way", to: board)
+        controller.poll()
+        try #require(peer.texts == ["one-way"])
+        controller.update(sessions: sessions, focus: nil, config: focused)
+        #expect(peer.revoked == 1)
+        try controller.sendCurrent(to: "one")
+        controller.update(sessions: sessions, focus: peer.target, config: disabled)
+        controller.update(sessions: sessions, focus: peer.target, config: disabled)
+        #expect(peer.revoked == 2)
+        #expect(!peer.active)
     }
 
     @Test func forwardsOnlyNewCopiesToFocusedGeneration() throws {

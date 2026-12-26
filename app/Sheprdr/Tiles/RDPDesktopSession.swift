@@ -45,6 +45,7 @@ final class RDPDesktopSession: RDPClipboardSession {
     private var handle: Handle?
     private(set) var display: RDPDisplay
     private var pasteInProgress = false
+    var cancelPaste: (OpaquePointer) -> Void = sheprdr_rdp_cancel_paste
     private var pendingDelivery: ContinuousClock.Instant?
 
     init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?) {
@@ -180,6 +181,10 @@ final class RDPDesktopSession: RDPClipboardSession {
         if let handle { sheprdr_rdp_set_clipboard_active(handle.pointer, active) }
     }
 
+    func revokeClipboardOffer() {
+        if let handle { cancelPaste(handle.pointer) }
+    }
+
     func takeClipboard() -> RDPClipboardPacket? {
         guard let handle else { return nil }
         return Self.clipboardPacket(sheprdr_rdp_take_clipboard(handle.pointer))
@@ -283,7 +288,7 @@ final class RDPDesktopSession: RDPClipboardSession {
             pendingDelivery = nil
         } catch {
             // After key delivery, a focus change must let the original guest finish its request.
-            if !sentKeys || !Task.isCancelled { sheprdr_rdp_cancel_paste(handle.pointer) }
+            if !sentKeys || !Task.isCancelled { cancelPaste(handle.pointer) }
             throw error
         }
     }

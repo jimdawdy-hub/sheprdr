@@ -499,6 +499,36 @@ extension NativeWorkspaceShellTests {
         }
     }
 
+    @Test func nativePrivacyChangeCancelsThePendingCLIPRDROfferOnTheLiveHandleOnly() throws {
+        let (fd, port) = try closedPort()
+        defer { close(fd) }
+        let source = WorkspaceSettingsStore.starter + """
+
+        [[tiles]]
+        id = "local"
+        label = "Test"
+        kind = "rdp"
+        host = "127.0.0.1"
+        port = \(port)
+        width = 1024
+        height = 768
+        """
+        let tile = try #require(WorkspaceConfig.load(Data(source.utf8)).tiles.last)
+        let session = try #require(RDPDesktopSession(tile: tile, generation: 9, username: nil, password: nil))
+        let cancel = session.cancelPaste
+        var cancelled = 0
+        session.cancelPaste = { pointer in
+            cancelled += 1
+            cancel(pointer)
+        }
+        let native: any RDPClipboardSession = session
+        native.revokeClipboardOffer()
+        #expect(cancelled == 1)
+        session.disconnect()
+        native.revokeClipboardOffer()
+        #expect(cancelled == 1)
+    }
+
     @Test func nativeRDPInitializesDisplayControlFromTheProfile() async throws {
         let (fd, port) = try closedPort()
         defer { close(fd) }

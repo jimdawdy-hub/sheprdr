@@ -52,6 +52,7 @@ protocol RDPClipboardSession: NativeDesktopSession {
     var clipboardReady: Bool { get }
     var canOfferClipboard: Bool { get }
     func setClipboardActive(_ active: Bool)
+    func revokeClipboardOffer()
     func takeClipboard() -> RDPClipboardPacket?
     func offerClipboard(_ value: RDPClipboardContent, manual: Bool) -> Bool
     func pasteImage(_ image: RDPClipboardImage, terminal: Bool) async throws
@@ -110,6 +111,9 @@ final class RDPClipboardController {
     func update(sessions: [String: any NativeDesktopSession], focus: DesktopInputTarget?,
                 config: WorkspaceConfig.Clipboard) {
         var reset = limit != config.maxBytes || mode != config.mode
+        if mode != config.mode {
+            for peer in peers.values { peer.session.revokeClipboardOffer() }
+        }
         mode = config.mode
         if disabled {
             if !peers.isEmpty { stop() }
