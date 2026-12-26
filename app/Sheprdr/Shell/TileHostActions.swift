@@ -20,6 +20,7 @@ final class TileHostActions: NSObject, NSMenuItemValidation {
         self.operations = operations
         profile = card.tile
         super.init()
+        card.onFiles = { [weak self] files in self?.upload(files) }
     }
 
     deinit {
@@ -56,6 +57,7 @@ final class TileHostActions: NSObject, NSMenuItemValidation {
 
     func stop() {
         invalidate()
+        card?.onFiles = nil
         card = nil
     }
 
@@ -141,6 +143,25 @@ final class TileHostActions: NSObject, NSMenuItemValidation {
         }
     }
 
+    private func upload(_ files: [URL]) {
+        guard !files.isEmpty, target?.id == profile.id, operation == nil, sheet == nil else { return }
+        guard let ssh = profile.sshTarget else {
+            finish("Add an SSH target to send files", link: true)
+            return
+        }
+        let directory = profile.uploadDirectory ?? WorkspaceProfile.defaultUploadDirectory
+        let count = files.count == 1 ? "1 file" : "\(files.count) files"
+        let detail = "Use the existing folder \(directory). Files with matching names will be replaced."
+        confirm("Upload \(count) to \(ssh)?", detail: detail, button: "Upload") { controller in
+            controller.run("Uploading 0 of \(files.count)", success: "Uploaded \(count)") { [weak card = controller.card] ops in
+                try await ops.upload(files: files, to: ssh, directory: directory) { done, total in
+                    guard !Task.isCancelled else { return }
+                    card?.showTransfer("Uploading \(done) of \(total)")
+                }
+            }
+        }
+    }
+
     private func confirm(_ title: String, detail: String, button: String,
                          perform: @escaping (TileHostActions) -> Void) {
         guard let owner = card?.window, owner.attachedSheet == nil, sheet == nil, operation == nil else { return }
@@ -176,17 +197,18 @@ final class TileHostActions: NSObject, NSMenuItemValidation {
         }
     }
 
-    private func present(_ text: String?) {
+    private func present(_ text: String?, link: Bool = false) {
         if target == nil, card?.doctorButton.isHidden == false {
             // A failed connection already uses the video area for its diagnostic.
             card?.showPasteError(text)
         } else {
-            card?.showTransfer(text)
+            card?.showTransfer(text, link: link)
         }
     }
 
-    private func finish(_ message: String) {
-        present(message)
+    private func finish(_ message: String, link: Bool = false) {
+        dismissal?.cancel()
+        present(message, link: link)
         dismissal = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }

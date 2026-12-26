@@ -147,5 +147,70 @@ extension NativeWorkspaceShellTests {
         let command = rdp ? "sudo -n systemctl restart xrdp" : "systemctl --user restart sunshine"
         #expect(fixture.record.hasSuffix("\nguest@other\n\(command)\n"))
     }
+
+    @Test func tileHostActionsRequireAnActiveDestinationAndExplicitUploadConsent() async throws {
+        let fixture = try HostActionFixture(#"""
+        for item in "$@"; do destination="$item"; done
+        echo "$destination" >> "$0.record"
+        /bin/sleep 0.3
+        """#)
+        defer { fixture.remove() }
+        var settings = WorkspaceProfile(host: "desktop.invalid", kind: .moonlight)
+        let card = try NativeTileCard(tile: fixture.store.preview(profile: settings))
+        let owner = fixture.window(for: card)
+        defer { owner.orderOut(nil) }
+        var edits = 0
+        card.onEditProfile = { edits += 1 }
+        let actions = TileHostActions(card: card, operations: fixture.operations)
+        defer { actions.stop() }
+        let target = DesktopInputTarget(id: card.tile.id, generation: 1, transport: .moonlight)
+        let second = fixture.directory.appendingPathComponent("local file.txt")
+        try Data("synthetic".utf8).write(to: second)
+        let files = [fixture.executable, second]
+        let drop = try #require(card.onFiles)
+        drop(files)
+        #expect(owner.attachedSheet == nil)
+        actions.update(profile: card.tile, target: target, visible: true, now: 0)
+        drop(files)
+        card.layoutSubtreeIfNeeded()
+        let pill = try #require(card.subviews.compactMap { $0 as? NSButton }.first {
+            !$0.isHidden && $0.title.contains("SSH")
+        })
+        pill.performClick(nil)
+        #expect(edits == 1 && fixture.record.isEmpty)
+
+        settings.sshTarget = "guest@synthetic"
+        settings.uploadDirectory = "/srv/inbox"
+        let destination = try fixture.store.preview(profile: settings)
+        actions.update(profile: destination, target: target, visible: true, now: 1)
+        drop(files)
+        let text = try fixture.sheetText(in: owner)
+        #expect(text.contains("2 files") && text.contains("guest@synthetic") && text.contains("/srv/inbox"))
+        #expect(text.lowercased().contains("existing") && text.lowercased().contains("replace"))
+        let sheet = try #require(owner.attachedSheet)
+        drop(files)
+        #expect(owner.attachedSheet === sheet && fixture.record.isEmpty)
+        try #require(buttons("Cancel", in: sheet).first).performClick(nil)
+        try await fixture.wait { owner.attachedSheet == nil }
+        #expect(fixture.record.isEmpty)
+        drop(files)
+        let confirmed = try #require(owner.attachedSheet)
+        try #require(buttons("Upload", in: confirmed).first).performClick(nil)
+        try await fixture.wait { pill.title.contains("1 of 2") }
+        drop(files)
+        #expect(owner.attachedSheet == nil)
+        try await fixture.wait { pill.title == "Uploaded 2 files" }
+        #expect(fixture.record == String(repeating: "guest@synthetic:/srv/inbox/\n", count: 2))
+
+        drop(files)
+        let last = try #require(owner.attachedSheet)
+        try #require(buttons("Upload", in: last).first).performClick(nil)
+        try await fixture.wait { fixture.record.split(separator: "\n").count == 3 }
+        actions.update(profile: destination, target: nil, visible: false, now: 4)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(fixture.record.split(separator: "\n").count == 3 && pill.title.isEmpty)
+        actions.stop()
+        #expect(card.onFiles == nil)
+    }
 }
 #endif
