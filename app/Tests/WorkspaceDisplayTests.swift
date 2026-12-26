@@ -142,6 +142,48 @@ extension NativeWorkspaceShellTests {
         }
     }
 
+    @Test func clipboardHelpCanRevokeALiveSessionAndReenableSharingWithoutReplayingPrivateCopies() async throws {
+        var config: URL?
+        try await withWorkspace(configure: { file in
+            config = file
+            try WorkspaceSettingsStore(url: file).save(clipboardMode: "shared")
+        }) { window in
+            let file = try #require(config)
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let card = try #require(cards.first)
+            try attachReady(card, to: window)
+            let peer = RDPClipboardTests.Peer(card.tile.id)
+            shell.attach(peer, profile: card.tile)
+            card.focusButton.performClick(nil)
+            try #require(peer.active && root.focusedGuest?() == peer.target)
+            let help = try #require(NSApp.helpMenu)
+            let item = try #require(help.item(withTitle: "Clipboard Help"))
+            help.performActionForItem(at: help.index(of: item))
+            let settings = try #require(NSApp.windows.first { $0.isVisible && $0.title == "Clipboard" })
+            defer { settings.close() }
+            #expect(root.focusedGuest?() == nil)
+            let save = try #require(buttons("Save Clipboard", in: settings).first)
+            try #require(buttons("None", in: settings).first).performClick(nil)
+            save.performClick(nil)
+            #expect(try WorkspaceSettingsStore(url: file).config.clipboard.mode == "none")
+            #expect(peer.revoked == 1 && !peer.active && card.sendClipboard.isHidden)
+            shell.pasteboard.clearContents()
+            shell.pasteboard.setString("private", forType: .string)
+            try #require(buttons("Mac → Guest", in: settings).first).performClick(nil)
+            save.performClick(nil)
+            #expect(try WorkspaceSettingsStore(url: file).config.clipboard.mode == "mac_to_guest")
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(peer.offered.isEmpty && !peer.active && !card.sendClipboard.isHidden)
+            shell.pasteboard.clearContents()
+            shell.pasteboard.setString("fresh", forType: .string)
+            for _ in 0..<80 where peer.offered.isEmpty { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(peer.texts == ["fresh"] && !peer.active)
+        }
+    }
+
     @Test func editPasteReadsOnlyTheInjectedWorkspacePasteboard() async throws {
         try await withWorkspace { window in
             let shell = try #require(window.delegate as? NativeWorkspace)

@@ -1602,8 +1602,14 @@ extension NativeWorkspace {
         }
         let help = submenu("Help")
         help.addItem(withTitle: "Sheprdr Help", action: #selector(showHelp), keyEquivalent: "").target = self
+        help.addItem(withTitle: "Clipboard Help", action: #selector(showClipboardHelp), keyEquivalent: "").target = self
         NSApp.mainMenu = main
         NSApp.helpMenu = help
+    }
+
+    @objc private func showClipboardHelp() {
+        clearInput()
+        settings.showClipboard()
     }
 
     @objc private func showHelp() {

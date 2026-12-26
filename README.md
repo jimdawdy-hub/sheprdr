@@ -123,7 +123,7 @@ Click the **Cotal Mesh** health badge to open **Mesh Inspector**. The inspector 
 
 ### Paste from the Mac
 
-The `mode` field in `[clipboard]` accepts all four v.0.0.2 settings. Existing choices survive profile edits.
+Open **Settings → Clipboard** or **Help → Clipboard Help** for sharing options and paste shortcuts. Choose a mode and click **Save Clipboard** to apply it to connected desktops. The `mode` field in `[clipboard]` accepts all four v.0.0.2 settings. Existing choices survive profile edits.
 
 | Mode | What moves |
 | --- | --- |
