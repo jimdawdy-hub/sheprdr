@@ -132,5 +132,29 @@ extension NativeWorkspaceShellTests {
             #expect(replacement?.keys.isEmpty ?? true)
         }
     }
+
+    @Test func broadcastPickerExcludesHiddenTilesAndRejectsAReconnectedRecipient() async throws {
+        try await withWorkspace { window in
+            let cards = try broadcastCards(window)
+            let peers = try cards.map { try attachReady($0, to: window) }
+            cards[1].isHidden = true
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let item = try #require(menu.item(withTitle: "Broadcast Mode…"))
+            menu.performActionForItem(at: menu.index(of: item))
+            let sheet = try #require(window.attachedSheet)
+            defer { if window.attachedSheet === sheet { window.endSheet(sheet) } }
+            #expect(buttons(cards[1].tile.label, in: sheet).isEmpty)
+            for card in [cards[0], cards[2]] {
+                try #require(buttons(card.tile.label, in: sheet).first).performClick(nil)
+            }
+            let replacement = try attachReady(cards[2], to: window, generation: 2)
+            try #require(buttons("Start Broadcast", in: sheet).first).performClick(nil)
+            for _ in 0..<100 where window.attachedSheet != nil { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(window.attachedSheet == nil)
+            #expect(buttons(Self.broadcastWarning, in: window).first?.isHidden != false)
+            #expect(try !pressKey(1, "s", in: window))
+            #expect(peers.flatMap(\.keys).isEmpty && replacement.keys.isEmpty)
+        }
+    }
 }
 #endif

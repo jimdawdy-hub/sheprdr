@@ -782,12 +782,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let window, window.attachedSheet == nil else { return }
         clearInput()
         let choices = orderedCards.compactMap { card -> (WorkspaceConfig.Tile, DesktopInputTarget)? in
-            guard card.window === window, card.video?.hasFrame == true,
-                  let session = sessions[card.tile.id], session.status == .ready else { return nil }
-            return (card.tile, session.target)
+            guard let target = sessions[card.tile.id]?.target, canBroadcast(to: target) else { return nil }
+            return (card.tile, target)
         }
         _ = BroadcastPicker(window: window, desktops: choices) { [weak self] targets in
-            guard let self, let first = targets.first else { return }
+            guard let self, let first = targets.first,
+                  targets.allSatisfy({ self.canBroadcast(to: $0) }) else { return }
             select(first.id)
             guard router.target == first else { return }
             broadcast = targets
