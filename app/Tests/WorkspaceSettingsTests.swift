@@ -4,6 +4,39 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsTests {
+    @Test @MainActor func oneRDPSetupAcceptsWindowsAndLinuxLoginsAndCustomPorts() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try WorkspaceSettingsStore(url: url)
+        let settings = WorkspaceSettingsController(store: store) { _ in }
+        settings.showVMSetup(address: "guest.example")
+        defer { settings.window.close() }
+        let root = try #require(settings.window.contentView)
+        let service = try #require(root.setupControl("Protocol", as: NSPopUpButton.self))
+        let port = try #require(root.setupControl("RDP port", as: NSTextField.self))
+        let user = try #require(root.setupControl("User name", as: NSTextField.self))
+        let save = try #require(root.findSettingsView("vm.save", type: NSButton.self))
+        #expect(service.itemTitles.count == 2 && service.itemTitles.last == "Sunshine")
+        #expect(["RDP", "Windows", "GNOME", "xrdp"].allSatisfy { service.title.contains($0) })
+        #expect(root.setupLabels.contains { $0.contains("Windows Remote Desktop") && $0.contains("Linux RDP") })
+        #expect(root.setupLabels.contains { $0.contains("GNOME") && $0.contains("Login Details") && $0.contains("port") })
+        #expect(port.stringValue == "3389" && port.toolTip?.contains("GNOME Remote Desktop") == true)
+        #expect(user.placeholderString?.contains(#"DOMAIN\user"#) == true)
+        #expect(user.placeholderString?.contains("user@domain") == true)
+        for (login, number) in [(#"EXAMPLE\user"#, 3389), ("user@example.test", 3389), ("gnome", 3390)] {
+            user.stringValue = login
+            port.stringValue = String(number)
+            save.performClick(nil)
+            let saved = try #require(try WorkspaceSettingsStore(url: url).config.tiles.last)
+            #expect(saved.kind == .rdp && saved.username == login && saved.port == number)
+        }
+        service.selectItem(at: 1)
+        service.sendAction(service.action, to: service.target)
+        #expect(root.setupLabels.contains { $0.contains("Sunshine") && $0.contains("PIN") })
+        #expect(!root.setupLabels.contains { $0.contains("GNOME") })
+        #expect(user.isHiddenOrHasHiddenAncestor && port.isHiddenOrHasHiddenAncestor)
+    }
+
     @Test @MainActor func setupPersistsFixedResolutionAndPerDesktopRetryOverrides() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

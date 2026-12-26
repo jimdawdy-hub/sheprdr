@@ -25,6 +25,7 @@ struct WorkspaceSettingsClipboardTests {
             service.sendAction(service.action, to: service.target)
             root.layoutSubtreeIfNeeded()
             #expect(window.frame.size == window.minSize)
+            #expect(service.frame.width >= service.intrinsicContentSize.width)
             #expect(scroll.hasVerticalScroller && document.frame.height > scroll.contentSize.height)
             let controls = document.setupViews.compactMap { $0 as? NSControl }.filter {
                 $0 is NSButton || ($0 as? NSTextField)?.isEditable == true
@@ -96,7 +97,7 @@ struct WorkspaceSettingsClipboardTests {
     }
 }
 
-private extension NSView {
+extension NSView {
     var setupViews: [NSView] { isHidden ? [] : [self] + subviews.flatMap(\.setupViews) }
 
     var setupLabels: [String] {

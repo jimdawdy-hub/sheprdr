@@ -10,6 +10,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
     private let name = NSTextField()
     private let host = NSTextField()
     private let service = NSPopUpButton()
+    private let serviceHint = NSTextField(wrappingLabelWithString: "")
     private let port = NSTextField()
     private let username = NSTextField()
     private let password = NSSecureTextField()
@@ -63,15 +64,18 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         host.identifier = .init("vm.address")
         host.placeholderString = "IP address or hostname"
         form.row("Address", host)
-        service.addItems(withTitles: ["RDP / xrdp", "Sunshine"])
+        service.addItems(withTitles: ["RDP (Windows, GNOME, xrdp)", "Sunshine"])
         service.target = self
         service.action = #selector(switchProtocol)
         form.row("Protocol", service)
+        form.full(serviceHint)
 
         port.widthAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
+        port.toolTip = "Use the host’s RDP port. GNOME Remote Desktop may show 3390 for Desktop Sharing."
         username.identifier = .init("vm.username")
         password.identifier = .init("vm.password")
-        username.placeholderString = "Optional"
+        username.placeholderString = #"user, DOMAIN\user or user@domain"#
+        username.toolTip = "Leave blank to enter your user name when connecting."
         password.placeholderString = "Optional, or enter when connecting"
         forgetCertificate.title = "Forget Certificate"
         forgetCertificate.target = self
@@ -108,8 +112,10 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         loginRow.alignment = .centerY
         form.full(loginRow)
         sunshineRows.append(form.row("Display system", sessionType))
-        clipboardHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        clipboardHint.textColor = .secondaryLabelColor
+        for hint in [serviceHint, clipboardHint] {
+            hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            hint.textColor = .secondaryLabelColor
+        }
         form.full(clipboardHint)
 
         let saveButton = NSButton(title: "Save Profile", target: self, action: #selector(save))
@@ -119,7 +125,6 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
             saveButton,
         ])
         form.addArrangedSubview(actions)
-        form.note("You may need additional credentials on the guest, or a Sunshine pairing PIN, when you connect.")
         form.full(status)
         for field in [host, name, port, username, application, width, height, fps, ssh, loginID, password] {
             field.delegate = self
@@ -182,6 +187,9 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         let sunshine = service.indexOfSelectedItem == 1
         rdpRows.forEach { $0.isHidden = sunshine }
         sunshineRows.forEach { $0.isHidden = !sunshine }
+        serviceHint.stringValue = sunshine
+            ? "Sunshine may ask for a pairing PIN when you connect."
+            : "Use Windows Remote Desktop or Linux RDP. On GNOME, enter the Login Details and port shown."
         // Keep a legacy login editable so removing its SSH target never leaves an invalid hidden value.
         loginRow.isHidden = !sunshine && loginID.stringValue.isEmpty
         loginLabel.stringValue = sunshine ? "Clipboard login" : "Legacy clipboard login"
