@@ -20,6 +20,22 @@ struct WorkspaceSettingsStoreTests {
         }
     }
 
+    @Test func clipboardPreferencePreservesCommentsAndRejectsConcurrentDirectionChanges() throws {
+        try withConfig { url in
+            let starter = WorkspaceSettingsStore.starter
+                .replacingOccurrences(of: "mode = \"focused\"", with: "mode = 'mac_to_guest' # direction")
+            try starter.write(to: url, atomically: true, encoding: .utf8)
+            let first = try WorkspaceSettingsStore(url: url)
+            let second = try WorkspaceSettingsStore(url: url)
+            let saved = try first.save(clipboardMode: "none")
+            #expect(saved.clipboard.mode == "none")
+            #expect(throws: WorkspaceEditError.self) { try second.save(clipboardMode: "shared") }
+            #expect(throws: (any Error).self) { try first.save(clipboardMode: "invalid") }
+            let file = try String(contentsOf: url, encoding: .utf8)
+            #expect(file == starter.replacingOccurrences(of: "'mac_to_guest'", with: "\"none\""))
+        }
+    }
+
     @Test func movingAnRDPProfileCannotTransferAConcurrentLoginOrCertificate() throws {
         try withConfig { url in
             let store = try WorkspaceSettingsStore(url: url)

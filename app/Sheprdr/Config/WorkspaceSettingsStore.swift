@@ -90,6 +90,16 @@ final class WorkspaceSettingsStore {
         }
     }
 
+    @discardableResult
+    func save(clipboardMode: String) throws -> WorkspaceConfig {
+        try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8)).clipboard.mode
+            guard current == config.clipboard.mode else { throw WorkspaceEditError.changed("Clipboard mode") }
+            return try SettingsTOML.update(source, section: .table("clipboard"),
+                before: ["mode": tomlString(current)], after: ["mode": tomlString(clipboardMode)])
+        }
+    }
+
     func saveAutoReconnect(_ enabled: Bool) throws -> WorkspaceConfig {
         try write { source in
             let current = try WorkspaceConfig.load(Data(source.utf8)).window
