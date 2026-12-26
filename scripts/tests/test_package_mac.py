@@ -10,6 +10,12 @@ bundle = Path(__file__).resolve().parents[2] / "app" / ".build" / "Sheprdr.app"
 
 
 class ReleaseBundleTests(unittest.TestCase):
+    def test_application_license_is_included(self):
+        source = Path(__file__).resolve().parents[2] / "LICENSE"
+        notice = bundle / "Contents/Resources/Licenses/Sheprdr.txt"
+        self.assertTrue(notice.is_file(), notice)
+        self.assertEqual(notice.read_bytes(), source.read_bytes())
+
     def test_nla_needs_no_external_openssl_module(self):
         # A clean Mac has no Homebrew OpenSSL provider for Windows logins.
         winpr = (bundle / "Contents/Frameworks/libwinpr3.3.dylib").read_bytes()

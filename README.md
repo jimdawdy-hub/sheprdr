@@ -220,4 +220,6 @@ The optional companion can select existing Thincast and Moonlight windows. Run `
 
 ## License
 
-Sheprdr's original source is available under the [MIT License](LICENSE). Third-party dependencies and generated Wayland protocol files retain their own licenses and notices. The Mac bundle ships dependency notices, including the [GPLv3 license for the pinned Moonlight common library](https://github.com/moonlight-stream/moonlight-common-c/blob/f900dd4767759c7b9d0e93bcea666b55c69ea62f/LICENSE.txt).
+Sheprdr's original source is available under the [MIT License](LICENSE). Third-party dependencies and generated Wayland protocol files retain their own licenses and notices. The Mac bundle ships the application and dependency notices in `Contents/Resources/Licenses`, including the [GPLv3 license for the pinned Moonlight common library](https://github.com/moonlight-stream/moonlight-common-c/blob/f900dd4767759c7b9d0e93bcea666b55c69ea62f/LICENSE.txt).
+
+The [Intel release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.1.0) includes `Sheprdr-0.1.0-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.

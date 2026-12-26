@@ -169,6 +169,7 @@ def bundle(prefix, destination, executable, helper, swift_checkout):
             target.chmod(0o755)
             assert_intel(target)
         for name, notice in [
+            ("Sheprdr", ROOT / "LICENSE"),
             ("freerdp", ROOT / "vendor/src/freerdp/LICENSE"),
             ("moonlight-common-c", ROOT / "vendor/src/moonlight-common-c/LICENSE.txt"),
             ("enet", ROOT / "vendor/src/moonlight-common-c/enet/LICENSE"),
