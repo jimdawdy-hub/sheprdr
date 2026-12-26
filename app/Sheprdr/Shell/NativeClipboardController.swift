@@ -13,7 +13,7 @@ final class NativeClipboardController {
 
     private struct Child {
         let id: UUID
-        let process: Process
+        let process: PipeProcess
         let writer: FileHandle
         let reader: DispatchSourceRead
     }
@@ -29,16 +29,20 @@ final class NativeClipboardController {
     private var delay = 1
     private var running = false
 
-    init?(config: WorkspaceConfig, profiles: [WorkspaceConfig.Tile], onStatus: @escaping (ClipboardHelperStatus) -> Void) {
+    init?(config: WorkspaceConfig, profiles: [WorkspaceConfig.Tile], executable: URL? = nil,
+          onStatus: @escaping (ClipboardHelperStatus) -> Void) {
+        guard config.clipboard.mode != "none" else { return nil }
         let configuredPeers = profiles.compactMap { tile -> Peer? in
-            guard let target = tile.sshTarget, tile.kind != .macAnchor else { return nil }
+            // RDP uses CLIPRDR even if the profile also has SSH for file transfer.
+            guard tile.kind == .moonlight, let target = tile.sshTarget else { return nil }
             return Peer(id: tile.id, target: target, kind: tile.effectiveSessionType,
                         session: tile.clipboardSession)
         }
         guard !configuredPeers.isEmpty, let local = config.tiles.first(where: { $0.kind == .macAnchor }) else { return nil }
         let env = ProcessInfo.processInfo.environment
         let packaged = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("cliphub-mac")
-        guard let executable = env["SHEPRDR_CLIPHUB_MAC"].map({ URL(fileURLWithPath: $0) }) ?? packaged else { return nil }
+        guard let executable = executable ?? env["SHEPRDR_CLIPHUB_MAC"].map({ URL(fileURLWithPath: $0) }) ?? packaged
+        else { return nil }
         var arguments = ["--mode", config.clipboard.mode, "--max-bytes", String(config.clipboard.maxBytes), "--local", local.id]
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -50,6 +54,11 @@ final class NativeClipboardController {
         self.arguments = arguments
         self.peers = Set(configuredPeers.map(\.id))
         self.onStatus = onStatus
+    }
+
+    deinit {
+        retry?.cancel()
+        if let child { Self.terminate(child) }
     }
 
     func start() {
@@ -72,9 +81,10 @@ final class NativeClipboardController {
         send(.init(kind: "focus", target: id))
     }
 
-    func sendCurrent(to id: String) {
+    func sendCurrent(to id: String, revision: Int) {
         guard peers.contains(id) else { return }
-        send(.init(kind: "send", target: id))
+        // Older helpers must reject the command instead of ignoring the revision.
+        send(.init(kind: "send_at", target: id, revision: revision))
     }
 
     private func launch() {
@@ -87,22 +97,19 @@ final class NativeClipboardController {
             unavailable()
             return
         }
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
+        let id = UUID()
+        guard let process = PipeProcess(executable: executable, arguments: arguments,
+                                        input: input.fileHandleForReading.fileDescriptor,
+                                        output: output.fileHandleForWriting.fileDescriptor, onExit: { [weak self] in
+            guard let self, self.child?.id == id else { return }
+            self.unavailable()
+        }) else {
             unavailable()
             return
         }
         try? input.fileHandleForReading.close()
         try? output.fileHandleForWriting.close()
 
-        let id = UUID()
         let fd = reader.fileDescriptor
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
         source.setEventHandler { [weak self] in
@@ -134,6 +141,7 @@ final class NativeClipboardController {
             for status in statuses.append(Data(buffer.prefix(count))) {
                 if status.state == "connected" || status.state == "focused" { delay = 1 }
                 onStatus(status)
+                guard child?.id == id else { return }
             }
         } else if count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             unavailable()
@@ -143,15 +151,21 @@ final class NativeClipboardController {
     private func retire() {
         guard let child else { return }
         self.child = nil
+        Self.terminate(child)
+    }
+
+    private nonisolated static func terminate(_ child: Child) {
         try? child.writer.close()
         child.reader.cancel()
-        if child.process.isRunning { child.process.terminate() }
+        child.process.terminate()
     }
 
     private func unavailable() {
         retire()
-        for peer in peers { onStatus(.init(target: peer, state: "helper_unavailable")) }
-        guard running, retry == nil else { return }
+        for peer in peers {
+            onStatus(.init(target: peer, state: "helper_unavailable"))
+            guard running, child == nil, retry == nil else { return }
+        }
         let interval = delay
         delay = min(delay * 2, 8)
         retry = Task { [weak self] in

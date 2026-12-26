@@ -2,18 +2,116 @@
 import CSheprdrMoonlight
 import CoreMedia
 import Foundation
+import VideoToolbox
+
+extension SheprdrMoonlightStatus {
+    var frameRevision: UInt64 { frame_revision }
+    var lastDamageTime: TimeInterval? {
+        last_damage_ns == 0 ? nil : TimeInterval(last_damage_ns) / 1_000_000_000
+    }
+}
+
+@MainActor final class MoonlightRetirement {
+    private var outstanding: [String: DispatchGroup] = [:]
+
+    final class Lifetime {
+        private let destroy: @Sendable () -> Void
+
+        fileprivate init(_ destroy: @escaping @Sendable () -> Void) { self.destroy = destroy }
+
+        deinit {
+            DispatchQueue.global(qos: .userInitiated).async(execute: destroy)
+        }
+    }
+
+    func hold(for id: String, _ destroy: @escaping @Sendable () -> Void) -> Lifetime {
+        // An in-flight screenshot can outlive disconnect() and still retain the handle.
+        let group = outstanding[id] ?? DispatchGroup()
+        outstanding[id] = group
+        group.enter()
+        return Lifetime {
+            destroy()
+            group.leave()
+            DispatchQueue.main.async {
+                if self.outstanding[id] === group, group.wait(timeout: .now()) == .success {
+                    self.outstanding[id] = nil
+                }
+            }
+        }
+    }
+
+    func wait(for id: String) async throws {
+        try Task.checkCancellation()
+        guard let group = outstanding[id] else { return }
+        // A cancelled iterator exits promptly without interrupting the native join.
+        let (stream, signal) = AsyncStream.makeStream(of: Void.self)
+        group.notify(queue: .main) { signal.finish() }
+        var iterator = stream.makeAsyncIterator()
+        _ = await iterator.next()
+        try Task.checkCancellation()
+    }
+}
+
+// Runs on the native socket reader. DesktopAudio copies the samples before
+// returning, and the handle retains the callback owner until the reader joins.
+private func playMoonlightSamples(_ context: UnsafeMutableRawPointer?, _ samples: UnsafePointer<Int16>?, _ count: Int) {
+    guard let context, let samples, count > 0 else { return }
+    let player = Unmanaged<DesktopAudio>.fromOpaque(context).takeUnretainedValue()
+    player.append(UnsafeBufferPointer(start: samples, count: count), sampleRate: 48_000, channels: 2)
+}
+
+@MainActor final class MoonlightAudio {
+    private let player: DesktopAudio
+    private let register: (SheprdrMoonlightAudio?, UnsafeMutableRawPointer?) -> Void
+    private var playing = false
+    var enabled = false { didSet { update() } }
+    var paused = false { didSet { update() } }
+
+    init(player: DesktopAudio = DesktopAudio(),
+         register: @escaping (SheprdrMoonlightAudio?, UnsafeMutableRawPointer?) -> Void) {
+        self.player = player
+        self.register = register
+    }
+
+    private func update() {
+        let active = enabled && !paused
+        guard active != playing else { return }
+        playing = active
+        player.setEnabled(active)
+        if active {
+            register(playMoonlightSamples, Unmanaged.passUnretained(player).toOpaque())
+        } else {
+            register(nil, nil)
+        }
+    }
+}
 
 @MainActor
 final class MoonlightDesktopSession: NativeDesktopSession {
-    private struct Release: @unchecked Sendable { let pointer: OpaquePointer }
+    static let retirement = MoonlightRetirement()
+
+    static func waitForRetirement(of id: String) async throws {
+        try await retirement.wait(for: id)
+    }
+
+    private struct Release: @unchecked Sendable {
+        let pointer: OpaquePointer
+        let audio: MoonlightAudio
+    }
 
     private final class Handle {
         let pointer: OpaquePointer
-        init(_ pointer: OpaquePointer) { self.pointer = pointer }
-        deinit {
-            let release = Release(pointer: pointer)
-            DispatchQueue.global(qos: .userInitiated).async {
-                sheprdr_moonlight_destroy(release.pointer)
+        let audio: MoonlightAudio
+        private let lifetime: MoonlightRetirement.Lifetime
+
+        @MainActor init(_ pointer: OpaquePointer, id: String) {
+            self.pointer = pointer
+            audio = MoonlightAudio { callback, context in
+                sheprdr_moonlight_set_audio(pointer, callback, context)
+            }
+            let release = Release(pointer: pointer, audio: audio)
+            lifetime = MoonlightDesktopSession.retirement.hold(for: id) {
+                withExtendedLifetime(release.audio) { sheprdr_moonlight_destroy(release.pointer) }
             }
         }
     }
@@ -53,23 +151,68 @@ final class MoonlightDesktopSession: NativeDesktopSession {
         }
         guard let pointer else { return nil }
         target = DesktopInputTarget(id: tile.id, generation: generation, transport: .moonlight)
-        handle = Handle(pointer)
+        handle = Handle(pointer, id: tile.id)
     }
 
+    private var streamStatus: SheprdrMoonlightStatus? {
+        handle.map { sheprdr_moonlight_status($0.pointer) }
+    }
+
+    var frameRevision: UInt64 { streamStatus?.frameRevision ?? 0 }
+    var lastDamageTime: TimeInterval? { streamStatus?.lastDamageTime }
+
     var status: NativeDesktopStatus {
-        guard let pointer = handle?.pointer else { return .disconnected }
-        let status = sheprdr_moonlight_status(pointer)
+        guard let status = streamStatus else { return .disconnected }
         switch status.phase {
         case SHEPRDR_MOONLIGHT_CONNECTING: return .connecting
         case SHEPRDR_MOONLIGHT_READY: return .ready
-        case SHEPRDR_MOONLIGHT_FAILED: return .failed("Moonlight connection ended (\(status.error_code)).")
+        case SHEPRDR_MOONLIGHT_FAILED: return Self.connectionFailure(status.error_code)
         default: return .disconnected
         }
     }
 
+    var allowsAutomaticReconnect: Bool {
+        streamStatus.map(Self.isTransient) ?? false
+    }
+
+    static func isTransient(_ status: SheprdrMoonlightStatus) -> Bool {
+        guard status.phase == SHEPRDR_MOONLIGHT_FAILED else { return false }
+        switch status.error_code {
+        case -100, -101, ETIMEDOUT, ECONNREFUSED, EHOSTUNREACH, ENETUNREACH, ECONNRESET, EPIPE: return true
+        default: return false
+        }
+    }
+
+    static func connectionFailure(_ code: Int32) -> NativeDesktopStatus {
+        switch code {
+        case 0: return .disconnected
+        case -100: return .failed("No video received. Check that UDP port 47998 can reach this Mac.")
+        case -101: return .failed("Incomplete video frames. Check network stability or lower the bitrate.")
+        case -102: return .failed("Sunshine ended the stream early. Check screen capture on the host.")
+        case -103: return .failed("The host stopped streaming protected content.")
+        case -104: return .failed("The host could not convert video. Check the resolution and HDR settings.")
+        case ETIMEDOUT: return .failed("The Sunshine connection timed out.")
+        case ECONNREFUSED: return .failed("Connection refused. Check that Sunshine is running.")
+        case EHOSTUNREACH, ENETUNREACH: return .failed("The Sunshine host is unreachable.")
+        default: return .failed("Moonlight connection ended. Open Connection Doctor to check the host.")
+        }
+    }
+
+    func setAudioEnabled(_ enabled: Bool) {
+        handle?.audio.enabled = enabled
+    }
+
     func setVideoPaused(_ paused: Bool) {
-        guard let pointer = handle?.pointer else { return }
-        sheprdr_moonlight_set_video_paused(pointer, paused)
+        guard let handle else { return }
+        handle.audio.paused = paused
+        sheprdr_moonlight_set_video_paused(handle.pointer, paused)
+    }
+
+    func captureNextFrame() async -> CGImage? {
+        guard let handle, status == .ready else { return nil }
+        let source = video
+        let image = await source.captureNextFrame { sheprdr_moonlight_request_keyframe(handle.pointer) }
+        return self.handle === handle && video === source && status == .ready ? image : nil
     }
 
     func present(in view: NativeGuestView) {
@@ -78,6 +221,7 @@ final class MoonlightDesktopSession: NativeDesktopSession {
         guard status.phase == SHEPRDR_MOONLIGHT_READY, status.width > 0, status.height > 0 else { return }
         if view.streamNeedsReset {
             view.resetStream()
+            video.cancelCapture()
             video = MoonlightPresentation()
             sheprdr_moonlight_request_keyframe(pointer)
             return
@@ -141,6 +285,10 @@ final class MoonlightDesktopSession: NativeDesktopSession {
     }
 
     func disconnect() {
+        // A screenshot can retain the handle after disconnect returns.
+        if let handle { sheprdr_moonlight_begin_stop(handle.pointer) }
+        setAudioEnabled(false)
+        video.cancelCapture()
         handle = nil
         modifiers.removeAll()
     }
@@ -151,10 +299,57 @@ final class MoonlightDesktopSession: NativeDesktopSession {
     }
 }
 
-private struct MoonlightPresentation {
+@MainActor final class MoonlightPresentation {
     private var format: CMVideoFormatDescription?
+    private var capture: AsyncStream<CGImage>.Continuation?
+    private var decoder: Task<Void, Never>?
 
-    mutating func sample(_ unit: H264AccessUnit) -> CMSampleBuffer? {
+    func cancelCapture() {
+        decoder?.cancel()
+        capture?.finish()
+    }
+
+    func captureNextFrame(timeout: Duration = .seconds(3), requestKeyframe: () -> Void) async -> CGImage? {
+        guard capture == nil, !Task.isCancelled else { return nil }
+        let (stream, sink) = AsyncStream.makeStream(of: CGImage.self)
+        capture = sink
+        let timer = Task {
+            try await Task.sleep(for: timeout)
+            sink.finish()
+        }
+        defer {
+            timer.cancel()
+            decoder?.cancel()
+            decoder = nil
+            capture = nil
+            sink.finish()
+        }
+        requestKeyframe()
+        var iterator = stream.makeAsyncIterator()
+        let image = await iterator.next()
+        return Task.isCancelled ? nil : image
+    }
+
+    // On macOS 14.0–14.3 the display renderer cannot return its pixel buffer.
+    private nonisolated static func decode(_ sample: CMSampleBuffer, into sink: AsyncStream<CGImage>.Continuation) {
+        defer { sink.finish() }
+        var decoder: VTDecompressionSession?
+        guard !Task.isCancelled, let format = sample.formatDescription,
+              VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil,
+                  imageBufferAttributes: nil, outputCallback: nil, decompressionSessionOut: &decoder) == noErr,
+              let decoder else { return }
+        defer { VTDecompressionSessionInvalidate(decoder) }
+        _ = VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: sample, flags: [], infoFlagsOut: nil) {
+            status, _, pixels, _, _ in
+            guard status == noErr, let pixels else { return }
+            var image: CGImage?
+            if VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &image) == noErr, let image {
+                sink.yield(image)
+            }
+        }
+    }
+
+    func sample(_ unit: H264AccessUnit) -> CMSampleBuffer? {
         if unit.isKeyFrame, let sps = unit.sps, let pps = unit.pps {
             format = Self.formatDescription(sps: sps, pps: pps)
         }
@@ -183,6 +378,9 @@ private struct MoonlightPresentation {
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] {
             attachments.first?[kCMSampleAttachmentKey_DisplayImmediately as String] = true
             if !unit.isKeyFrame { attachments.first?[kCMSampleAttachmentKey_NotSync as String] = true }
+        }
+        if unit.isKeyFrame, let capture, decoder == nil {
+            decoder = Task.detached(priority: .userInitiated) { Self.decode(sample, into: capture) }
         }
         return sample
     }

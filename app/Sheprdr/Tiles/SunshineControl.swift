@@ -5,7 +5,7 @@ import FoundationXML
 
 enum SunshineControlError: LocalizedError, Equatable {
     case invalidResponse, changedIdentity, notPaired, appMissing, otherAppActive
-    case identityUnavailable, connectionUnavailable, invalidPin
+    case identityUnavailable, connectionUnavailable, networkUnavailable, invalidPin
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +16,7 @@ enum SunshineControlError: LocalizedError, Equatable {
         case .otherAppActive: return "Sunshine is running a different application."
         case .identityUnavailable: return "Sheprdr could not access its Sunshine client identity."
         case .connectionUnavailable: return "Sheprdr could not connect to the configured Sunshine server."
+        case .networkUnavailable: return "Sunshine is unreachable. Check the host name, network connection and Sunshine service."
         case .invalidPin: return "Sunshine pairing did not verify the PIN."
         }
     }

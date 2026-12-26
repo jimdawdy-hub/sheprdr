@@ -1,33 +1,54 @@
 # Sheprdr
 
-Sheprdr puts your RDP and Sunshine desktops in one Intel Mac window alongside your Cotal roster. You can zoom a desktop, send it keyboard and pointer input, and share text with its clipboard. One Sunshine desktop can stream at a time.
+Sheprdr puts RDP and Sunshine desktops in one Intel Mac workspace. Switch layouts, move a desktop to another monitor, and paste text into the focused guest. Cotal is optional and off by default.
 
-**v.0.0.1** is the first private alpha. It was tested on an Intel Mac running macOS 14.8.7 with two KDE xrdp sessions and an Omarchy Sunshine session. [Release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.0.1) · [Mac acceptance](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)
+**[v.0.1.0 for Intel Mac](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.1.0)** is a prerelease for macOS 14 or later. See the [changelog](CHANGELOG.md) and [Windows and Linux setup](#connect-to-a-windows-or-linux-desktop).
+
+**Upgrading from v.0.0.2** — Keep your existing profile. All four clipboard modes still work, including disabled sharing. Check **Settings → Clipboard** before connecting. In Shared mode, connected RDP desktops can now receive new copies without SSH. New workspaces use Focused mode. Enable Cotal under **Settings → Integrations** to restore the agent roster.
 
 ## Install on the Mac
 
-You need an Intel Mac with macOS 14 or later, an Apple toolchain with Swift 6, Go 1.25 or later, Python 3.9 or later, Git, Make, CMake, pkg-config, and OpenSSL 3. Use Xcode or compatible Command Line Tools. The build detects Homebrew's `openssl@3` or uses `OPENSSL_ROOT_DIR` if set.
+Download `Sheprdr-v.0.1.0-macOS-x86_64.zip` and `SHA256SUMS` from the [release page](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.1.0). In the download directory, compare the ZIP checksum with the published value, extract the app and verify the bundle.
+
+```sh
+shasum -a 256 Sheprdr-v.0.1.0-macOS-x86_64.zip
+ditto -x -k Sheprdr-v.0.1.0-macOS-x86_64.zip Sheprdr-v.0.1.0
+codesign --verify --deep --strict Sheprdr-v.0.1.0/Sheprdr.app
+```
+
+This Intel build is ad-hoc signed and has no Apple notarization. macOS may block opening a downloaded build. You can build from source using the instructions below. Quit the previous version before opening the new app so only one copy manages the clipboard.
+
+### Build from source
+
+You need an Intel Mac with macOS 14 or later, an Apple toolchain with Swift 6, Go 1.25 or later, Python 3.9 or later, Git, Make, CMake, pkg-config, OpenSSL 3 and Opus. Use Xcode or compatible Command Line Tools. The build detects Homebrew's `openssl@3` or uses `OPENSSL_ROOT_DIR` if set. Install `opus` with Homebrew to provide `libopus.a`, its pkg-config file and the license notice.
 
 From the checkout containing the workspace changes, build and verify the bundle.
 
 ```sh
 make native-deps
+make test
 make test-native
 make package-mac
 codesign --verify --deep --strict app/.build/Sheprdr.app
 ```
 
-`make native-deps` builds the pinned FreeRDP and Moonlight dependencies. `make package-mac` produces the ad-hoc-signed Intel bundle at `app/.build/Sheprdr.app` with the Mac clipboard helper and runtime libraries.
+`make native-deps` builds the pinned FreeRDP and Moonlight dependencies. Rerun it when upgrading to pick up self-contained Windows sign-in support and the audio and display channels. `make package-mac` produces the ad-hoc-signed Intel bundle at `app/.build/Sheprdr.app` with the Mac clipboard helper, a signed Moonlight helper and the runtime libraries.
 
 ### Configure and launch
 
-On first launch, **VM Setup** opens with an empty workspace and portable defaults. Enter an IP address or hostname manually, or choose a local network or your tailnet (your Tailscale network) and click **Scan**. Choose the detected address and service, name the desktop, and select RDP/xrdp or Sunshine. **Test Connection** reports the stages it can verify. The guest can still require a login or pairing PIN. You can save an offline profile.
+On first launch, **VM Setup** opens with an empty workspace. Enter a hostname or IP address, or select a local network or Tailscale network and click **Scan**. Select a scan result to fill in the address and service. Sheprdr suggests a MagicDNS or local mDNS name when available and keeps the detected address for the connection.
+
+If you enter an address by hand, choose **RDP (Windows, GNOME, xrdp)** or **Sunshine**. **Test Connection** checks the selected service. The guest can still require a login or pairing PIN. You can save an offline profile.
 
 The first save creates `~/.config/sheprdr/config.toml`. For manual setup, copy the [portable starter](app/Sheprdr/Config/starter.toml) to that path and edit it. The [example configuration](config.example.toml) shows named RDP and Sunshine profiles, clipboard settings, and agent mappings. If you skip Setup, use **Add VM** or **Settings** in the sidebar at any time.
 
-On the first connection to a self-signed RDP desktop, click **Trust & Connect** if you recognize the address. Sheprdr remembers its certificate in the profile and reconnects automatically. If that certificate changes, Sheprdr blocks the connection. After confirming the guest was reinstalled or its certificate was replaced, use **Forget Certificate** in VM Setup, save, and reconnect. RDP passwords can be saved in macOS Keychain. Sunshine uses PIN pairing.
+For Sunshine, enter the displayed PIN on the server during first pairing. For RDP, choose **Save in Keychain** at sign-in to reuse a password.
 
-To validate an existing file, run:
+You can connect several Sunshine desktops at once. Each tile runs a separate signed Moonlight helper over a private local socket. Disconnecting one tile leaves the others running. The number of smooth streams depends on the Mac's video decoder, network capacity and the selected resolutions and frame rates.
+
+In a local test, two independent Sunshine servers each streamed a 1280×800 desktop with 60 fps requested. Keyboard input changed only the selected desktop. The second stream kept responding after the first disconnected. This short test used synthetic screens and software encoding.
+
+Check an existing configuration with the bundled executable.
 
 ```sh
 app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --check-config "$HOME/.config/sheprdr/config.toml"
@@ -35,22 +56,142 @@ app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --check-config "$HOME/.config/shep
 
 To try a separate file, run `app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --native /path/to/config.toml` from the checkout.
 
+### Connect to a Windows or Linux desktop
+
+In **VM Setup**, choose **RDP** and enter the host and port shown by the computer you want to control. You can also paste `desktop.example:3390` or `[2001:db8::1]:3390` into Quick Add or Address. This works the same way for a physical computer and a VM. No SSH account or Cotal setup is required.
+
+| Host | What to enter |
+| --- | --- |
+| [Windows Remote Desktop](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access) | Enable Remote Desktop on Windows Pro, Enterprise, Education or Server and allow the account to connect. Keep Network Level Authentication enabled. Use the account password and a user name such as `DOMAIN\alex` or `alex@example.org`. Windows Home cannot host a built-in RDP session. |
+| [GNOME Desktop Sharing](https://help.gnome.org/gnome-help/sharing-desktop.html) | Use the Login Details and port under Remote Desktop in GNOME Settings. Enable remote control to type and click. With [Remote Login](https://help.gnome.org/gnome-help/remote-login.html) also enabled, Remote Login uses 3389 and Desktop Sharing can move to another port such as 3390. |
+| [KDE Plasma](https://github.com/KDE/krdp) | Enable Remote Desktop in System Settings and use the account and port configured for that service. Use KRdp 6.4 or later with FreeRDP 3. |
+| [xrdp](https://www.xrdp.org/) on Linux | Use the RDP port and Linux login. If your server presents a graphical sign-in screen, you can leave the password blank in Sheprdr and sign in there. |
+
+For a self-signed certificate, compare the full SHA-256 fingerprint with a trusted copy from the host before choosing **Trust & Connect**. GNOME shows it under **Verify Encryption**. Sheprdr saves the fingerprint for that profile and blocks a changed certificate. After verifying a replacement independently, use **Forget Certificate** in VM Setup, save and reconnect.
+
+After a rejected login, choose **Sign In…** on the tile to try another password. To update a saved password, choose **Edit Profile**, enter the new password, check **Save password in Keychain** and click **Save Profile**. Choose **Reconnect** when you’re ready to try again.
+
+The native client supports TLS and NLA. The bundled build omits Kerberos. On disposable Debian VMs, the native client connected to xrdp, GNOME Remote Desktop 48.1 and KDE KRdp 6.7.4. All three accepted keyboard input and produced full-size screenshots. The xrdp tests also covered live resizing and two-way clipboard text.
+
+Local FreeRDP peers exercised NLA with both plain and domain-qualified user names. A Windows host and GNOME’s handoff from Remote Login to a user session still need separate checks.
+
+**KDE shows video but typing has no effect.** In a Debian VM with KRdp 6.3.5 and FreeRDP 3.15, the server interpreted key presses as releases. Update the host to a version with [KDE’s FreeRDP 3 keyboard fix](https://github.com/KDE/krdp/commit/0fcf4e51e4683d9253ad226c3d8b663651cec9e0), included in [KRdp 6.4](https://github.com/KDE/krdp/blob/v6.4.0/src/InputHandler.cpp#L186), or use xrdp.
+
 ## Use the workspace
 
-- Select **Connect** on a remote tile. For xrdp, enter the guest credentials and use **Save in Keychain** if you want the app to reuse them. For Sunshine, approve the displayed PIN on the server during first pairing. Subsequent connections use the saved identity.
-- Click the guest picture, its **Focus** button, or a mapped Cotal card to send input to that desktop. Roster cards show the last known state during an observer outage and refresh after reconnection.
-- **Remove** disconnects a viewer and frees its tile for this run. **Add Back** restores it. All saved profiles appear at the next launch.
-- **Return to Mac** minimizes Sheprdr and releases guest input. Restore the window to see the same live sessions. Click a guest or **Focus** to resume typing.
-- **View** offers fullscreen and overview/zoom. **Settings → Keybindings** edits the zoom and Return to Mac shortcuts. The defaults are **Control–Option–Shift–Z** and **Control–Option–Shift–M**. **Shift–Control–Option–Q** detaches a focused Moonlight stream.
-- The sidebar shows mesh health independently of agent activity. Explicit agent mappings take precedence. Unmapped `mac-*` agents and Spark appear in **Mac Workspace**. Other unmatched names appear in **Unassigned**.
+Select **Connect** on a tile or next to an offline host in the sidebar. Click the guest picture or **Focus** to send input to that desktop. The accent border marks the active desktop. **Return to Mac** minimizes Sheprdr and releases guest input. Restore the window and click a desktop to resume typing.
+
+### Organize hosts and workspaces
+
+- Double-click a tile title to rename it. Drag the title onto another tile to change the saved order. Connected desktops appear first, followed by connecting and offline desktops.
+- Click **Offline** below the grid to collapse or expand offline tiles. **Remove** disconnects a desktop and keeps it hidden across launches. Use **Add Back** under **Hosts** to restore the tile. The profile stays in **Settings → VM Setup**.
+- Click **+** beside **Workspaces** to save the current group and its order. The group includes collapsed offline tiles. Reuse a name to replace the group.
+- Opening a saved workspace disconnects and hides desktops outside the group. **All Hosts** restores every tile. Right-click a workspace and choose **Delete Workspace** to delete only the group.
+
+Sheprdr saves the order and hidden tiles under `[navigator]` and named groups under `[workspaces]` in `config.toml`.
+
+### Switch desktops and layouts
+
+Choose a layout in the toolbar or the **View** menu. The menu also offers full screen.
+
+| Shortcut | Action |
+| --- | --- |
+| **⌃⌘G** | **Grid** shows equal-sized tiles. |
+| **⌃⌘H** | **Hero + Filmstrip** enlarges one desktop. Scroll the thumbnail row and click another desktop to enlarge it. |
+| **⌃⌘S** | **2-Up Split** shows two desktops side by side. Right-click each tile header and choose **Pin for Split** to keep a specific pair. |
+| **⌃⌘P** | **Pop Out / Snap Back** moves the selected tile into a resizable window. Close the window to return the tile. |
+| **⌘1** through **⌘9** | Focus a desktop by position, with connected desktops first. In **Hero + Filmstrip**, the selected desktop becomes the large view. |
+| **⌘K** | Open the **Command Palette**. Type part of a desktop name or command. Use the arrow keys to select, Return to run, or Escape to close. |
+| **⌃⌥⇧Z** | Toggle **Overview / Zoom**. |
+| **⌃⌥⇧M** | **Return to Mac**. |
+| **⌃⌥⇧Q** | Disconnect the focused Moonlight stream. |
+
+Use **Settings → Keybindings** to change the default zoom and Return to Mac shortcuts. Turn off numbered shortcuts there if the guest needs **⌘1** through **⌘9**.
+
+**⌘,** opens Settings, **⌃⌘F** toggles full screen, and **⌘Q** quits Sheprdr. These shortcuts stay on the Mac during guest input and broadcast. A custom Zoom or Return to Mac binding takes precedence.
+
+On servers with RDP Display Control, **Zoom**, **Hero** and pop-out windows request the view’s pixel dimensions once the size settles. For a fixed desktop, clear **Fit resolution to zoom, Hero and pop-out windows** in VM Setup or set `dynamic_resolution = false` on the RDP tile. Reconnect to apply the change.
+
+### Listen to desktop audio
+
+New connections start muted. Click a speaker in a tile header to listen to that desktop. You can listen to several desktops at once. Hiding a desktop pauses its audio, and disconnecting clears the speaker setting.
+
+Choose **View → Audio Follows Focus** to hear only the desktop receiving keyboard input. Moving focus switches audio, and leaving the workspace silences it. This preference is saved as `follow_focus_audio` in `[window]`. The RDP server must allow audio redirection.
+
+### Broadcast to selected desktops
+
+Open **Broadcast Mode** from **View** or **⌘K**. Check the names and addresses of at least two connected desktops visible in the main window, then click **Start Broadcast**. The red banner shows the count. Each recipient has a red border.
+
+Every checked desktop receives keystrokes and explicit pastes, including passwords. Mouse input stays on one desktop. Automatic clipboard sharing pauses during broadcast. **None** still blocks pasting from the Mac.
+
+Press **Esc** or click the banner to stop. Changing focus to another desktop outside the group, losing a recipient, hiding a selected tile, minimizing the window, switching apps or putting the Mac to sleep also stops broadcasting.
+
+### Watch or copy a desktop
+
+Use **Copy Screenshot** from a connected tile’s menu, or select the desktop and use **⌘K**. Sheprdr copies a full-resolution PNG without the window frame or controls. On older macOS versions a Sunshine screenshot can take a few seconds while the next complete frame arrives.
+
+The footer shows **Active** or the time since the last visual change. Choose **Watchdog → Notify when idle (30s)** or **Notify on screen change**. Allow notifications on the Mac. Each alert fires once, and clicking it focuses the same connection. You can also use the palette to set an alert or **Toggle Watchdog** to switch between idle monitoring and off.
+
+Visual activity measures changes to the screen, so it can include a blinking cursor or miss a small update. RDP uses framebuffer damage. On macOS 14.4 and later, visible Sunshine tiles compare samples of the displayed picture. Hidden tiles and earlier systems use the timing information available in the stream.
+
+### Check a failed connection
+
+Click the stethoscope on a failed tile to open **Connection Doctor**. It checks ping, the configured RDP port (default 3389), Sunshine port 47989, and SSH port 22. It also reports the Tailscale path when available. A firewall can block ping while the service still answers. Choose **Retry** or **Edit Profile**. If a saved RDP certificate changed, verify the replacement before choosing **Forget Certificate**.
+
+**View → Auto-Reconnect** is on by default. Override it per desktop in VM Setup. After a network failure, eligible desktops retry after 2, 4, 8, 16 and then 30 seconds. **Cancel** stops retries. A one-use password requires manual sign-in. Authentication and certificate errors stop automatic attempts.
+
+After wake or a network change, Sheprdr probes previously active, eligible desktops before reconnecting. To start over manually, choose **Reconnect All** in **View** or **⌘K**. This includes offline hosts in the workspace and can prompt for credentials.
+
+### Transfer files and check a host
+
+In **VM Setup**, enter an **SSH target** such as `user@host` or an alias from your Mac’s SSH configuration. Use **Open SSH in Terminal** in the tile menu to verify the host and sign in. Background commands require a trusted host key and noninteractive authentication.
+
+- **Upload files** by dragging regular files from Finder onto a connected desktop. Confirm the SSH destination and file count. The host must support SFTP and the upload folder must already exist. The default `~/Downloads` means the Downloads folder under the SFTP session’s starting directory. Set `upload_directory` to use another folder. Progress counts completed files.
+- **Show Linux CPU, RAM and GPU usage over SSH** enables `telemetry` for that desktop. While the tile is visible, one command samples Linux CPU and memory every ten seconds and reads the first NVIDIA GPU when `nvidia-smi` is available. Hover over the badge, or over the title on narrow tiles, for details.
+- **Restart Remote Desktop Service** asks for confirmation before restarting Linux xrdp via noninteractive sudo or the Sunshine user service. Restarting a service can disconnect other users. This action does not manage Windows or GNOME services.
+- **Wake-on-LAN** sends a local network wake packet to the configured `wake_mac` address. It requires a compatible adapter on the local network and works without SSH.
+
+Give each file in a drop a distinct name. Sheprdr rejects matching filenames, including names that differ only in capitalization, before starting the transfer.
+
+Sheprdr checks each file’s identity before and after confirmation and sends a private local copy. Allow free space for the largest file. Finish editing files before dropping them. The same file can still change in place before its copy starts.
+
+Each upload uses a hidden `.sheprdr-<id>.part` file in the destination folder. Sheprdr renames it only after the transfer finishes. Replacing an existing file requires a server that supports overwriting by rename. Sheprdr requests owner-only permissions for the new file, so a replacement can change who has access. An interruption or failed rename can leave the hidden file behind.
+
+If you change the desktop address, protocol, RDP port, user or Sunshine app while connected, reconnect the tile to resume input and clipboard sharing. Renaming the tile leaves the connection and any uploads running.
+
+### Enable Cotal
+
+The `[cotal]` section is optional. Existing configurations without `enabled = true` keep the watcher off and hide the mesh and agent status.
+
+In **Settings → Integrations**, select **Enable Cotal**. Check the executable path and space, then click **Save Integrations**.
+
+Right-click a tile header and choose **Assign Agent to Tile**. Sheprdr saves exact agent names under `[cotal.agent_tiles]` and shows their status on the assigned tile. Select a mapped agent in the sidebar to focus its desktop. Unmapped `mac-*` agents and Spark appear under the Mac. Other unmatched names appear under **Unassigned**.
+
+Click the **Cotal Mesh** health badge to open **Mesh Inspector**. The inspector shows the space and last snapshot time. It explains warnings, gaps in updates, and malformed or oversized records. **Restart Watch** restarts the observer without disconnecting desktops.
 
 ### Paste from the Mac
 
+Open **Settings → Clipboard** or **Help → Clipboard Help** for sharing options and paste shortcuts. Choose a mode and click **Save Clipboard** to apply it to connected desktops. The `mode` field in `[clipboard]` accepts all four v.0.0.2 settings. Existing choices survive profile edits.
+
+| Mode | What moves |
+| --- | --- |
+| `focused` | New copies move between the Mac and the focused desktop. This is the default for new profiles. |
+| `shared` | New copies reach every connected clipboard peer. Only choose this when all desktops may receive the same content. |
+| `mac_to_guest` | New Mac copies reach every connected peer. Guest copies stay on the guest. |
+| `none` | Sheprdr stops automatic sharing, manual clipboard pushes and Mac-to-guest paste. Guest-local copy and paste still work. |
+
 Copy plain text, click the connected desktop or its **Focus** button, then press **Command–V** or choose **Edit → Paste**. You can copy before selecting the desktop. This works with the default profile and requires no SSH setup. In an RDP terminal that uses Control–Shift–V, press **Command–Shift–V**. Use the guest’s own paste shortcut to paste its existing clipboard.
 
-RDP uses its clipboard channel for this action and needs clipboard redirection enabled on the server. Sunshine receives the text through Moonlight’s text input. The workspace clipboard byte limit applies to both.
+Sheprdr skips file URLs and Mac clipboard items marked concealed or transient during automatic sharing on both protocols. An explicit paste or clipboard push can still send marked text. Only use it on a trusted desktop.
 
-### Enable automatic or two-way clipboard sharing
+If the Mac clipboard changes before the Sunshine helper handles a push, the push fails. Copy the intended text and click the clipboard icon again. Sheprdr ignores an identical reply from the destination to keep a targeted paste from spreading to other desktops. A deliberate repeat of the same text can also be ignored until you copy something different.
+
+Enable clipboard redirection on the RDP server for two-way text and image copies. The Mac uses PNG or TIFF. RDP uses PNG or uncompressed 24-bit or 32-bit Windows bitmaps. Images are limited to 8,192 pixels per side, 16 megapixels and 64 MiB per transfer. The workspace byte limit applies to text.
+
+Sunshine receives manually pasted text through Moonlight. For automatic two-way text sharing on Sunshine, set up the SSH helper below.
+After changing the SSH target, clipboard login or display system, reconnect before sharing the clipboard with that destination.
+
+### Enable Sunshine clipboard sharing
 
 Build the helper on a compatible Linux amd64 system with Go, a C compiler, pkg-config, and X11, XFixes, and Wayland client development files. Install it under the SSH user's home directory on each participating guest.
 
@@ -59,7 +200,7 @@ make package-linux
 install -Dm755 cliphub/bin/cliphub-linux "$HOME/.local/bin/cliphub-linux"
 ```
 
-In a terminal **inside the graphical login you want to share**, note `XDG_SESSION_ID`, then run the owner. Keep the owner running while sharing. Use `x11` in a KDE xrdp login and `wayland` in the Omarchy login. The Wayland owner requires `ext-data-control-v1` and one seat.
+In a terminal **inside the graphical login you want to share**, note `XDG_SESSION_ID`, then run the owner. Keep the owner running while sharing. Use `x11` for an X11 login and `wayland` for a Wayland login. The Wayland owner requires `ext-data-control-v1` and one seat.
 
 ```sh
 printf '%s\n' "$XDG_SESSION_ID"
@@ -69,17 +210,15 @@ printf '%s\n' "$XDG_SESSION_ID"
 
 Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the host or SSH alias configured on the Mac. The app uses the Mac's SSH identities and known-host verification. If you omit the login ID, the relay requires exactly one matching live owner.
 
-- `focused` shares newly copied text between the Mac and the focused guest.
-- **Send current Mac text** sends a copy made before selecting the guest.
-- `shared` passes new text among all configured clipboard peers. Choose this explicitly in `[clipboard]`.
+- To send text copied before you selected the guest, click the clipboard icon in the tile header.
 - Clipboard transfers support UTF-8 plain text up to the configured `max_bytes` limit of at most 1 MiB.
 
 ## Known issues and limits
 
-- This alpha targets Intel macOS. The acceptance run covered macOS 14.8.7. Sleep and wake remain untested.
+- This alpha targets Intel macOS. The earlier acceptance run covered macOS 14.8.7. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
 - A saved Sunshine identity may prompt for Keychain access. If the stream times out while the prompt is open, approve it in the foreground and reconnect.
-- Automatic or two-way clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
-- One Moonlight stream can run at a time. Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
+- Sunshine clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
+- Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
 - The optional Thincast companion can miss the first keystroke after VM100 reconnects. Click inside the guest terminal first when using that companion. The native xrdp route passed the reconnect check. [Companion findings](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7254012154)
 - The native and stock benchmarks used different window sizes. The runs record CPU and frame behavior under those conditions. [Benchmark results](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)
 
@@ -87,7 +226,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 
 Run `make test` for the shared tests and `make test-native` on the Intel Mac for the native bridge and app suites. For a disposable Wayland test compositor, set `SHEPRDR_WAYLAND_TEST_DISPLAY` to its absolute socket path under `/tmp` and have `wl-copy` and `wl-paste` available.
 
-On the Intel test Mac, standalone Command Line Tools required a SwiftPM overlay for Swift Testing. The [build record](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7264869281) shows that setup and the verification commands. [Architecture and test plan](ARCHITECTURE.md)
+Run the native suite in an unlocked graphical session so macOS can enter and leave full screen. On the Intel test Mac, standalone Command Line Tools required a SwiftPM overlay for Swift Testing. The [build record](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7264869281) shows that setup and the verification commands. [Original implementation handoff and test plan](https://github.com/jimdawdy-hub/sheprdr/blob/v.0.1.0/ARCHITECTURE.md)
 
 Set `SHEPRDR_FRAME_STATS=1` before launching from a terminal to emit opt-in JSON frame samples to stderr. Use counter differences within the same connection generation and Moonlight renderer epoch. RDP reports drawn and coalesced framebuffer revisions. Moonlight reports submissions and sequence gaps, plus AVFoundation presentation and drop counters on macOS 14.4 or later.
 
@@ -95,4 +234,6 @@ The optional companion can select existing Thincast and Moonlight windows. Run `
 
 ## License
 
-Sheprdr's original source is available under the [MIT License](LICENSE). Third-party dependencies and generated Wayland protocol files retain their own licenses and notices. The Mac bundle ships dependency notices, including the [GPLv3 license for the pinned Moonlight common library](https://github.com/moonlight-stream/moonlight-common-c/blob/f900dd4767759c7b9d0e93bcea666b55c69ea62f/LICENSE.txt).
+Sheprdr's original source is available under the [MIT License](LICENSE). Third-party dependencies and generated Wayland protocol files retain their own licenses and notices. The Mac bundle ships the application and dependency notices in `Contents/Resources/Licenses`, including the [GPLv3 license for the pinned Moonlight common library](https://github.com/moonlight-stream/moonlight-common-c/blob/f900dd4767759c7b9d0e93bcea666b55c69ea62f/LICENSE.txt).
+
+The [Intel release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.1.0) includes `Sheprdr-0.1.0-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.

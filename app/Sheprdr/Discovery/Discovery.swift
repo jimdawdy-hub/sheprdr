@@ -16,7 +16,7 @@ enum DiscoveryService: String, Equatable, Sendable {
 struct DiscoveryCandidate: Equatable, Identifiable, Sendable {
     var id: String { address }
     let address: String
-    let name: String?
+    var name: String?
     let rdpSecurityAccepted: Bool?
     let sunshineDetected: Bool
 
@@ -70,23 +70,27 @@ enum DesktopDiscovery {
             var pending = targets.makeIterator()
             for target in targets.prefix(32) {
                 _ = pending.next()
-                group.addTask { try await scanTarget(target) }
+                group.addTask { try await scanTarget(target, scope: scope) }
             }
             var candidates: [DiscoveryCandidate] = []
             while let result = try await group.next() {
                 try Task.checkCancellation()
                 if let result { candidates.append(result) }
                 if let target = pending.next() {
-                    group.addTask { try await scanTarget(target) }
+                    group.addTask { try await scanTarget(target, scope: scope) }
                 }
             }
             return candidates.sorted { $0.address.compare($1.address, options: .numeric) == .orderedAscending }
         }
     }
 
-    private static func scanTarget(_ target: DiscoveryTarget) async throws -> DiscoveryCandidate? {
-        let candidate = try await probe(target, rdpPort: 3389, sunshinePort: 47989, timeout: 1.25)
-        return candidate.services.isEmpty ? nil : candidate
+    private static func scanTarget(_ target: DiscoveryTarget, scope: DiscoveryScope) async throws -> DiscoveryCandidate? {
+        var candidate = try await probe(target, rdpPort: 3389, sunshinePort: 47989, timeout: 1.25)
+        guard !candidate.services.isEmpty else { return nil }
+        if case let .local(network) = scope {
+            candidate.name = await DiscoveryLocalName.lookup(candidate.address, interface: network.interface)
+        }
+        return candidate
     }
 
     static func test(address: String, rdpPort: Int = 3389, sunshinePort: UInt16 = 47989) async throws -> DiscoveryCandidate {

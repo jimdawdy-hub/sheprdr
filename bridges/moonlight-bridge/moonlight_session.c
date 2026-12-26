@@ -1,23 +1,39 @@
 #define _POSIX_C_SOURCE 200809L
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
 #include "sheprdr_moonlight.h"
+#include "moonlight_ipc.h"
 
 #include <Limelight.h>
+#include <errno.h>
 #include <openssl/crypto.h>
+#include <opus.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
 
 enum {
     frames_capacity = 24,
+    audio_capacity = 12,
     max_frame_bytes = 8 * 1024 * 1024,
     max_queue_bytes = 16 * 1024 * 1024,
 };
+
+typedef struct {
+    uint32_t size;
+    int16_t samples[ML_AUDIO_FRAMES * ML_AUDIO_CHANNELS];
+} AudioBlock;
 
 struct SheprdrMoonlightFrame {
     uint64_t generation;
     size_t length;
     uint32_t sequence;
+    bool keyframe;
     uint8_t bytes[];
 };
 
@@ -26,17 +42,34 @@ struct SheprdrMoonlightSession {
     pthread_cond_t changed;
     pthread_t worker;
     bool worker_created, stopping, finished, terminated, needs_keyframe, video_paused;
+    bool reports_latency;
+    const int *channel;
     uint64_t generation;
     SERVER_INFORMATION server;
     STREAM_CONFIGURATION config;
     SheprdrMoonlightStatus status;
     SheprdrMoonlightFrame *frames[frames_capacity];
     size_t next, frames_count, queued_bytes;
+    bool audio_enabled;
+    uint32_t audio_epoch;
+    int audio_frames;
+    OpusDecoder *decoder;
+    AudioBlock audio[audio_capacity];
+    size_t audio_head, audio_count;
 };
 
-// moonlight-common-c keeps its stream in process globals. Its callbacks do
-// not all take a context. Ownership lasts until LiStopConnection returns.
+// moonlight-common-c keeps its stream in process globals. LiStopConnection
+// joins video workers, but the context-free AsyncTerm callback is detached.
 static _Atomic(SheprdrMoonlightSession *) active_stream;
+static pthread_mutex_t termination_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// Never hold stream->lock here. AsyncTerm takes termination_lock first and
+// may still be waiting for stream->lock after loading the active pointer.
+static void retire_stream(void) {
+    pthread_mutex_lock(&termination_lock);
+    atomic_store(&active_stream, NULL);
+    pthread_mutex_unlock(&termination_lock);
+}
 
 const char *sheprdr_moonlight_launch_parameters(void) {
     return LiGetLaunchUrlQueryParameters();
@@ -50,6 +83,49 @@ static void discard_frames(SheprdrMoonlightSession *stream) {
     }
     stream->queued_bytes = 0;
     stream->needs_keyframe = true;
+}
+
+static void discard_audio(SheprdrMoonlightSession *stream) {
+    if (stream->decoder) opus_decoder_destroy(stream->decoder);
+    stream->decoder = NULL;
+    stream->audio_count = 0;
+}
+
+static int audio_setup(int configuration, POPUS_MULTISTREAM_CONFIGURATION opus, void *context, int flags) {
+    (void)flags;
+    // Unsupported audio must not prevent an otherwise valid video connection.
+    if (!opus || configuration != AUDIO_CONFIGURATION_STEREO || opus->sampleRate != 48000 ||
+        opus->channelCount != ML_AUDIO_CHANNELS || opus->streams != 1 || opus->coupledStreams != 1 ||
+        opus->samplesPerFrame <= 0 || opus->samplesPerFrame > ML_AUDIO_FRAMES) return 0;
+    SheprdrMoonlightSession *stream = context;
+    pthread_mutex_lock(&stream->lock);
+    stream->audio_frames = opus->samplesPerFrame;
+    pthread_mutex_unlock(&stream->lock);
+    return 0;
+}
+
+static void audio_sample(char *data, int length) {
+    SheprdrMoonlightSession *stream = atomic_load(&active_stream);
+    if (!stream || length < 0 || (length && !data)) return;
+    pthread_mutex_lock(&stream->lock);
+    if (stream->stopping || stream->terminated || stream->video_paused ||
+        !stream->audio_enabled || !stream->audio_frames) goto done;
+    if (!stream->decoder) stream->decoder = opus_decoder_create(48000, ML_AUDIO_CHANNELS, NULL);
+    if (!stream->decoder) goto done;
+    // Keep only recent PCM when video backpressure delays the socket writer.
+    if (stream->audio_count == audio_capacity) {
+        stream->audio_head = (stream->audio_head + 1) % audio_capacity;
+        stream->audio_count--;
+    }
+    AudioBlock *block = &stream->audio[(stream->audio_head + stream->audio_count) % audio_capacity];
+    int frames = opus_decode(stream->decoder, (const uint8_t *)data, length, block->samples, stream->audio_frames, 0);
+    if (frames > 0) {
+        block->size = (uint32_t)frames * ML_AUDIO_CHANNELS * sizeof(int16_t);
+        stream->audio_count++;
+        pthread_cond_signal(&stream->changed);
+    }
+done:
+    pthread_mutex_unlock(&stream->lock);
 }
 
 static int video_setup(int format, int width, int height, int rate, void *context, int flags) {
@@ -72,6 +148,7 @@ static SheprdrMoonlightFrame *copy_decode_unit(PDECODE_UNIT unit, uint64_t gener
     frame->generation = generation;
     frame->length = length;
     frame->sequence = (uint32_t)unit->frameNumber;
+    frame->keyframe = unit->frameType == FRAME_TYPE_IDR;
     size_t offset = 0;
     for (PLENTRY entry = unit->bufferList; entry != NULL; entry = entry->next) {
         if (entry->data == NULL || entry->length <= 0 || (size_t)entry->length > length - offset) {
@@ -92,7 +169,25 @@ static int video_frame(PDECODE_UNIT unit) {
     SheprdrMoonlightSession *stream = atomic_load(&active_stream);
     if (stream == NULL) return DR_OK;
     pthread_mutex_lock(&stream->lock);
-    if (stream->stopping || stream->terminated || stream->video_paused) {
+    if (stream->stopping || stream->terminated) {
+        pthread_mutex_unlock(&stream->lock);
+        return DR_OK;
+    }
+    stream->status.frame_revision++;
+    if (stream->channel) pthread_cond_signal(&stream->changed);
+    // Hosts that report processing latency mark repeated frames with zero.
+    if (unit->frameHostProcessingLatency != 0) stream->reports_latency = true;
+    if (!stream->reports_latency || unit->frameHostProcessingLatency != 0) {
+#ifdef __APPLE__
+        stream->status.last_damage_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+            stream->status.last_damage_ns = (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+        }
+#endif
+    }
+    if (stream->video_paused) {
         pthread_mutex_unlock(&stream->lock);
         return DR_OK;
     }
@@ -125,13 +220,70 @@ static void stage_starting(int stage) {
 }
 
 static void connection_terminated(int error) {
+    pthread_mutex_lock(&termination_lock);
     SheprdrMoonlightSession *stream = atomic_load(&active_stream);
-    pthread_mutex_lock(&stream->lock);
-    stream->terminated = true;
-    stream->status.error_code = error;
-    discard_frames(stream);
-    pthread_cond_signal(&stream->changed);
-    pthread_mutex_unlock(&stream->lock);
+    if (stream != NULL) {
+        pthread_mutex_lock(&stream->lock);
+        if (!stream->stopping && !stream->terminated &&
+            (stream->status.phase == SHEPRDR_MOONLIGHT_CONNECTING || stream->status.phase == SHEPRDR_MOONLIGHT_READY)) {
+            stream->terminated = true;
+            stream->status.error_code = error;
+            discard_frames(stream);
+            pthread_cond_signal(&stream->changed);
+        }
+        pthread_mutex_unlock(&stream->lock);
+    }
+    pthread_mutex_unlock(&termination_lock);
+}
+
+static SheprdrMoonlightFrame *pop_frame(SheprdrMoonlightSession *stream) {
+    if (!stream->frames_count) return NULL;
+    SheprdrMoonlightFrame *frame = stream->frames[stream->next];
+    stream->next = (stream->next + 1) % frames_capacity;
+    stream->frames_count--;
+    stream->queued_bytes -= frame->length;
+    return frame;
+}
+
+// The worker is the sole socket writer. Never hold the callback lock while
+// sending a large access unit or the control reader could not stop a session.
+static bool send_updates(SheprdrMoonlightSession *stream) {
+    bool announced = false;
+    uint64_t revision = 0;
+    while (!stream->stopping && !stream->terminated) {
+        bool update = !announced || revision != stream->status.frame_revision;
+        if (!stream->channel || (!update && !stream->frames_count && !stream->audio_count)) {
+            pthread_cond_wait(&stream->changed, &stream->lock);
+            continue;
+        }
+        const int fd = *stream->channel;
+        const SheprdrMoonlightStatus status = stream->status;
+        SheprdrMoonlightFrame *frame = pop_frame(stream);
+        const uint32_t epoch = stream->audio_epoch;
+        AudioBlock pcm;
+        pcm.size = 0;
+        if (stream->audio_count) {
+            pcm = stream->audio[stream->audio_head];
+            stream->audio_head = (stream->audio_head + 1) % audio_capacity;
+            stream->audio_count--;
+        }
+        pthread_mutex_unlock(&stream->lock);
+        bool sent = !update || ml_send(fd, (MlHeader){ML_STATUS, sizeof(status)}, &status);
+        if (pcm.size) sent = sent && ml_send(fd, (MlHeader){ML_PCM, pcm.size, epoch}, pcm.samples);
+        if (frame) {
+            MlHeader header = {ML_VIDEO, (uint32_t)frame->length, frame->sequence, frame->keyframe};
+            sent = sent && ml_send(fd, header, frame->bytes);
+            free(frame);
+        }
+        pthread_mutex_lock(&stream->lock);
+        announced = true;
+        revision = status.frame_revision;
+        if (!sent) {
+            stream->stopping = true;
+            return false;
+        }
+    }
+    return true;
 }
 
 static void *stream_worker(void *context) {
@@ -144,31 +296,47 @@ static void *stream_worker(void *context) {
     LiInitializeVideoCallbacks(&decoder);
     decoder.setup = video_setup;
     decoder.submitDecodeUnit = video_frame;
+    AUDIO_RENDERER_CALLBACKS audio;
+    LiInitializeAudioCallbacks(&audio);
+    audio.init = audio_setup;
+    audio.decodeAndPlaySample = audio_sample;
 
     pthread_mutex_lock(&stream->lock);
     const bool start = !stream->stopping;
     pthread_mutex_unlock(&stream->lock);
     const int result = start ? LiStartConnection(&stream->server, &stream->config, &listener, &decoder,
-                                                 NULL, stream, 0, NULL, 0) : -1;
+                                                 &audio, stream, 0, stream, 0) : -1;
     pthread_mutex_lock(&stream->lock);
+    bool channel_intact = true;
     if (result == 0) {
         stream->status.phase = SHEPRDR_MOONLIGHT_READY;
-        while (!stream->stopping && !stream->terminated) {
-            pthread_cond_wait(&stream->changed, &stream->lock);
-        }
+        channel_intact = send_updates(stream);
+        // ENet reports an unexpected disconnect as -1. The same value from
+        // LiStartConnection can instead mean a permanent setup error.
+        if (stream->terminated && stream->status.error_code == -1) stream->status.error_code = ECONNRESET;
     } else {
         stream->status.error_code = result;
     }
     stream->status.phase = stream->stopping || (stream->terminated && stream->status.error_code == 0)
         ? SHEPRDR_MOONLIGHT_STOPPED : SHEPRDR_MOONLIGHT_FAILED;
     discard_frames(stream);
+    const SheprdrMoonlightStatus final = stream->status;
     pthread_mutex_unlock(&stream->lock);
+    if (stream->channel) {
+        // The app's input writer can be ahead of its status reader. Keep
+        // consuming input until the reader observes the real host result,
+        // otherwise EPIPE can turn a permanent rejection into a retry.
+        // A timeout may have left a partial header or payload. Only EOF
+        // can safely signal failure to the app on a truncated stream.
+        bool delivered = channel_intact && ml_send(*stream->channel, (MlHeader){ML_STATUS, sizeof(final)}, &final);
+        shutdown(*stream->channel, delivered ? SHUT_WR : SHUT_RDWR);
+    }
     if (result == 0) LiStopConnection();
 
     pthread_mutex_lock(&stream->lock);
     stream->finished = true;
-    atomic_store(&active_stream, NULL);
     pthread_mutex_unlock(&stream->lock);
+    retire_stream();
     return NULL;
 }
 
@@ -199,7 +367,7 @@ static bool setup_stream(SheprdrMoonlightSession *stream, const SheprdrMoonlight
     return true;
 }
 
-SheprdrMoonlightSession *sheprdr_moonlight_start(const SheprdrMoonlightOptions *options) {
+static SheprdrMoonlightSession *start_stream(const SheprdrMoonlightOptions *options, const int *channel) {
     if (options == NULL || options->host == NULL || options->host[0] == '\0' ||
         options->app_version == NULL || options->rtsp_url == NULL || options->key == NULL || options->iv == NULL ||
         options->generation == 0 || options->width < 1 || options->width > 8192 ||
@@ -219,6 +387,7 @@ SheprdrMoonlightSession *sheprdr_moonlight_start(const SheprdrMoonlightOptions *
         return NULL;
     }
     stream->generation = options->generation;
+    stream->channel = channel;
     stream->needs_keyframe = true;
     stream->status.phase = SHEPRDR_MOONLIGHT_CONNECTING;
     if (!setup_stream(stream, options)) {
@@ -231,12 +400,16 @@ SheprdrMoonlightSession *sheprdr_moonlight_start(const SheprdrMoonlightOptions *
         return NULL;
     }
     if (pthread_create(&stream->worker, NULL, stream_worker, stream) != 0) {
-        atomic_store(&active_stream, NULL);
+        retire_stream();
         sheprdr_moonlight_destroy(stream);
         return NULL;
     }
     stream->worker_created = true;
     return stream;
+}
+
+SheprdrMoonlightSession *sheprdr_moonlight_start(const SheprdrMoonlightOptions *options) {
+    return start_stream(options, NULL);
 }
 
 void sheprdr_moonlight_stop(SheprdrMoonlightSession *stream) {
@@ -258,6 +431,7 @@ void sheprdr_moonlight_stop(SheprdrMoonlightSession *stream) {
 void sheprdr_moonlight_destroy(SheprdrMoonlightSession *stream) {
     if (stream == NULL) return;
     sheprdr_moonlight_stop(stream);
+    discard_audio(stream);
     free((void *)stream->server.address);
     free((void *)stream->server.serverInfoAppVersion);
     free((void *)stream->server.serverInfoGfeVersion);
@@ -279,10 +453,7 @@ SheprdrMoonlightFrame *sheprdr_moonlight_take_frame(SheprdrMoonlightSession *str
     pthread_mutex_lock(&stream->lock);
     SheprdrMoonlightFrame *frame = NULL;
     if (stream->status.phase == SHEPRDR_MOONLIGHT_READY && !stream->stopping && stream->frames_count != 0) {
-        frame = stream->frames[stream->next];
-        stream->next = (stream->next + 1) % frames_capacity;
-        stream->frames_count--;
-        stream->queued_bytes -= frame->length;
+        frame = pop_frame(stream);
     }
     pthread_mutex_unlock(&stream->lock);
     return frame;
@@ -302,7 +473,10 @@ void sheprdr_moonlight_set_video_paused(SheprdrMoonlightSession *stream, bool pa
     pthread_mutex_lock(&stream->lock);
     if (can_send(stream) && stream->video_paused != paused) {
         stream->video_paused = paused;
-        if (paused) discard_frames(stream);
+        if (paused) {
+            discard_frames(stream);
+            discard_audio(stream);
+        }
         else LiRequestIdrFrame();
     }
     pthread_mutex_unlock(&stream->lock);
@@ -352,9 +526,67 @@ bool sheprdr_moonlight_button(SheprdrMoonlightSession *stream, uint8_t button, b
 
 bool sheprdr_moonlight_scroll(SheprdrMoonlightSession *stream, int16_t vertical, int16_t horizontal) {
     pthread_mutex_lock(&stream->lock);
-    const bool sent = can_send(stream) &&
-        (vertical == 0 || LiSendHighResScrollEvent(vertical) == 0) &&
-        (horizontal == 0 || LiSendHighResHScrollEvent(horizontal) == 0);
+    bool sent = can_send(stream) && (vertical == 0 || LiSendHighResScrollEvent(vertical) == 0);
+    if (sent && horizontal != 0) {
+        // Horizontal scrolling is an optional Sunshine extension.
+        const int result = LiSendHighResHScrollEvent(horizontal);
+        sent = result == 0 || result == LI_ERR_UNSUPPORTED;
+    }
     pthread_mutex_unlock(&stream->lock);
     return sent;
+}
+
+static bool handle_control(int fd, SheprdrMoonlightSession *stream, MlHeader h) {
+    switch (h.kind) {
+    case ML_KEY: return sheprdr_moonlight_key(stream, (uint16_t)h.value, h.flags & 0x100, (uint8_t)h.flags);
+    case ML_TEXT: {
+        char *text = OPENSSL_malloc(h.size);
+        if (!text) return false;
+        bool sent = ml_read_body(fd, text, h.size) && sheprdr_moonlight_text(stream, text, h.size);
+        OPENSSL_clear_free(text, h.size);
+        return sent;
+    }
+    case ML_POINTER: return sheprdr_moonlight_pointer(stream, (uint16_t)h.value, (uint16_t)h.flags);
+    case ML_BUTTON: return sheprdr_moonlight_button(stream, (uint8_t)h.value, h.flags);
+    case ML_SCROLL: return sheprdr_moonlight_scroll(stream, (int16_t)h.value, (int16_t)h.flags);
+    case ML_PAUSE: sheprdr_moonlight_set_video_paused(stream, h.value); return true;
+    case ML_AUDIO:
+        pthread_mutex_lock(&stream->lock);
+        discard_audio(stream);
+        stream->audio_enabled = h.value;
+        stream->audio_epoch = h.flags;
+        pthread_mutex_unlock(&stream->lock);
+        return true;
+    case ML_KEYFRAME: sheprdr_moonlight_request_keyframe(stream); return true;
+    default: return false;
+    }
+}
+
+int ml_serve(int fd, unsigned teardown_seconds) {
+    MlHeader header;
+    MlStart start;
+    SheprdrMoonlightOptions options;
+    SheprdrMoonlightSession *stream = NULL;
+    if (ml_read_header(fd, &header) && header.kind == ML_START &&
+        ml_read_body(fd, &start, sizeof(start)) && ml_unpack_start(&start, &options)) {
+        stream = start_stream(&options, &fd);
+    }
+    OPENSSL_cleanse(&start, sizeof(start));
+    if (!stream) return 1;
+
+    while (ml_read_header(fd, &header)) {
+        if (handle_control(fd, stream, header)) continue;
+        pthread_mutex_lock(&stream->lock);
+        bool ending = stream->terminated || stream->status.phase == SHEPRDR_MOONLIGHT_FAILED ||
+                      stream->status.phase == SHEPRDR_MOONLIGHT_STOPPED;
+        pthread_mutex_unlock(&stream->lock);
+        if (!ending) break;
+    }
+    shutdown(fd, SHUT_RDWR);
+    // The app can exit before its background reaper runs. A stalled native
+    // join must not leave an orphan when EOF is all we have left.
+    if (teardown_seconds) alarm(teardown_seconds);
+    sheprdr_moonlight_destroy(stream);
+    if (teardown_seconds) alarm(0);
+    return 0;
 }

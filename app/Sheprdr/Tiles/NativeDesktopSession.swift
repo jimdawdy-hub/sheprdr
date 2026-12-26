@@ -41,11 +41,26 @@ enum NativeDesktopStatus: Equatable {
 protocol NativeDesktopSession: AnyObject {
     var target: DesktopInputTarget { get }
     var status: NativeDesktopStatus { get }
+    var frameRevision: UInt64 { get }
+    var lastDamageTime: TimeInterval? { get }
+    func requestResize(width: Int, height: Int)
+    func setAudioEnabled(_ enabled: Bool)
+    var loginForTrustRetry: (username: String?, password: String?)? { get }
+    var allowsAutomaticReconnect: Bool { get }
     func present(in view: NativeGuestView)
     func paste(_ text: GuestPasteText, terminal: Bool) async throws
     func key(_ code: UInt16, down: Bool, repeated: Bool)
     func pointer(_ event: GuestPointerEvent)
     func synchronizeKeys(capsLock: Bool)
     func disconnect()
+}
+
+extension NativeDesktopSession {
+    var frameRevision: UInt64 { 0 }
+    var lastDamageTime: TimeInterval? { nil }
+    func requestResize(width: Int, height: Int) {}
+    func setAudioEnabled(_ enabled: Bool) {}
+    var loginForTrustRetry: (username: String?, password: String?)? { nil }
+    var allowsAutomaticReconnect: Bool { false }
 }
 #endif

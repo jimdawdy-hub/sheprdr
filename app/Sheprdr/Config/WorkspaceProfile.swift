@@ -2,6 +2,8 @@ import Foundation
 
 /// Editable connection settings. Credentials are handled separately by Keychain.
 struct WorkspaceProfile {
+    static let defaultUploadDirectory = "~/Downloads"
+
     let id: String
     let original: WorkspaceConfig.Tile?
     var label: String
@@ -15,8 +17,13 @@ struct WorkspaceProfile {
     var username = ""
     var certificateSHA256 = ""
     var sshTarget = ""
+    var telemetry = false
+    var uploadDirectory = defaultUploadDirectory
+    var wakeMAC = ""
     var clipboardSession = ""
     var sessionType: String?
+    var dynamicResolution: Bool?
+    var autoReconnect: Bool?
 
     init(host: String = "", kind: WorkspaceConfig.Kind = .rdp) {
         id = UUID().uuidString.lowercased()
@@ -42,8 +49,13 @@ struct WorkspaceProfile {
         username = tile.username ?? ""
         certificateSHA256 = tile.certificateSHA256 ?? ""
         sshTarget = tile.sshTarget ?? ""
+        telemetry = tile.telemetry ?? false
+        uploadDirectory = tile.uploadDirectory ?? Self.defaultUploadDirectory
+        wakeMAC = tile.wakeMAC ?? ""
         clipboardSession = tile.clipboardSession ?? ""
         sessionType = tile.sessionType
+        dynamicResolution = tile.dynamicResolution
+        autoReconnect = tile.autoReconnect
     }
 
     /// Only fields owned by the editor. The source document retains other keys and comments.
@@ -53,8 +65,14 @@ struct WorkspaceProfile {
             "host": tomlString(host), "width": String(width), "height": String(height),
         ]
         var optional = ["ssh_target": sshTarget, "clipboard_session": clipboardSession,
-                        "session_type": sessionType ?? ""]
+                        "session_type": sessionType ?? "", "wake_mac": wakeMAC]
+        if telemetry || original?.telemetry != nil { result["telemetry"] = String(telemetry) }
+        if uploadDirectory != Self.defaultUploadDirectory || original?.uploadDirectory != nil {
+            optional["upload_directory"] = uploadDirectory
+        }
+        result["auto_reconnect"] = autoReconnect.map(String.init)
         if kind == .rdp {
+            result["dynamic_resolution"] = dynamicResolution.map(String.init)
             result["port"] = String(port)
             optional["username"] = username
             optional["certificate_sha256"] = certificateSHA256

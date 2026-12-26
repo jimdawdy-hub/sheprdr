@@ -54,7 +54,7 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 		return nil
 	})
 	if flags.Parse(args) != nil || flags.NArg() != 0 || !clipboard.ValidOrigin(*local) ||
-		(*mode != string(clipboard.Focused) && *mode != string(clipboard.Shared)) ||
+		!slices.Contains([]clipboard.Mode{clipboard.Focused, clipboard.Shared, clipboard.MacToGuest}, clipboard.Mode(*mode)) ||
 		len(peers) == 0 || len(peers) > 32 {
 		return errors.New("invalid clipboard helper configuration")
 	}
@@ -98,7 +98,7 @@ func readCommands(ctx context.Context, cancel context.CancelFunc, input io.Reade
 		var next host.Command
 		if json.Unmarshal(scanner.Bytes(), &next) != nil ||
 			(!slices.Contains(ids, next.Target) && next != (host.Command{Kind: "focus"})) ||
-			(next.Kind != "focus" && next.Kind != "send") {
+			(next.Kind != "focus" && (next.Kind != "send_at" || next.Revision == nil)) {
 			cancel()
 			return
 		}

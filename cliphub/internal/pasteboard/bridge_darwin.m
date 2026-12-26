@@ -25,13 +25,17 @@ int64_t sheprdr_pasteboard_revision(void *handle) {
     }
 }
 
-bool sheprdr_pasteboard_read(void *handle, size_t max_bytes, SheprdrPasteboardSample *sample) {
+bool sheprdr_pasteboard_read(void *handle, size_t max_bytes, bool explicit_send, SheprdrPasteboardSample *sample) {
     @autoreleasepool {
         NSPasteboard *board = handle;
         for (int attempt = 0; attempt < 3; attempt++) {
             const NSInteger revision = [board changeCount];
             if (revision < 0) return false;
-            NSString *text = [board stringForType:NSPasteboardTypeString];
+            NSArray *types = [board types];
+            BOOL skip = [types containsObject:NSPasteboardTypeFileURL] ||
+                (!explicit_send && ([types containsObject:@"org.nspasteboard.ConcealedType"] ||
+                                    [types containsObject:@"org.nspasteboard.TransientType"]));
+            NSString *text = skip ? nil : [board stringForType:NSPasteboardTypeString];
             NSData *data = nil;
             if (text != nil && [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= max_bytes) {
                 data = [text dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
