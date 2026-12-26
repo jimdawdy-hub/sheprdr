@@ -50,7 +50,16 @@ extension NativeWorkspaceShellTests {
     }
 
     @Test func paletteFindsHostsAndRunsWorkspaceCommands() async throws {
-        try await withWorkspace { window in
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            for tile in store.config.tiles where tile.kind != .macAnchor {
+                var profile = WorkspaceProfile(tile: tile)
+                profile.kind = .rdp
+                profile.host = "127.0.0.1"
+                profile.username = ""
+                try store.save(profile: profile)
+            }
+        }) { window in
             let root = try #require(window.contentView as? WorkspaceContentView)
             let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
             let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
@@ -97,7 +106,8 @@ extension NativeWorkspaceShellTests {
             #expect(first.disconnected && second.disconnected)
             #expect(root.focusedGuest?() == nil)
             cards[2].removeButton.performClick(nil)
-            try #require(cards.prefix(2).allSatisfy { $0.tile.kind == .rdp && $0.tile.username == nil })
+            try #require(cards[2].window == nil)
+            try #require(cards.allSatisfy { $0.tile.kind == .rdp && $0.tile.username == nil && $0.tile.host == "127.0.0.1" })
             let active = try attachReady(cards[0], to: window)
             var signIns = 0
             let cancel = Timer(timeInterval: 0.15, repeats: true) { _ in
@@ -255,10 +265,19 @@ extension NativeWorkspaceShellTests {
                 }
                 for _ in 0..<150 where buttons("Healthy", in: window).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
                 let badge = try #require(buttons("Healthy", in: window).first)
+                final class Inspector: NSObject {
+                    var popover: NSPopover?
+                    @objc func shown(_ notification: Notification) { popover = notification.object as? NSPopover }
+                }
+                let presentation = Inspector()
+                NotificationCenter.default.addObserver(presentation, selector: #selector(Inspector.shown(_:)),
+                    name: NSPopover.willShowNotification, object: nil)
                 badge.performClick(nil)
-                let restart = NSApp.windows.flatMap { buttons("Restart Watch", in: $0) }.first
-                #expect(restart != nil)
-                restart?.performClick(nil)
+                NotificationCenter.default.removeObserver(presentation)
+                let inspector = try #require(presentation.popover?.contentViewController?.view.window)
+                let restart = try #require(buttons("Restart Watch", in: inspector).first)
+                restart.performClick(nil)
+                #expect(presentation.popover?.isShown == false)
                 for _ in 0..<150 where buttons("Healthy", in: window).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
                 #expect(try String(contentsOf: log, encoding: .utf8).split(separator: "\n").count == 2)
                 let assignments = try #require(tile.makeMenu?().item(withTitle: title)?.submenu)
