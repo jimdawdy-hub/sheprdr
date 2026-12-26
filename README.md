@@ -23,11 +23,11 @@ codesign --verify --deep --strict app/.build/Sheprdr.app
 
 On first launch, **VM Setup** opens with an empty workspace. Enter a hostname or IP address, or select a local network or Tailscale network and click **Scan**. Select a scan result to fill in the address and service. Sheprdr suggests a MagicDNS or local mDNS name when available and keeps the detected address for the connection.
 
-If you enter an address by hand, choose **RDP / xrdp** or **Sunshine**. **Test Connection** checks the selected service. The guest can still require a login or pairing PIN. You can save an offline profile.
+If you enter an address by hand, choose **RDP (Windows, GNOME, xrdp)** or **Sunshine**. **Test Connection** checks the selected service. The guest can still require a login or pairing PIN. You can save an offline profile.
 
 The first save creates `~/.config/sheprdr/config.toml`. For manual setup, copy the [portable starter](app/Sheprdr/Config/starter.toml) to that path and edit it. The [example configuration](config.example.toml) shows named RDP and Sunshine profiles, clipboard settings, and agent mappings. If you skip Setup, use **Add VM** or **Settings** in the sidebar at any time.
 
-On the first connection to a self-signed RDP desktop, click **Trust & Connect** if you recognize the address. Sheprdr remembers its certificate in the profile and reconnects automatically. If that certificate changes, Sheprdr blocks the connection. After confirming the guest was reinstalled or its certificate was replaced, use **Forget Certificate** in VM Setup, save, and reconnect. Choose **Save in Keychain** at sign-in to reuse an RDP password. For Sunshine, enter the displayed PIN on the server during first pairing.
+For Sunshine, enter the displayed PIN on the server during first pairing. For RDP, choose **Save in Keychain** at sign-in to reuse a password.
 
 Check an existing configuration with the bundled executable.
 
@@ -36,6 +36,21 @@ app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --check-config "$HOME/.config/shep
 ```
 
 To try a separate file, run `app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --native /path/to/config.toml` from the checkout.
+
+### Connect to a Windows or Linux desktop
+
+In **VM Setup**, choose **RDP** and enter the host and port shown by the computer you want to control. You can also paste `desktop.example:3390` or `[2001:db8::1]:3390` into Quick Add or Address. This works the same way for a physical computer and a VM. No SSH account or Cotal setup is required.
+
+| Host | What to enter |
+| --- | --- |
+| [Windows Remote Desktop](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access) | Enable Remote Desktop on Windows Pro, Enterprise, Education or Server and allow the account to connect. Keep Network Level Authentication enabled. Use the account password and a user name such as `DOMAIN\alex` or `alex@example.org`. Windows Home cannot host a built-in RDP session. |
+| [GNOME Desktop Sharing](https://help.gnome.org/gnome-help/sharing-desktop.html) | Use the Login Details and port under Remote Desktop in GNOME Settings. Enable remote control to type and click. With [Remote Login](https://help.gnome.org/gnome-help/remote-login.html) also enabled, Remote Login uses 3389 and Desktop Sharing can move to another port such as 3390. |
+| [KDE Plasma](https://github.com/KDE/krdp) | Enable Remote Desktop in System Settings and use the account and port configured for that service. |
+| [xrdp](https://www.xrdp.org/) on Linux | Use the RDP port and Linux login. If your server presents a graphical sign-in screen, you can leave the password blank in Sheprdr and sign in there. |
+
+For a self-signed certificate, compare the full SHA-256 fingerprint with a trusted copy from the host before choosing **Trust & Connect**. GNOME shows it under **Verify Encryption**. Sheprdr saves the fingerprint for that profile and blocks a changed certificate. After verifying a replacement independently, use **Forget Certificate** in VM Setup, save and reconnect.
+
+The native client supports TLS and NLA. The bundled build omits Kerberos. Local protocol tests cover negotiation, graphics capabilities and certificate handling. Server-specific login and session handoff still need testing on your hosts.
 
 ## Use the workspace
 
