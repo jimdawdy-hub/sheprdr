@@ -171,3 +171,53 @@ func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool
     #expect(completed == [1])
     #expect(try String(contentsOf: fixture.record, encoding: .utf8) == "attempt\nattempt\n")
 }
+
+@Test func hostOperationsUsesOneSSHCommandForCPUDeltaMemoryAndNVIDIA() async throws {
+    let fixture = try HostFixture(#"""
+    printf '%s\n' "$@" >> "$0.record"
+    cat <<'SAMPLE'
+    cpu  100 0 20 800 5 3 2 0 10 1
+    cpu  120 0 26 860 15 5 4 0 20 3
+    MemTotal:       8388608 kB
+    MemAvailable:   3145728 kB
+    44, 61, 1536, 16384
+    SAMPLE
+    """#)
+    defer { fixture.remove() }
+    let operations = HostOperations(ssh: fixture.executable)
+    let metrics = try await operations.telemetry(target: "test")
+    #expect(metrics.cpuPercent == 30)
+    #expect(metrics.memoryUsedMiB == 5120)
+    #expect(metrics.memoryTotalMiB == 8192)
+    #expect(metrics.gpuPercent == 44)
+    #expect(metrics.gpuTemperatureC == 61)
+    #expect(metrics.vramUsedMiB == 1536)
+    #expect(metrics.vramTotalMiB == 16384)
+    let record = try String(contentsOf: fixture.record, encoding: .utf8)
+    #expect(record.components(separatedBy: "\n--\ntest\n").count == 2)
+    #expect(record.contains("BatchMode=yes"))
+    #expect(record.contains("StrictHostKeyChecking=yes"))
+    #expect(record.contains("ConnectTimeout=5"))
+    #expect(record.components(separatedBy: "/proc/stat").count == 3)
+    #expect(record.contains("/proc/meminfo"))
+    #expect(record.contains("nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total --format=csv,noheader,nounits"))
+}
+
+@Test func hostOperationsKeepsAvailableMetricsIfGPUCountersAreMissing() throws {
+    let sample = """
+    cpu 1 2 3 4 5 6 7 8
+    cpu 1 2 3 5 5 6 7 8
+    MemTotal: 2048 kB
+    MemAvailable: 1024 kB
+    """
+    let cpuOnly = try #require(HostTelemetry.parse(Data(sample.utf8)))
+    #expect(cpuOnly.cpuPercent == 0 && cpuOnly.memoryUsedMiB == 1)
+    #expect(cpuOnly.gpuPercent == nil && cpuOnly.gpuTemperatureC == nil)
+    #expect(cpuOnly.vramUsedMiB == nil && cpuOnly.vramTotalMiB == nil)
+    let noLoad = try #require(HostTelemetry.parse(Data((sample + "\nN/A, 51, 1024, 16384").utf8)))
+    #expect(noLoad.gpuPercent == nil && noLoad.gpuTemperatureC == 51)
+    #expect(noLoad.vramUsedMiB == 1024 && noLoad.vramTotalMiB == 16384)
+    let noVRAM = try #require(HostTelemetry.parse(Data((sample + "\n16, 451, 4096, 0").utf8)))
+    #expect(noVRAM.gpuPercent == 16 && noVRAM.gpuTemperatureC == nil)
+    #expect(noVRAM.vramUsedMiB == nil && noVRAM.vramTotalMiB == nil)
+}

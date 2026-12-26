@@ -8,6 +8,7 @@ enum HostOperationError: String, LocalizedError {
     case uploadFailed = "Upload failed. Check SSH trust, sign-in and write access to the destination folder."
     case commandFailed = "The host command failed. Check SSH access and host trust."
     case timedOut = "The host command timed out."
+    case noMetrics = "Couldn’t read CPU and memory usage from the Linux host."
     case invalidMAC = "Enter a valid Wake-on-LAN MAC address."
     case wakeFailed = "Couldn’t broadcast the wake packet. Check the local network."
 
@@ -36,10 +37,20 @@ struct HostOperations: Sendable {
         "ConnectTimeout=5", "ConnectionAttempts=1", "ServerAliveInterval=5", "ServerAliveCountMax=2",
     ].flatMap { ["-o", $0] }
 
-    func restart(_ service: HostService, target: String) async throws {
+    private func runSSH(target: String, command: String, timeout: Duration) async throws -> Data {
         guard WorkspaceConfig.isSSHTarget(target) else { throw HostOperationError.invalidTarget }
-        let arguments = ["-T", "-n"] + Self.batchOptions + ["--", target, service.restartCommand]
-        try await HostCommand.run(ssh, arguments: arguments, timeout: .seconds(15))
+        let arguments = ["-T", "-n"] + Self.batchOptions + ["--", target, command]
+        return try await HostCommand.run(ssh, arguments: arguments, timeout: timeout)
+    }
+
+    func restart(_ service: HostService, target: String) async throws {
+        _ = try await runSSH(target: target, command: service.restartCommand, timeout: .seconds(15))
+    }
+
+    func telemetry(target: String) async throws -> HostTelemetry {
+        let data = try await runSSH(target: target, command: HostTelemetry.command, timeout: .seconds(8))
+        guard let metrics = HostTelemetry.parse(data) else { throw HostOperationError.noMetrics }
+        return metrics
     }
 
     static func isUploadDirectory(_ value: String) -> Bool {

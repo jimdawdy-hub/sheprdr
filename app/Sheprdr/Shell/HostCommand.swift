@@ -2,9 +2,15 @@ import Darwin
 import Foundation
 
 enum HostCommand {
-    static func run(_ executable: URL, arguments: [String], timeout: Duration) async throws {
+    @discardableResult
+    static func run(_ executable: URL, arguments: [String], timeout: Duration) async throws -> Data {
         try Task.checkCancellation()
         let deadline = ContinuousClock.now + timeout
+        let pipe = Pipe()
+        let reader = pipe.fileHandleForReading
+        let writer = pipe.fileHandleForWriting
+        defer { try? reader.close(); try? writer.close() }
+        guard fcntl(reader.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else { throw HostOperationError.commandFailed }
         var attributes: posix_spawnattr_t?
         var actions: posix_spawn_file_actions_t?
         guard posix_spawnattr_init(&attributes) == 0 else { throw HostOperationError.commandFailed }
@@ -15,7 +21,7 @@ enum HostCommand {
         guard posix_spawnattr_setflags(&attributes, flags) == 0,
               posix_spawnattr_setpgroup(&attributes, 0) == 0,
               posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDWR, 0) == 0,
-              posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDOUT_FILENO) == 0,
+              posix_spawn_file_actions_adddup2(&actions, writer.fileDescriptor, STDOUT_FILENO) == 0,
               posix_spawn_file_actions_adddup2(&actions, STDIN_FILENO, STDERR_FILENO) == 0
         else { throw HostOperationError.commandFailed }
         let environment = ProcessInfo.processInfo.environment
@@ -40,6 +46,9 @@ enum HostCommand {
             kill(-pid, SIGKILL)
             while waitpid(pid, nil, 0) < 0 && errno == EINTR {}
         }
+        try? writer.close()
+        var output = Data()
+        var buffer = [UInt8](repeating: 0, count: 8192)
         while true {
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else { throw HostOperationError.timedOut }
@@ -48,9 +57,17 @@ enum HostCommand {
                 if errno == EINTR { continue }
                 throw HostOperationError.commandFailed
             }
+            let count = buffer.withUnsafeMutableBytes { read(reader.fileDescriptor, $0.baseAddress, $0.count) }
+            if count > 0 {
+                guard output.count + count <= buffer.count else { throw HostOperationError.commandFailed }
+                output.append(contentsOf: buffer.prefix(count))
+                continue
+            }
+            if count < 0 && errno == EINTR { continue }
+            guard count == 0 || errno == EAGAIN else { throw HostOperationError.commandFailed }
             if status.si_pid == pid {
                 guard status.si_code == CLD_EXITED, status.si_status == 0 else { throw HostOperationError.commandFailed }
-                return
+                return output
             }
             try await Task.sleep(for: .milliseconds(40))
         }
