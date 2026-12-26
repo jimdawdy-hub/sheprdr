@@ -5,7 +5,14 @@ import AVFoundation
 @MainActor
 final class NativeGuestView: NSView {
     var onPointer: ((GuestPointerEvent) -> Void)?
-    private var rdpFrame: (image: CGImage, revision: UInt64)?
+    private var rdpFrame: CGImage?
+    private lazy var rdpLayer: CALayer = {
+        let video = CALayer()
+        video.contentsGravity = .resizeAspect
+        video.magnificationFilter = .nearest
+        video.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        return video
+    }()
     private var rdpStatistics = RDPDrawStatistics()
     private var moonlightStatistics = MoonlightInputStatistics()
     private var rendererEpoch: UInt64 = 0
@@ -36,7 +43,7 @@ final class NativeGuestView: NSView {
     override var isFlipped: Bool { true }
 
     private var fitted: DesktopFittedImage? {
-        if let image = rdpFrame?.image {
+        if let image = rdpFrame {
             return DesktopFittedImage(view: bounds, pixelWidth: image.width, pixelHeight: image.height)
         }
         guard let streamSize else { return nil }
@@ -47,10 +54,6 @@ final class NativeGuestView: NSView {
         (rdpFrame == nil && streamSize == nil ? NSColor.controlBackgroundColor : NSColor.black).setFill()
         // AppKit may invalidate pixels outside this tile.
         NSBezierPath(rect: bounds).fill()
-        guard let rdpFrame, let fitted else { return }
-        NSImage(cgImage: rdpFrame.image, size: fitted.rect.size)
-            .draw(in: fitted.rect, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-        rdpStatistics.recordDraw(revision: rdpFrame.revision)
     }
 
     override func updateTrackingAreas() {
@@ -67,12 +70,21 @@ final class NativeGuestView: NSView {
 
     override func layout() {
         super.layout()
+        if rdpFrame != nil { rdpLayer.frame = bounds }
         if streamSize != nil { streamLayer.frame = bounds }
     }
 
     func presentRDP(_ image: CGImage, revision: UInt64) {
-        rdpFrame = (image, revision)
-        needsDisplay = true
+        guard revision > rdpStatistics.latestRevision else { return }
+        if rdpFrame == nil {
+            wantsLayer = true
+            layer?.addSublayer(rdpLayer)
+            rdpLayer.frame = bounds
+            needsDisplay = true
+        }
+        rdpFrame = image
+        rdpLayer.contents = image
+        rdpStatistics.recordDraw(revision: revision)
     }
 
     func presentStream(_ buffer: CMSampleBuffer, width: Int, height: Int, sequence: UInt32) {
@@ -94,6 +106,8 @@ final class NativeGuestView: NSView {
 
     func clearFrame() {
         if rdpFrame != nil {
+            rdpLayer.contents = nil
+            rdpLayer.removeFromSuperlayer()
             rdpFrame = nil
             rdpStatistics = RDPDrawStatistics()
             lastPixel = nil
@@ -113,7 +127,7 @@ final class NativeGuestView: NSView {
         guard let window, isVisibleForPresentation else { return nil }
         switch target.transport {
         case .rdp:
-            guard let image = rdpFrame?.image, rdpStatistics.drawn > 0 else { return nil }
+            guard let image = rdpFrame, rdpStatistics.drawn > 0 else { return nil }
             return NativeFrameSample(tile: target.id, generation: target.generation, width: image.width,
                                      height: image.height, rdp: rdpStatistics)
         case .moonlight:
