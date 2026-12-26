@@ -1370,7 +1370,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return (tile, (username, password), true)
         }
         let username = NSTextField(string: tile.username ?? "")
-        username.placeholderString = "User name"
+        username.placeholderString = #"User name, DOMAIN\user or user@domain"#
         let password = NSSecureTextField()
         password.placeholderString = "Password"
         let remember = NSButton(checkboxWithTitle: "Save in Keychain", target: nil, action: nil)
@@ -1382,9 +1382,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         password.widthAnchor.constraint(equalTo: fields.widthAnchor).isActive = true
         let alert = NSAlert()
         alert.messageText = "Connect to \(tile.label)"
-        alert.informativeText = promptForSignIn
-            ? "Enter an account that can use Remote Desktop on this computer. For Windows, use the account password. A Windows Hello PIN only unlocks the PC locally."
-            : "Enter your remote account details. Desktops with their own sign-in screen can accept a blank password here."
+        let loginHelp = "Use your Windows account password or the Remote Desktop login configured in GNOME or KDE."
+        alert.informativeText = loginHelp + (promptForSignIn
+            ? " Check that the account has remote access. A Windows Hello PIN only unlocks the PC locally."
+            : " If the host shows its own sign-in screen, you can leave the password blank here.")
         alert.accessoryView = fields
         alert.addButton(withTitle: "Connect")
         alert.addButton(withTitle: "Cancel")

@@ -315,5 +315,41 @@ extension NativeWorkspaceShellTests {
             #expect(notice?.isHidden == false)
         }
     }
+
+    @Test func rdpSignInExplainsWindowsAndLinuxAccountsWithoutRequiringSSH() async throws {
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.host = "127.0.0.1"
+            profile.username = ""
+            try store.save(profile: profile)
+        }) { window in
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.host == "127.0.0.1" })
+            for rejected in [false, true] {
+                if rejected { card.showEnded(.signInRequired) }
+                var prompt = ""
+                let cancel = Timer(timeInterval: 0.15, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        func labels(_ view: NSView) -> [String] {
+                            let field = view as? NSTextField
+                            return [field?.stringValue ?? "", field?.placeholderString ?? ""] + view.subviews.flatMap(labels)
+                        }
+                        if let content = NSApp.modalWindow?.contentView { prompt = labels(content).joined(separator: " ") }
+                        NSApp.abortModal()
+                    }
+                }
+                RunLoop.main.add(cancel, forMode: .modalPanel)
+                defer { cancel.invalidate() }
+                card.primary.performClick(nil)
+                #expect(prompt.contains("Windows") && prompt.contains("GNOME") && prompt.contains("KDE"))
+                #expect(prompt.contains(#"DOMAIN\user"#) && prompt.contains("user@domain"))
+                #expect(!prompt.contains("SSH"))
+                #expect(rejected ? prompt.contains("PIN") : prompt.contains("blank"))
+            }
+        }
+    }
 }
 #endif
