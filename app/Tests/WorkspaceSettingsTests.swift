@@ -4,6 +4,75 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsTests {
+    @Test @MainActor func pastingANewEndpointDropsThePreviousLoginAndCertificate() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try WorkspaceSettingsStore(url: url)
+        var profile = WorkspaceProfile(host: "2001:0db8::4")
+        profile.username = "previous"
+        profile.certificateSHA256 = String(repeating: "ab", count: 32)
+        try store.save(profile: profile)
+        let settings = WorkspaceSettingsController(store: store) { _ in }
+        settings.showVMSetup(profileID: profile.id)
+        defer { settings.window.close() }
+        let root = try #require(settings.window.contentView)
+        let address = try #require(root.setupControl("Address", as: NSTextField.self))
+        let password = try #require(root.findSettingsView("vm.password", type: NSSecureTextField.self))
+        let save = try #require(root.findSettingsView("vm.save", type: NSButton.self))
+        address.stringValue = "[2001:db8::4]:3389"
+        save.performClick(nil)
+        let unchanged = try #require(store.config.tiles.last)
+        #expect(unchanged.host == profile.host)
+        #expect(unchanged.username == profile.username && unchanged.certificateSHA256 == profile.certificateSHA256)
+        password.stringValue = "synthetic-marker"
+        address.stringValue = "[2001:db8::4]:3390"
+        save.performClick(nil)
+        let moved = try #require(store.config.tiles.last)
+        #expect(moved.port == 3390 && moved.username == nil && moved.certificateSHA256 == nil)
+        #expect(settings.takeRDPCredentials(for: moved) == nil)
+        let user = try #require(root.setupControl("User name", as: NSTextField.self))
+        let port = try #require(root.setupControl("RDP port", as: NSTextField.self))
+        address.stringValue = "[2001:db8::9]:3391"
+        address.delegate?.controlTextDidEndEditing?(Notification(name: NSControl.textDidEndEditingNotification, object: address))
+        #expect(address.stringValue == "2001:db8::9" && port.stringValue == "3391")
+        user.stringValue = "replacement"
+        password.stringValue = "new-marker"
+        save.performClick(nil)
+        let replacement = try #require(store.config.tiles.last)
+        #expect(replacement.username == "replacement" && replacement.port == 3391)
+        #expect(settings.takeRDPCredentials(for: replacement)?.password == "new-marker")
+    }
+
+    @Test @MainActor func quickAddAndAddressSplitOnlyUnambiguousRDPPorts() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try WorkspaceSettingsStore(url: url)
+        let settings = WorkspaceSettingsController(store: store) { _ in }
+        settings.showVMSetup(address: "desk.example:3390")
+        defer { settings.window.close() }
+        let root = try #require(settings.window.contentView)
+        let address = try #require(root.setupControl("Address", as: NSTextField.self))
+        let port = try #require(root.setupControl("RDP port", as: NSTextField.self))
+        let save = try #require(root.findSettingsView("vm.save", type: NSButton.self))
+        #expect(address.stringValue == "desk.example" && port.stringValue == "3390")
+        save.performClick(nil)
+        #expect(store.config.tiles.last?.host == "desk.example" && store.config.tiles.last?.port == 3390)
+        address.stringValue = "[2001:db8::8]:4400"
+        save.performClick(nil)
+        #expect(address.stringValue == "2001:db8::8" && port.stringValue == "4400")
+        address.stringValue = "2001:db8::3389"
+        save.performClick(nil)
+        let saved = try #require(try WorkspaceSettingsStore(url: url).config.tiles.last)
+        #expect(saved.host == "2001:db8::3389" && saved.port == 4400)
+        let bytes = try Data(contentsOf: url)
+        for invalid in ["rdp://desk:3389", "user@desk:3389", "desk/path:3389", "desk:0", "desk:65536",
+                        "desk:+3390", "[::1]:", "[::1]:3390/path", "desk: 3390"] {
+            address.stringValue = invalid
+            save.performClick(nil)
+            #expect(try Data(contentsOf: url) == bytes, "Accepted \(invalid)")
+        }
+    }
+
     @Test @MainActor func oneRDPSetupAcceptsWindowsAndLinuxLoginsAndCustomPorts() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

@@ -46,8 +46,12 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         self.onSave = onSave
         if let id = profileID, let tile = store.config.tiles.first(where: { $0.id == id && $0.kind != .macAnchor }) {
             profile = WorkspaceProfile(tile: tile)
+        } else if let address, let endpoint = Self.rdpEndpoint(address) {
+            profile = WorkspaceProfile(host: endpoint.host)
+            if let port = endpoint.port { profile.port = port }
         } else {
-            profile = WorkspaceProfile(host: address ?? "")
+            profile = WorkspaceProfile()
+            profile.host = address ?? ""
         }
         super.init()
         createForm()
@@ -63,6 +67,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         form.row("Display name", name)
         host.identifier = .init("vm.address")
         host.placeholderString = "IP address or hostname"
+        host.toolTip = "For RDP, you can paste host:port or [IPv6]:port."
         form.row("Address", host)
         service.addItems(withTitles: ["RDP (Windows, GNOME, xrdp)", "Sunshine"])
         service.target = self
@@ -234,7 +239,51 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         }
     }
 
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard service.indexOfSelectedItem == 0, let field = notification.object as? NSTextField,
+              field === host || field === port else { return }
+        do { try applyRDPEndpoint() }
+        catch { status.stringValue = error.localizedDescription }
+    }
+
+    private static func rdpEndpoint(_ input: String) -> (host: String, port: Int?)? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.range(of: #"\A[A-Za-z0-9.:\[\]-]+\z"#, options: .regularExpression) != nil else { return nil }
+        // A bare IPv6 address always names a host, even when its last segment looks like a port.
+        if let host = DesktopDiscovery.normalizedAddress(text) { return (host, nil) }
+        guard let colon = text.lastIndex(of: ":") else { return nil }
+        let address = String(text[..<colon])
+        guard !address.contains(":") || (address.first == "[" && address.last == "]"),
+              let host = DesktopDiscovery.normalizedAddress(address),
+              let port = UInt16(text[text.index(after: colon)...]), port > 0 else { return nil }
+        return (host, Int(port))
+    }
+
+    private func applyRDPEndpoint() throws {
+        guard let endpoint = Self.rdpEndpoint(host.stringValue) else {
+            throw SetupInputError(message: "Enter a hostname or IP address, optionally with a port from 1 to 65535. Use [IPv6]:port for IPv6.")
+        }
+        guard let number = endpoint.port ?? Int(port.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
+              (1...65535).contains(number) else { throw DiscoveryError.invalidPort }
+        host.stringValue = endpoint.host
+        port.stringValue = String(number)
+        // Preserve the stored spelling and its login for equivalent IPv6 addresses.
+        guard profile.port != number || DesktopDiscovery.normalizedAddress(profile.host) != endpoint.host else { return }
+        profile.host = endpoint.host
+        profile.port = number
+        guard profile.original?.kind == .rdp else { return }
+        if username.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == profile.username {
+            username.stringValue = ""
+        }
+        profile.username = ""
+        password.stringValue = ""
+        remember.state = .off
+        profile.certificateSHA256 = ""
+        displayTrust()
+    }
+
     private func draft() throws -> WorkspaceProfile {
+        if service.indexOfSelectedItem == 0 { try applyRDPEndpoint() }
         var value = profile
         func integer(_ field: NSTextField, name: String, range: ClosedRange<Int>) throws -> Int {
             guard let number = Int(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -244,21 +293,20 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
             return number
         }
         value.label = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        value.host = DesktopDiscovery.normalizedAddress(host.stringValue) ?? host.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.label.isEmpty { value.label = value.host }
         value.kind = service.indexOfSelectedItem == 1 ? .moonlight : .rdp
         value.autoReconnect = [1: true, 2: false][autoReconnect.indexOfSelectedItem]
         if value.kind == .rdp {
             value.dynamicResolution = dynamicResolution.state == .off ? false : profile.dynamicResolution.map { _ in true }
-            value.port = try integer(port, name: "port", range: 1...65_535)
             value.username = username.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !password.stringValue.isEmpty && value.username.isEmpty {
                 throw SetupInputError(message: "Enter the user name for this password.")
             }
         } else {
+            value.host = DesktopDiscovery.normalizedAddress(host.stringValue) ?? host.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             value.app = application.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             value.fps = try integer(fps, name: "frame rate", range: 1...Int(Int32.max))
         }
+        if value.label.isEmpty { value.label = value.host }
         value.width = try integer(width, name: "width", range: 1...65_535)
         value.height = try integer(height, name: "height", range: 1...65_535)
         value.sshTarget = ssh.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
