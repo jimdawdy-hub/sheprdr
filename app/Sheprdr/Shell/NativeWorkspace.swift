@@ -1077,17 +1077,23 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func connectMoonlight(_ card: NativeTileCard) {
+    func connectMoonlight(_ card: NativeTileCard,
+                          load: @escaping (String) throws -> SunshinePairing? = SunshinePairing.load,
+                          pair: @escaping (String, String) async throws -> SunshinePairing = SunshineClient.pair) {
         let tile = card.tile
         guard let host = tile.host else { return }
+        var firstAttempt = true
         startMoonlight(card) {
+            let mayPair = firstAttempt
+            firstAttempt = false
             let pairing: SunshinePairing
-            if let saved = try SunshinePairing.load(host: host) {
+            if let saved = try load(host) {
                 pairing = saved
             } else {
+                guard mayPair else { throw SunshineControlError.notPaired }
                 let pin = String(format: "%04d", Int.random(in: 0...9999))
                 card.status.stringValue = "Enter PIN \(pin) in Sunshine."
-                pairing = try await SunshineClient.pair(host: host, pin: pin)
+                pairing = try await pair(host, pin)
                 try Task.checkCancellation()
                 try pairing.save(host: host)
             }

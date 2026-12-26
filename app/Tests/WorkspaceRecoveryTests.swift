@@ -188,5 +188,37 @@ extension NativeWorkspaceShellTests {
             #expect(attempts == 3 && card.primary.title == "Connect")
         }
     }
+
+    @Test func automaticSunshineRetryCannotIssueANewPairingPIN() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .moonlight })
+            var lookups = 0
+            var pairings = 0
+            shell.connectMoonlight(card, load: { _ in
+                lookups += 1
+                if lookups == 1 { throw SunshineControlError.networkUnavailable }
+                return nil
+            }, pair: { _, _ in
+                pairings += 1
+                throw SunshineControlError.invalidPin
+            })
+            for _ in 0..<180 where lookups < 2 { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(lookups == 2)
+            #expect(pairings == 0)
+            #expect(card.status.toolTip == SunshineControlError.notPaired.localizedDescription)
+            #expect(card.primary.title == "Reconnect")
+            shell.connectMoonlight(card, load: { _ in nil }, pair: { _, _ in
+                pairings += 1
+                throw SunshineControlError.invalidPin
+            })
+            for _ in 0..<80 where card.primary.title == "Cancel" { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(pairings == 1)
+            #expect(card.status.toolTip == SunshineControlError.invalidPin.localizedDescription)
+        }
+    }
 }
 #endif
