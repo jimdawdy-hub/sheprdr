@@ -1051,6 +1051,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .disconnected, .failed, .signInRequired:
                 if router.target == session.target { clearInput() }
                 let transient = session.allowsAutomaticReconnect
+                connecting.removeValue(forKey: card.tile.id)?.cancel()
                 sessions.removeValue(forKey: card.tile.id)
                 session.disconnect()
                 let original = connectionProfiles.removeValue(forKey: card.tile.id)

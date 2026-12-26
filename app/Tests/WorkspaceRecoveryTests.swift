@@ -437,5 +437,32 @@ extension NativeWorkspaceShellTests {
         }
         #expect(stopped)
     }
+
+    @Test func authenticationFailureDuringAWakeProbeRetiresTheProbeImmediately() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .rdp })
+            var probing = false
+            var cancelled = false
+            shell.recoveryProbe = { _, _ in
+                probing = true
+                do { try await Task.sleep(for: .seconds(3)) } catch { cancelled = true }
+                return true
+            }
+            let session = try attachReady(card, to: window)
+            shell.attach(session, profile: card.tile, reconnect: { Issue.record("Unexpected sign-in attempt") })
+            shell.workspaceEvents.post(name: NSWorkspace.willSleepNotification, object: nil)
+            shell.workspaceEvents.post(name: NSWorkspace.didWakeNotification, object: nil)
+            for _ in 0..<60 where !probing { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(probing)
+            session.status = .signInRequired
+            for _ in 0..<60 where !cancelled { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(cancelled && session.disconnected)
+            #expect(card.primary.title == "Sign In…")
+        }
+    }
 }
 #endif
