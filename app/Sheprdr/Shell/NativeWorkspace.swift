@@ -68,7 +68,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let pasteboard: NSPasteboard
     private lazy var rdpClipboard = RDPClipboardController(pasteboard: pasteboard)
     private var nextClipboardPoll: TimeInterval = 0
-    private var pendingPaste: Task<Void, Never>?
+    private var pendingPastes: [String: Task<Void, Never>] = [:]
     private var screenshot: Task<Void, Never>?
 
     init(store: WorkspaceSettingsStore, defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general) throws {
@@ -284,7 +284,6 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let pending = old.map { WorkspaceProfile(tile: $0).fields.filter { $0.key != "label" } !=
                 WorkspaceProfile(tile: tile).fields.filter { $0.key != "label" } } ?? false
             card.updateProfile(tile, pendingReconnect: pending)
-            card.clipboardDisabled = config.clipboard.mode == "none"
             card.oneWayClipboard = config.clipboard.mode == "mac_to_guest"
             detached[tile.id]?.title = tile.label
             card.onRename = { [weak self] label in
@@ -334,16 +333,22 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         configureClipboard()
     }
 
+    // During a broadcast, only explicit pastes can cross the clipboard boundary.
+    private var clipboardSessions: [String: any NativeDesktopSession] {
+        broadcast.isEmpty ? sessions : [:]
+    }
+
     private func updateClipboardScope() {
-        rdpClipboard.update(sessions: sessions, focus: router.target, config: config.clipboard)
+        rdpClipboard.update(sessions: clipboardSessions, focus: router.target, config: config.clipboard)
         clipboard?.setFocus(router.target?.id)
     }
 
     private func configureClipboard() {
+        for card in cards { card.clipboardDisabled = !broadcast.isEmpty || config.clipboard.mode == "none" }
         updateClipboardScope()
         let active = cards.compactMap { card -> WorkspaceConfig.Tile? in
             let id = card.tile.id
-            return sessions[id]?.status == .ready ? connectionProfiles[id] : nil
+            return clipboardSessions[id]?.status == .ready ? connectionProfiles[id] : nil
         }
         let next = NativeClipboardController(config: config, profiles: active) { [weak self] status in
             guard let id = status.target else { return }
@@ -791,6 +796,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             select(first.id)
             guard router.target == first else { return }
             broadcast = targets
+            configureClipboard()
             for target in targets { card(target.id)?.broadcasting = true }
             banner.title = "BROADCASTING INPUT TO \(targets.count) DESKTOPS — PRESS ESC OR CLICK TO STOP"
             bannerHeight.constant = 36
@@ -957,8 +963,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             broadcast.removeAll()
             banner.isHidden = true
             bannerHeight.constant = 0
+            configureClipboard()
+        } else {
+            updateClipboardScope()
         }
-        updateClipboardScope()
         for card in cards where card.selected { card.selected = false }
     }
 
@@ -994,28 +1002,35 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func cancelPaste() {
-        pendingPaste?.cancel()
-        pendingPaste = nil
+        for task in pendingPastes.values { task.cancel() }
+        pendingPastes.removeAll()
     }
 
     private func pasteToGuest(_ target: DesktopInputTarget, terminal: Bool) {
-        guard target == router.target, let session = sessions[target.id], session.target == target,
-              session.status == .ready, let card = card(target.id) else { return }
-        guard pendingPaste == nil else {
-            card.showPasteError("A paste is already in progress.")
+        guard target == router.target else { return }
+        guard pendingPastes.isEmpty else {
+            card(target.id)?.showPasteError("A paste is already in progress.")
             return
         }
+        for recipient in broadcast.isEmpty ? [target] : broadcast {
+            beginPaste(to: recipient, terminal: terminal)
+        }
+    }
+
+    private func beginPaste(to target: DesktopInputTarget, terminal: Bool) {
+        guard let session = sessions[target.id], session.target == target,
+              session.status == .ready, let card = card(target.id) else { return }
         do {
             let paste = try rdpClipboard.preparePaste(to: session, terminal: terminal, limit: config.clipboard.maxBytes)
             card.showPasteError(nil)
-            pendingPaste = Task {
+            pendingPastes[target.id] = Task {
                 do {
                     try await paste()
                     if !Task.isCancelled { card.showPasteError(nil) }
                 } catch {
                     if !Task.isCancelled { card.showPasteError(error.localizedDescription) }
                 }
-                if !Task.isCancelled { self.pendingPaste = nil }
+                if !Task.isCancelled { self.pendingPastes[target.id] = nil }
             }
         } catch { card.showPasteError(error.localizedDescription) }
     }

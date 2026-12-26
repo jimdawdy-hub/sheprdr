@@ -156,5 +156,67 @@ extension NativeWorkspaceShellTests {
             #expect(peers.flatMap(\.keys).isEmpty && replacement.keys.isEmpty)
         }
     }
+
+    @Test(arguments: ["shared", "mac_to_guest", "focused"])
+    func broadcastPasteTemporarilyOverridesWiderSharingAndNeverReplaysToAnUncheckedSession(_ mode: String) async throws {
+        try await withWorkspace(configure: { file in
+            try WorkspaceSettingsStore(url: file).save(clipboardMode: mode)
+        }) { window in
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let board = shell.pasteboard
+            var now = 1_000_000_000.0
+            shell.uptime = { now }
+            let cards = try broadcastCards(window)
+            let peers = try cards.map { card in
+                try attachReady(card, to: window)
+                let peer = RDPClipboardTests.Peer(card.tile.id, 2)
+                shell.attach(peer, profile: card.tile)
+                return peer
+            }
+            shell.frames?.fire()
+            cards[1].focusButton.performClick(nil)
+            try await chooseBroadcast([cards[0], cards[2]], in: window)
+            #expect(cards.allSatisfy { $0.sendClipboard.isHidden && !$0.sendClipboard.isEnabled })
+            #expect(peers.allSatisfy { !$0.active })
+            for (index, method) in ["menu", "paste", "terminal"].enumerated() {
+                board.clearContents()
+                board.setString(method, forType: .string)
+                now += 1
+                shell.frames?.fire()
+                if method == "menu" {
+                    root.paste(nil)
+                } else {
+                    let modifiers: NSEvent.ModifierFlags = method == "terminal" ? [.command, .shift] : [.command]
+                    #expect(try pressKey(9, "v", in: window, flags: modifiers))
+                    try pressKey(9, "v", in: window, type: .keyUp, flags: modifiers)
+                }
+                board.clearContents()
+                board.setString("after keydown", forType: .string)
+                for _ in 0..<50 where peers[0].pasted.count <= index || peers[2].pasted.count <= index {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                await Task.yield()
+            }
+            for peer in [peers[0], peers[2]] {
+                let values = peer.pasted.compactMap { if case let .text(text) = $0 { return text.text }; return nil }
+                #expect(values == ["menu", "paste", "terminal"])
+                #expect(peer.terminal == [false, false, true])
+            }
+            #expect(peers[1].pasted.isEmpty)
+            #expect(try pressKey(53, "\u{1b}", in: window))
+            now += 1
+            shell.frames?.fire()
+            #expect(peers.allSatisfy { $0.offered.isEmpty })
+            #expect(cards.allSatisfy { !$0.sendClipboard.isHidden })
+            if mode != "focused" {
+                board.clearContents()
+                board.setString("after broadcast", forType: .string)
+                now += 1
+                shell.frames?.fire()
+                #expect(peers.allSatisfy { $0.texts == ["after broadcast"] })
+            }
+        }
+    }
 }
 #endif
