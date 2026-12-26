@@ -399,6 +399,23 @@ func TestEmptySelectionDelivered(t *testing.T) {
 	}
 }
 
+func TestSelectionRequestedBeforeOwnerConfirmation(t *testing.T) {
+	disp := startDisplay(t)
+	c := openT(t, disp, 1<<20)
+	peer := startPeer(t, disp, "-bytes", "0", "-queue-request")
+	select {
+	case change, open := <-c.Changes():
+		if !open || change.PlainText {
+			t.Fatal("expected ownership revision before empty text")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing ownership revision")
+	}
+	if got, ok := nextChange(t, c, 5*time.Second); !ok || got != "" {
+		t.Fatalf("queued selection: text=%q available=%v served=%v", got, ok, peer.requestedTargets())
+	}
+}
+
 func TestRepeatContentDelivered(t *testing.T) {
 	disp := startDisplay(t)
 	c := openT(t, disp, 1<<20)
