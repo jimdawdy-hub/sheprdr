@@ -1155,6 +1155,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     var lookupPassword: (WorkspaceConfig.Tile, String) -> String? = RDPCredentials.password
+    var savePassword: (String, WorkspaceConfig.Tile, String) -> OSStatus = RDPCredentials.save
 
     private func rdpLogin(for tile: WorkspaceConfig.Tile, promptForSignIn: Bool)
         -> (WorkspaceConfig.Tile, (username: String?, password: String?), Bool)? {
@@ -1196,11 +1197,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 NSAlert(error: error).runModal()
                 return nil
             }
-            if RDPCredentials.save(secret, for: tile, username: login) != errSecSuccess {
+            if savePassword(secret, tile, login) != errSecSuccess {
                 let failure = NSAlert()
                 failure.messageText = "Could not save the RDP password in Keychain."
                 failure.addButton(withTitle: "Continue")
                 failure.runModal()
+            } else {
+                return (profile, (login, secret), true)
             }
         }
         return (profile, (login, secret), false)

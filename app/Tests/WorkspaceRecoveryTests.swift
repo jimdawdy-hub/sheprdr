@@ -256,5 +256,52 @@ extension NativeWorkspaceShellTests {
             #expect(!card.status.stringValue.contains("mock-secret"))
         }
     }
+
+    @Test func anExplicitlyRememberedPasswordIsAvailableForTheFirstRetry() async throws {
+        let (fd, port) = try closedPort()
+        defer { close(fd) }
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.host = "127.0.0.1"
+            profile.port = port
+            profile.username = "fixture"
+            try store.save(profile: profile)
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.host == "127.0.0.1" })
+            var saved = false
+            shell.lookupPassword = { _, _ in nil }
+            shell.savePassword = { password, tile, user in
+                saved = password == "test-only" && tile.id == card.tile.id && user == "fixture"
+                return 0
+            }
+            let login = Timer(timeInterval: 0.15, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    func input<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+                        if let found = view as? T { return found }
+                        return view.subviews.compactMap { input(type, in: $0) }.first
+                    }
+                    if let panel = NSApp.modalWindow, let content = panel.contentView,
+                       let password = input(NSSecureTextField.self, in: content),
+                       let remember = buttons("Save in Keychain", in: panel).first {
+                        password.stringValue = "test-only"
+                        remember.state = .on
+                    }
+                    NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                }
+            }
+            RunLoop.main.add(login, forMode: .modalPanel)
+            defer { login.invalidate() }
+            card.primary.performClick(nil)
+            #expect(saved)
+            for _ in 0..<380 where !card.status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(card.status.stringValue.contains("2s"))
+            #expect(card.primary.title == "Cancel")
+        }
+    }
 }
 #endif
