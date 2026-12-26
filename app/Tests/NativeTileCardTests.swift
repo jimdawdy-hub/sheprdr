@@ -1,0 +1,115 @@
+#if canImport(CSheprdrRDP)
+import AppKit
+import Testing
+@testable import SheprdrCompanion
+
+@MainActor
+private func testCard(kind: WorkspaceConfig.Kind = .rdp, ssh: Bool = false) throws -> NativeTileCard {
+    _ = NSApplication.shared
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let store = try WorkspaceSettingsStore(url: url)
+    var profile = WorkspaceProfile(host: "127.0.0.1", kind: kind)
+    profile.label = "Workbench"
+    if ssh { profile.sshTarget = "guest@127.0.0.1" }
+    let card = try NativeTileCard(tile: store.preview(profile: profile))
+    card.frame = NSRect(x: 0, y: 0, width: 275, height: 205)
+    card.layoutSubtreeIfNeeded()
+    return card
+}
+
+@Test @MainActor func tileCardHasAUniformDarkFrameAtMinimumGridSize() throws {
+    let rdp = try testCard()
+    let sunshine = try testCard(kind: .moonlight, ssh: true)
+    let frame = try #require(rdp.video?.frame)
+    #expect(sunshine.video?.frame == frame)
+    #expect(frame.width >= 265 && frame.height >= 137)
+    #expect(rdp.appearance?.name == .darkAqua)
+    let layer = try #require(rdp.layer)
+    #expect(layer.cornerRadius >= 6)
+    #expect(layer.borderWidth > 0 && layer.borderWidth <= 1)
+    rdp.selected = true
+    #expect(layer.borderWidth == 2)
+    rdp.selected = false
+    #expect(layer.borderWidth <= 1)
+    #expect(sunshine.removeButton.title == "Remove")
+    #expect(sunshine.removeButton.imagePosition == .imageOnly)
+    #expect(!sunshine.removeButton.isHidden)
+    #expect(sunshine.sendClipboard.imagePosition == .imageOnly)
+    #expect(sunshine.sendClipboard.toolTip != nil)
+    sunshine.hasLiveDesktop = true
+    sunshine.updateClipboard(state: "connected")
+    #expect(sunshine.sendClipboard.isEnabled)
+    sunshine.updateClipboard(state: "unavailable")
+    #expect(!sunshine.sendClipboard.isEnabled)
+    sunshine.showPasteError("Paste failed")
+    sunshine.layoutSubtreeIfNeeded()
+    #expect(sunshine.video?.frame == frame)
+}
+
+@Test @MainActor func tileCardKeepsActionsInBoundsAndPresentsFailureDetails() throws {
+    let card = try testCard(kind: .moonlight)
+    #expect(card.subviews.contains { ($0 as? NSTextField)?.stringValue == "SUNSHINE" })
+    #expect(card.doctorButton.isHidden)
+    card.showEnded(.failed("Connection refused."))
+    card.layoutSubtreeIfNeeded()
+    #expect(!card.doctorButton.isHidden)
+    #expect(card.status.toolTip == "Connection refused.")
+    #expect(card.primary.title == "Reconnect")
+    let actions = [card.zoomButton, card.sendClipboard, card.popOutButton, card.doctorButton, card.primary,
+                   card.removeButton, card.focusButton]
+    for button in actions where !button.isHidden {
+        #expect(card.bounds.contains(button.frame))
+        #expect(button.frame.width >= 18)
+        #expect(!actions.contains { !$0.isHidden && button !== $0 && button.frame.intersects($0.frame) })
+    }
+    card.isDetached = true
+    #expect(card.popOutButton.toolTip?.contains("Return") == true)
+    card.showEnded(.signInRequired)
+    #expect(!card.doctorButton.isHidden)
+    #expect(card.needsRDPSignIn)
+    #expect(card.status.stringValue == "RDP sign-in failed.")
+    card.showConnecting()
+    #expect(card.doctorButton.isHidden)
+    #expect(!card.needsRDPSignIn)
+    card.isThumbnail = true
+    card.frame = NSRect(x: 0, y: 0, width: 180, height: 120)
+    card.layoutSubtreeIfNeeded()
+    let video = try #require(card.video)
+    #expect(video.frame.height >= 84)
+    #expect(video.frame.minY >= 24)
+    #expect(card.primary.isHidden)
+    #expect(card.subviews.filter { !$0.isHidden }.allSatisfy { card.bounds.contains($0.frame) })
+}
+
+@Test @MainActor func tileCardKeepsAlertsAndTrustActionsInsideResizedCards() throws {
+    let card = try testCard()
+    card.updateProfile(card.tile, pendingReconnect: true)
+    card.showEnded(.failed("The RDP host refused the connection. Check the address and port."))
+    card.showPasteError("Clipboard unavailable")
+    card.layoutSubtreeIfNeeded()
+    card.isThumbnail = true
+    card.frame.size = NSSize(width: 180, height: 120)
+    card.layoutSubtreeIfNeeded()
+    #expect(card.subviews.filter { !$0.isHidden }.allSatisfy { card.bounds.contains($0.frame) })
+    card.showConnecting()
+    card.showTrustRequest(for: card.tile)
+    card.layoutSubtreeIfNeeded()
+    #expect(card.trustButton.isHidden)
+    card.isThumbnail = false
+    card.frame.size = NSSize(width: 275, height: 205)
+    card.layoutSubtreeIfNeeded()
+    #expect(!card.trustButton.isHidden)
+    let video = try #require(card.video)
+    #expect(video.frame.contains(card.trustButton.frame))
+    let question = try #require(card.subviews.compactMap { $0 as? NSTextField }.first {
+        $0.stringValue.contains("127.0.0.1:3389")
+    })
+    #expect(!question.isHidden)
+    #expect(video.frame.contains(question.frame))
+    #expect(question.frame.maxY <= card.trustButton.frame.minY)
+    #expect(question.frame.height >= question.intrinsicContentSize.height)
+    card.hideTrustRequest()
+    #expect(card.trustButton.isHidden)
+    #expect(question.isHidden)
+}
+#endif
