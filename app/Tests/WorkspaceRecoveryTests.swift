@@ -69,5 +69,52 @@ extension NativeWorkspaceShellTests {
             #expect(attempts == 0 && card.primary.title == "Connect" && NSApp.modalWindow == nil)
         }
     }
+
+    @Test func recoveryRespectsLivePolicyAndRejectsObsoleteEndpoints() async throws {
+        var url: URL?
+        try await withWorkspace(configure: { file in
+            url = file
+            let store = try WorkspaceSettingsStore(url: file)
+            for (i, tile) in store.config.tiles.dropFirst().enumerated() {
+                var profile = WorkspaceProfile(tile: tile)
+                profile.autoReconnect = i == 0 ? false : i == 1 ? nil : true
+                try store.save(profile: profile)
+            }
+        }) { window in
+            let file = try #require(url)
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            var attempts: [String] = []
+            for card in cards {
+                let session = try attachReady(card, to: window)
+                session.allowsAutomaticReconnect = true
+                let id = card.tile.id
+                shell.attach(session, profile: card.tile, reconnect: { attempts.append(id) })
+                session.status = .failed("Host unreachable")
+            }
+            for _ in 0..<100 where !cards[1].status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(cards[0].primary.title == "Reconnect" && cards[1].primary.title == "Cancel" && cards[2].primary.title == "Cancel")
+            let store = try WorkspaceSettingsStore(url: file)
+            var changed = WorkspaceProfile(tile: cards[2].tile)
+            changed.host = "different.invalid"
+            try store.save(profile: changed)
+            view.performActionForItem(at: view.indexOfItem(withTitle: "Auto-Reconnect"))
+            #expect(cards[1].primary.title == "Connect" && cards[2].primary.title == "Connect")
+            for card in cards[1...] {
+                let session = try attachReady(card, to: window, generation: 2)
+                session.allowsAutomaticReconnect = true
+                let id = card.tile.id
+                shell.attach(session, profile: card.tile, reconnect: { attempts.append(id) })
+                session.status = .failed("Host unreachable")
+            }
+            for _ in 0..<100 where !cards[2].status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(cards[1].primary.title == "Reconnect" && cards[2].primary.title == "Cancel")
+            try await Task.sleep(for: .milliseconds(2300))
+            #expect(attempts == [cards[2].tile.id])
+        }
+    }
 }
 #endif

@@ -31,6 +31,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var sessions: [String: any NativeDesktopSession] = [:]
     private var connecting: [String: Task<Void, Never>] = [:]
     private struct Recovery {
+        let profile: WorkspaceConfig.Tile
         let restart: @MainActor () -> Void
         var schedule = ReconnectSchedule()
     }
@@ -232,6 +233,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let zoomed, !visible.contains(zoomed) { self.zoomed = nil }
         cards = guests.map { tile in
             let card = existing[tile.id] ?? NativeTileCard(tile: tile)
+            if connecting[tile.id] != nil, recovery[tile.id] != nil, !canRecover(tile) {
+                disconnect(tile.id)
+            }
             let old = connectionProfiles[tile.id]
             let pending = old.map { WorkspaceProfile(tile: $0).fields.filter { $0.key != "label" } !=
                 WorkspaceProfile(tile: tile).fields.filter { $0.key != "label" } } ?? false
@@ -944,9 +948,16 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func attach(_ session: any NativeDesktopSession, profile: WorkspaceConfig.Tile,
                 reconnect: (@MainActor () -> Void)? = nil) {
-        if let reconnect { recovery[profile.id] = Recovery(restart: reconnect) }
+        if let reconnect { recovery[profile.id] = Recovery(profile: profile, restart: reconnect) }
         connectionProfiles[profile.id] = profile
         sessions[profile.id] = session
+    }
+
+    private func canRecover(_ tile: WorkspaceConfig.Tile) -> Bool {
+        guard tile.autoReconnect ?? config.window.autoReconnect ?? true,
+              let original = recovery[tile.id]?.profile else { return false }
+        return original.hasSameRDPLogin(as: tile) ||
+            (tile.kind == .moonlight && original.kind == .moonlight && original.host == tile.host && original.app == tile.app)
     }
 
     @objc private func trustDesktop(_ sender: NSButton) {
@@ -1017,7 +1028,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     card.showEnded(status)
                 }
                 let id = card.tile.id
-                if let seconds = recovery[id]?.schedule.retry(after: status, transient: transient) {
+                if canRecover(card.tile), let seconds = recovery[id]?.schedule.retry(after: status, transient: transient) {
                     card.primary.title = "Cancel"
                     card.status.stringValue = "Retrying in \(seconds)s"
                     connecting[id] = Task { [weak self] in
