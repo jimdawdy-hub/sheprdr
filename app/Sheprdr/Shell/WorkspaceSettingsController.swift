@@ -32,6 +32,7 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     let window: NSWindow
     private let store: WorkspaceSettingsStore
     private let onSave: (WorkspaceConfig) -> Void
+    var savePassword: ((String, WorkspaceConfig.Tile, String) -> OSStatus)?
     private let zoom = NSTextField()
     private let toMac = NSTextField()
     private let numberShortcuts = NSButton(checkboxWithTitle: "Use ⌘1 through ⌘9 to focus desktops", target: nil, action: nil)
@@ -69,6 +70,7 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
             self?.transient.remember(password, for: tile)
             self?.onSave(config)
         }
+        editor.savePassword = savePassword
         self.editor = editor
         present(tab: 0, title: "VM Setup", body: editor.form)
     }

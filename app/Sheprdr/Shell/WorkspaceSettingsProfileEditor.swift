@@ -6,6 +6,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
     let form = SettingsForm()
     private let store: WorkspaceSettingsStore
     private let onSave: (WorkspaceConfig, WorkspaceConfig.Tile, String?) -> Void
+    var savePassword: ((String, WorkspaceConfig.Tile, String) -> OSStatus)?
     private let profiles = NSPopUpButton()
     private let name = NSTextField()
     private let host = NSTextField()
@@ -376,13 +377,11 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
                 : "Profile saved. Connection changes apply on the next connection."
             var useOnce = secret
             if let secret, let user = tile.username, remember.state == .on {
-                #if canImport(CSheprdrRDP)
-                if RDPCredentials.save(secret, for: tile, username: user) == errSecSuccess {
-                    useOnce = nil
-                } else { message = "Profile saved. Keychain could not save the password. It is available for the next connection only." }
-                #else
-                message = "Profile saved. Keychain saving requires the native build."
-                #endif
+                if let savePassword {
+                    if savePassword(secret, tile, user) == errSecSuccess {
+                        useOnce = nil
+                    } else { message = "Profile saved. Keychain could not save the password. It is available for the next connection only." }
+                } else { message = "Profile saved. Keychain saving requires the native build." }
             }
             let check = lastCheck ?? "Connection has not been tested."
             onSave(config, tile, useOnce)

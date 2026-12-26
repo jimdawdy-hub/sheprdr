@@ -316,6 +316,47 @@ extension NativeWorkspaceShellTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func correctingRejectedPasswordInSetupOnlyClearsThePromptAfterSaving(_ succeeds: Bool) async throws {
+        var saves = 0
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.host = "synthetic.invalid"
+            profile.username = "fixture"
+            try store.save(profile: profile)
+        }, prepare: { shell in
+            shell.savePassword = { secret, tile, user in
+                #expect(secret == "replacement" && user == "fixture" && tile.host == "synthetic.invalid")
+                saves += 1
+                return succeeds ? 0 : -1
+            }
+        }) { window in
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.host == "synthetic.invalid" })
+            card.showEnded(.signInRequired)
+            try perform("Edit Profile", on: card)
+            let editor = try #require(NSApp.windows.first { $0.isVisible && $0.title == "VM Setup" })
+            defer { editor.close() }
+            let save = try #require(buttons("Save Profile", in: editor).first)
+            save.performClick(nil)
+            try #require(card.needsRDPSignIn && saves == 0)
+            @MainActor func fields(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(fields) }
+            let form = try #require(editor.contentView)
+            let password = try #require(fields(form).first { $0.identifier?.rawValue == "vm.password" } as? NSSecureTextField)
+            password.stringValue = "replacement"
+            let remember = try #require(buttons("Save password in Keychain", in: editor).first)
+            remember.state = .on
+            save.performClick(nil)
+            #expect(saves == 1)
+            #expect(card.needsRDPSignIn == !succeeds)
+            #expect(card.primary.title == (succeeds ? "Reconnect" : "Sign In…"))
+            #expect(!card.hasLiveDesktop)
+        }
+    }
+
     @Test func rdpSignInExplainsWindowsAndLinuxAccountsWithoutRequiringSSH() async throws {
         try await withWorkspace(configure: { file in
             let store = try WorkspaceSettingsStore(url: file)

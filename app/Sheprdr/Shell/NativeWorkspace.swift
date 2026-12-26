@@ -24,9 +24,21 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var hostActions: [String: TileHostActions] = [:]
     private var minimizeAfterFullscreen = false
     private var restoreFullscreen = false
-    private lazy var settings = WorkspaceSettingsController(store: store) { [weak self] config in
-        self?.applySettings(config)
-    }
+    private lazy var settings: WorkspaceSettingsController = {
+        let controller = WorkspaceSettingsController(store: store) { [weak self] config in
+            self?.applySettings(config)
+        }
+        controller.savePassword = { [weak self] password, tile, user in
+            guard let self else { return errSecNotAvailable }
+            let result = savePassword(password, tile, user)
+            if result == errSecSuccess, let card = card(tile.id), card.needsRDPSignIn,
+               card.tile.hasSameRDPLogin(as: tile) {
+                card.showEnded(.disconnected)
+            }
+            return result
+        }
+        return controller
+    }()
     private var router: NativeInputRouter
     private var broadcast: [DesktopInputTarget] = []
     private lazy var banner = NSButton(title: "", target: self, action: #selector(clearInput))
