@@ -335,6 +335,9 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
         freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, options->dynamic_resolution) &&
         freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE) &&
         freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE) &&
+        // FreeRDP omits all RDPGFX 10.x capabilities when limited to AVC420.
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, TRUE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, TRUE) &&
         freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, FALSE) &&
         configure_account(settings, options->username) &&
         (options->password == NULL || freerdp_settings_set_string(settings, FreeRDP_Password, options->password));
