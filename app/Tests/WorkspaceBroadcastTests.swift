@@ -1,0 +1,73 @@
+#if canImport(CSheprdrRDP)
+import AppKit
+import Testing
+@testable import SheprdrCompanion
+
+extension NativeWorkspaceShellTests {
+    private static let broadcastWarning = "BROADCASTING INPUT TO 2 DESKTOPS — PRESS ESC OR CLICK TO STOP"
+
+    private func broadcastCards(_ window: NSWindow) throws -> [NativeTileCard] {
+        let content = try #require(window.contentView)
+        let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+        let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+        try #require(cards.count == 3)
+        return cards
+    }
+
+    private func chooseBroadcast(_ targets: [NativeTileCard], in window: NSWindow) async throws {
+        let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+        let item = try #require(menu.item(withTitle: "Broadcast Mode…"))
+        menu.performActionForItem(at: menu.index(of: item))
+        let sheet = try #require(window.attachedSheet)
+        defer { if window.attachedSheet === sheet { window.endSheet(sheet) } }
+        let start = try #require(buttons("Start Broadcast", in: sheet).first)
+        #expect(!start.isEnabled)
+        for (index, card) in targets.enumerated() {
+            let box = try #require(buttons(card.tile.label, in: sheet).first)
+            try #require(box.state == .off)
+            box.performClick(nil)
+            #expect(start.isEnabled == (index > 0))
+        }
+        start.performClick(nil)
+        for _ in 0..<100 where window.attachedSheet != nil { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(window.attachedSheet == nil)
+    }
+
+    @discardableResult private func pressKey(_ code: UInt16, _ text: String, in window: NSWindow,
+        type: NSEvent.EventType = .keyDown, flags: NSEvent.ModifierFlags = []) throws -> Bool {
+        let shell = try #require(window.delegate as? NativeWorkspace)
+        let key = try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+            charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        return shell.keyboard(key)
+    }
+
+    @Test func broadcastKeysOnlyReachCheckedSessionsAndEscapeReleasesThem() async throws {
+        try await withWorkspace { window in
+            let cards = try broadcastCards(window)
+            let peers = try cards.map { try attachReady($0, to: window) }
+            cards[1].focusButton.performClick(nil)
+            try await chooseBroadcast([cards[0], cards[2]], in: window)
+            let banner = try #require(buttons(Self.broadcastWarning, in: window).first)
+            #expect(!banner.isHidden && banner.frame.width == window.contentView?.bounds.width)
+            let background = try #require(banner.layer?.backgroundColor.flatMap { NSColor(cgColor: $0) }?.usingColorSpace(.sRGB))
+            #expect(background.redComponent > 0.65 && background.greenComponent < 0.2 && background.blueComponent < 0.25)
+            #expect(!banner.isBordered && banner.contentTintColor == .white && (banner.font?.pointSize ?? 0) >= 13)
+            #expect(try pressKey(0, "a", in: window, flags: [.shift]))
+            #expect(peers[0].keys == ["56:down", "0:down"])
+            #expect(peers[2].keys == peers[0].keys)
+            #expect(try pressKey(53, "\u{1B}", in: window))
+            #expect(peers[0].keys == ["56:down", "0:down", "0:up", "56:up"])
+            #expect(peers[2].keys == peers[0].keys)
+            #expect(peers[1].keys.isEmpty)
+            #expect(banner.isHidden)
+            #expect(try !pressKey(1, "s", in: window))
+            try await chooseBroadcast([cards[0], cards[2]], in: window)
+            #expect(!banner.isHidden)
+            banner.performClick(nil)
+            #expect(banner.isHidden)
+            #expect(try !pressKey(1, "s", in: window))
+        }
+    }
+}
+#endif

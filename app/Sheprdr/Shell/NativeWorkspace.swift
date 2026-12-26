@@ -26,6 +26,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self?.applySettings(config)
     }
     private var router: NativeInputRouter
+    private var broadcast: [DesktopInputTarget] = []
+    private lazy var banner = NSButton(title: "", target: self, action: #selector(clearInput))
+    private var bannerHeight: NSLayoutConstraint!
     private lazy var palette = CommandPalette()
     private var cards: [NativeTileCard] = []
     private var sessions: [String: any NativeDesktopSession] = [:]
@@ -102,21 +105,32 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         offlineBar.bezelStyle = .accessoryBarAction
         offlineBar.imagePosition = .imageLeading
         offlineBar.alignment = .left
-        for view in [sidebar, divider, grid, empty, offlineBar] as [NSView] {
+        banner.isHidden = true
+        banner.isBordered = false
+        banner.wantsLayer = true
+        banner.layer?.backgroundColor = NSColor(srgbRed: 0.75, green: 0.04, blue: 0.16, alpha: 1).cgColor
+        banner.contentTintColor = .white
+        banner.font = .boldSystemFont(ofSize: 13)
+        bannerHeight = banner.heightAnchor.constraint(equalToConstant: 0)
+        for view in [sidebar, divider, grid, empty, offlineBar, banner] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
         NSLayoutConstraint.activate([
+            banner.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            banner.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            banner.topAnchor.constraint(equalTo: content.topAnchor),
+            bannerHeight,
             sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            sidebar.topAnchor.constraint(equalTo: content.topAnchor),
+            sidebar.topAnchor.constraint(equalTo: banner.bottomAnchor),
             sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             sidebar.widthAnchor.constraint(equalToConstant: 224),
             divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            divider.topAnchor.constraint(equalTo: content.topAnchor),
+            divider.topAnchor.constraint(equalTo: banner.bottomAnchor),
             divider.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             divider.widthAnchor.constraint(equalToConstant: 1),
             grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
-            grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
+            grid.topAnchor.constraint(equalTo: banner.bottomAnchor, constant: 8),
             grid.bottomAnchor.constraint(equalTo: offlineBar.topAnchor, constant: -4),
             offlineBar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -4),
             offlineBar.leadingAnchor.constraint(equalTo: grid.leadingAnchor),
@@ -752,6 +766,26 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return commands
     }
 
+    @objc private func chooseBroadcast() {
+        guard let window, window.attachedSheet == nil else { return }
+        clearInput()
+        let choices = orderedCards.compactMap { card -> (WorkspaceConfig.Tile, DesktopInputTarget)? in
+            guard card.window === window, card.video?.hasFrame == true,
+                  let session = sessions[card.tile.id], session.status == .ready else { return nil }
+            return (card.tile, session.target)
+        }
+        _ = BroadcastPicker(window: window, desktops: choices) { [weak self] targets in
+            guard let self, let first = targets.first else { return }
+            select(first.id)
+            guard router.target == first else { return }
+            broadcast = targets
+            banner.title = "BROADCASTING INPUT TO \(targets.count) DESKTOPS — PRESS ESC OR CLICK TO STOP"
+            bannerHeight.constant = 36
+            banner.isHidden = false
+            self.window?.contentView?.layoutSubtreeIfNeeded()
+        }
+    }
+
     @objc private func disconnectAll() {
         for id in Set(sessions.keys).union(connecting.keys) { disconnect(id) }
     }
@@ -845,6 +879,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if router.target != nil { clearInput() }
             return false
         }
+        if !broadcast.isEmpty, event.keyCode == 53, event.type == .keyDown {
+            clearInput()
+            return true
+        }
         let captured = router.target != nil || router.isConsumedKey(event.keyCode)
         let effects: [NativeInputEffect]
         if event.type == .flagsChanged {
@@ -897,9 +935,14 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return !router.isModifierHeld(event.keyCode)
     }
 
-    private func clearInput() {
+    @objc private func clearInput() {
         cancelPaste()
         apply(router.deactivate())
+        if !broadcast.isEmpty {
+            broadcast.removeAll()
+            banner.isHidden = true
+            bannerHeight.constant = 0
+        }
         updateClipboardScope()
         for card in cards where card.selected { card.selected = false }
     }
@@ -924,8 +967,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case let .disconnect(target):
                 disconnect(target.id)
             case let .key(target, code, down, repeatKey):
-                guard let session = sessions[target.id], session.target == target else { continue }
-                session.key(code, down: down, repeated: repeatKey)
+                for recipient in broadcast.isEmpty ? [target] : broadcast {
+                    guard let session = sessions[recipient.id], session.target == recipient else { continue }
+                    session.key(code, down: down, repeated: repeatKey)
+                }
             case let .pointer(target, event):
                 guard let session = sessions[target.id], session.target == target else { continue }
                 session.pointer(event)
@@ -1488,6 +1533,7 @@ extension NativeWorkspace {
         popOut.keyEquivalentModifierMask = [.control, .command]
         view.addItem(withTitle: "Reconnect All", action: #selector(reconnectAll), keyEquivalent: "").target = self
         view.addItem(withTitle: "Disconnect All", action: #selector(disconnectAll), keyEquivalent: "").target = self
+        view.addItem(withTitle: "Broadcast Mode…", action: #selector(chooseBroadcast), keyEquivalent: "").target = self
         let auto = view.addItem(withTitle: "Auto-Reconnect", action: #selector(toggleReconnect), keyEquivalent: "")
         auto.target = self
         auto.state = config.window.autoReconnect == false ? .off : .on
