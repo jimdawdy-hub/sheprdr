@@ -46,6 +46,8 @@ For Sunshine, enter the displayed PIN on the server during first pairing. For RD
 
 You can connect several Sunshine desktops at once. Each tile runs a separate signed Moonlight helper over a private local socket. Disconnecting one tile leaves the others running. The number of smooth streams depends on the Mac's video decoder, network capacity and the selected resolutions and frame rates.
 
+In a local test, two independent Sunshine servers each streamed a 1280×800 desktop with 60 fps requested. Keyboard input changed only the selected desktop. The second stream kept responding after the first disconnected. This short test used synthetic screens and software encoding.
+
 Check an existing configuration with the bundled executable.
 
 ```sh
@@ -69,7 +71,7 @@ For a self-signed certificate, compare the full SHA-256 fingerprint with a trust
 
 After a rejected login, choose **Sign In…** on the tile to try another password. To update a saved password, choose **Edit Profile**, enter the new password, check **Save password in Keychain** and click **Save Profile**. Choose **Reconnect** when you’re ready to try again.
 
-The native client supports TLS and NLA. The bundled build omits Kerberos. On disposable Debian VMs, the native client connected to xrdp and to a headless GNOME Remote Desktop session, sent keyboard input and captured full-size screenshots. The xrdp tests also covered live resizing and two-way clipboard text.
+The native client supports TLS and NLA. The bundled build omits Kerberos. On disposable Debian VMs, the native client connected to xrdp, GNOME Remote Desktop 48.1 and KDE KRdp 6.7.4. All three accepted keyboard input and produced full-size screenshots. The xrdp tests also covered live resizing and two-way clipboard text.
 
 Local FreeRDP peers exercised NLA with both plain and domain-qualified user names. A Windows host and GNOME’s handoff from Remote Login to a user session still need separate checks.
 

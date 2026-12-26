@@ -17,11 +17,12 @@
 ### Remote desktops
 
 - Connect to Windows Remote Desktop, GNOME Desktop Sharing, KDE Plasma or xrdp with a hostname and port. Check the service and network path in Connection Doctor. Credential and certificate failures pause automatic reconnects.
+- Discovery and Connect now offer the same TLS and standard NLA options. This fixes a sign-in failure on KRdp 6.7.4 while preserving certificate checks.
 - For KDE Plasma with FreeRDP 3, use KRdp 6.4 or later. KRdp 6.3.5 can show video while ignoring key presses. [KDE’s keyboard fix](https://github.com/KDE/krdp/commit/0fcf4e51e4683d9253ad226c3d8b663651cec9e0)
 - Saving a corrected RDP password in VM Setup clears the previous sign-in error for that account. Choose **Reconnect** to try again.
 - RDP updates a display layer from new framebuffer revisions, requests resolution changes when supported, and shares text and images through the native clipboard channel.
 - A late RDP reply no longer overwrites a newer Mac copy. Targeted clipboard pushes ignore identical replies, and Sunshine cancels a queued push if the Mac clipboard changed after the click.
-- Each Sunshine stream runs in its own signed helper. Use tile speakers or **Audio Follows Focus** to play audio from RDP or Sunshine.
+- Each Sunshine stream runs in its own signed helper. Disconnecting one desktop leaves the others running. Use tile speakers or **Audio Follows Focus** to play audio from RDP or Sunshine.
 - Disconnecting a desktop stops queued input and clipboard requests before background cleanup finishes.
 - Removing a broadcast target, switching workspaces or quitting no longer briefly restores automatic sharing to departing desktops.
 - Copy an original-resolution screenshot or request an alert when a desktop changes or becomes idle.
