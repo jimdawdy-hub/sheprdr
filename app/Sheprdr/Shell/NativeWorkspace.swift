@@ -362,8 +362,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for card in cards { card.clipboardDisabled = !broadcast.isEmpty || config.clipboard.mode == "none" }
         updateClipboardScope()
         let active = cards.compactMap { card -> WorkspaceConfig.Tile? in
-            let id = card.tile.id
-            return clipboardSessions[id]?.status == .ready ? connectionProfiles[id] : nil
+            let tile = card.tile
+            guard clipboardSessions[tile.id]?.status == .ready, matchesConnectedDesktop(tile),
+                  let live = connectionProfiles[tile.id], live.sshTarget == tile.sshTarget,
+                  live.clipboardSession == tile.clipboardSession,
+                  live.effectiveSessionType == tile.effectiveSessionType else { return nil }
+            return live
         }
         let next = NativeClipboardController(config: config, profiles: active) { [weak self] status in
             guard let id = status.target else { return }

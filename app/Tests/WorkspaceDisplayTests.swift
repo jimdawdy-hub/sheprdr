@@ -292,5 +292,53 @@ extension NativeWorkspaceShellTests {
             #expect(card.activity.isEmpty)
         }
     }
+
+    @Test(arguments: ["remove", "target", "login", "display", "address"])
+    func enablingClipboardNeverRestartsAnEditedSunshineDestination(_ field: String) async throws {
+        let env = "SHEPRDR_CLIPHUB_MAC"
+        let old = ProcessInfo.processInfo.environment[env]
+        defer {
+            if let old { setenv(env, old, 1) } else { unsetenv(env) }
+        }
+        var url: URL?
+        try await withWorkspace(configure: { file in
+            url = file
+            let helper = file.deletingLastPathComponent().appendingPathComponent("relay-fixture")
+            try "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$0.calls\"\nexec /bin/cat\n"
+                .write(to: helper, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+            try #require(setenv(env, helper.path, 1) == 0)
+            let store = try WorkspaceSettingsStore(url: file)
+            try store.save(clipboardMode: "none")
+            var remote = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .moonlight }))
+            remote.sshTarget = "original.invalid"
+            try store.save(profile: remote)
+        }) { window in
+            let file = try #require(url)
+            let log = file.deletingLastPathComponent().appendingPathComponent("relay-fixture.calls")
+            let card = try #require(window.contentView?.setupViews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .moonlight })
+            let live = try attachReady(card, to: window, transport: .moonlight)
+            let store = try WorkspaceSettingsStore(url: file)
+            var remote = WorkspaceProfile(tile: card.tile)
+            switch field {
+            case "remove": remote.sshTarget = ""
+            case "target": remote.sshTarget = "replacement.invalid"
+            case "login": remote.clipboardSession = "c2"
+            case "display": remote.sessionType = "x11"
+            default: remote.host = "new.invalid"
+            }
+            let changed = try store.save(profile: remote)
+            let help = try #require(NSApp.helpMenu)
+            help.performActionForItem(at: help.indexOfItem(withTitle: "Clipboard Help"))
+            let settings = try #require(NSApp.windows.first { $0.isVisible && $0.title == "Clipboard" })
+            defer { settings.close() }
+            try #require(buttons("Mac → Guest", in: settings).first).performClick(nil)
+            try #require(buttons("Save Clipboard", in: settings).first).performClick(nil)
+            try #require(card.oneWayClipboard && !live.disconnected && changed.tiles.contains(card.tile))
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(!FileManager.default.fileExists(atPath: log.path))
+        }
+    }
 }
 #endif
