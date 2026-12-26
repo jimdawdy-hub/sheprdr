@@ -8,6 +8,7 @@ mode = "focused"
 max_bytes = 1048576
 
 [cotal]
+enabled = false
 executable = "~/.local/bin/cotal"
 space = "main"
 

@@ -17,7 +17,9 @@ mac_hotkey = "ctrl+opt+shift+m"
 mode = "focused"
 max_bytes = 1048576  # UTF-8 bytes per change, in each direction
 
+# Optional. Enable Cotal in Settings → Integrations to show the mesh and run the watcher.
 [cotal]
+enabled = false
 executable = "~/.local/bin/cotal"
 space = "main"
 

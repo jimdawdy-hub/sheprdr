@@ -189,26 +189,22 @@ struct WorkspaceConfig: Decodable {
     }
 
     struct Cotal: Decodable {
-        /// The configured executable with a leading `~/` resolved to the
-        /// current user's home directory.
-        let executable: URL
-        let space: String
-        let agentTiles: [String: String]
+        private var optIn: Bool?
+        private var path: String?
+        private var spaceName: String?
+        private var assignments: [String: String]?
 
-        enum CodingKeys: String, CodingKey {
-            case executable, space
-            case agentTiles = "agent_tiles"
-        }
+        var enabled: Bool { optIn ?? false }
+        var executablePath: String { path ?? "~/.local/bin/cotal" }
+        var executable: URL { WorkspaceConfig.resolveHomeRelativePath(executablePath) }
+        var space: String { spaceName ?? "main" }
+        var agentTiles: [String: String] { assignments ?? [:] }
 
-        init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            let raw = try container.decode(String.self, forKey: .executable)
-            guard (raw.hasPrefix("/") && raw.count > 1) || (raw.hasPrefix("~/") && raw.count > 2) else {
-                throw InvalidSetting("cotal.executable", "must be an absolute path or begin with ~/.")
-            }
-            self.executable = WorkspaceConfig.resolveHomeRelativePath(raw)
-            self.space = try container.decode(String.self, forKey: .space)
-            self.agentTiles = try container.decodeIfPresent([String: String].self, forKey: .agentTiles) ?? [:]
+        private enum CodingKeys: String, CodingKey {
+            case optIn = "enabled"
+            case path = "executable"
+            case spaceName = "space"
+            case assignments = "agent_tiles"
         }
     }
 
@@ -216,6 +212,16 @@ struct WorkspaceConfig: Decodable {
     let clipboard: Clipboard
     let tiles: [Tile]
     let cotal: Cotal
+
+    private enum CodingKeys: CodingKey { case window, clipboard, tiles, cotal }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        window = try values.decode(Window.self, forKey: .window)
+        clipboard = try values.decode(Clipboard.self, forKey: .clipboard)
+        tiles = try values.decode([Tile].self, forKey: .tiles)
+        cotal = try values.decodeIfPresent(Cotal.self, forKey: .cotal) ?? Cotal()
+    }
 
     func tile(forAgent name: String) -> Tile? {
         guard let id = cotal.agentTiles[name] else { return nil }
@@ -252,6 +258,10 @@ struct WorkspaceConfig: Decodable {
         }
         guard (1...1_048_576).contains(clipboard.maxBytes) else {
             throw InvalidSetting("clipboard.max_bytes", "must be in 1...1048576.")
+        }
+        let path = cotal.executablePath
+        guard (path.hasPrefix("/") && path.count > 1) || (path.hasPrefix("~/") && path.count > 2) else {
+            throw InvalidSetting("cotal.executable", "must be an absolute path or begin with ~/.")
         }
         guard Self.matches(cotal.space, "[A-Za-z0-9_][A-Za-z0-9_.-]*") else {
             throw InvalidSetting("cotal.space", "must name a space.")
