@@ -175,5 +175,56 @@ extension NativeWorkspaceShellTests {
             #expect(peers[0].pasted.isEmpty)
         }
     }
+
+    @Test func sunshineClipboardRunsOnlyForLiveDesktopsAndLeavesRDPAvailable() async throws {
+        let env = "SHEPRDR_CLIPHUB_MAC"
+        let old = ProcessInfo.processInfo.environment[env]
+        defer {
+            if let old { setenv(env, old, 1) }
+            else { unsetenv(env) }
+        }
+        var marker: URL?
+        try await withWorkspace(configure: { file in
+            let helper = file.deletingLastPathComponent().appendingPathComponent("clip-fixture")
+            marker = helper.appendingPathExtension("pid")
+            try "#!/bin/sh\necho $$ >> \"$0.pid\"\nexec /bin/cat\n"
+                .write(to: helper, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+            try #require(setenv(env, helper.path, 1) == 0)
+            try #require(ProcessInfo.processInfo.environment[env] == helper.path)
+            let store = try WorkspaceSettingsStore(url: file)
+            var remote = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .moonlight }))
+            remote.sshTarget = "guest-fixture.invalid"
+            try store.save(profile: remote)
+        }) { window in
+            let log = try #require(marker)
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let rdp = cards[0]
+            let sunshine = cards[2]
+            try attachReady(rdp, to: window)
+            shell.attach(RDPClipboardTests.Peer(rdp.tile.id), profile: rdp.tile)
+            rdp.focusButton.performClick(nil)
+            try await Task.sleep(for: .milliseconds(350))
+            #expect(!FileManager.default.fileExists(atPath: log.path))
+            try #require(rdp.clipboardConnected)
+            let desktop = try attachReady(sunshine, to: window)
+            desktop.status = .connecting
+            try await Task.sleep(for: .milliseconds(180))
+            #expect(!FileManager.default.fileExists(atPath: log.path))
+            desktop.status = .ready
+            for _ in 0..<90 where !FileManager.default.fileExists(atPath: log.path) { try await Task.sleep(for: .milliseconds(20)) }
+            let pids = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").compactMap { Int32($0) }
+            try #require(pids.count == 1)
+            let pid = pids[0]
+            #expect(kill(pid, 0) == 0 && rdp.clipboardConnected)
+            sunshine.primary.performClick(nil)
+            for _ in 0..<80 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(kill(pid, 0) == -1 && errno == ESRCH)
+            #expect(rdp.clipboardConnected && rdp.sendClipboard.isEnabled)
+        }
+    }
 }
 #endif

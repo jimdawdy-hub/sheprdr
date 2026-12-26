@@ -308,14 +308,17 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func configureClipboard() {
         updateClipboardScope()
-        let active = cards.filter { !removed.contains($0.tile.id) }.map { connectionProfiles[$0.tile.id] ?? $0.tile }
+        let active = cards.compactMap { card -> WorkspaceConfig.Tile? in
+            let id = card.tile.id
+            return sessions[id]?.status == .ready ? connectionProfiles[id] : nil
+        }
         let next = NativeClipboardController(config: config, profiles: active) { [weak self] status in
             guard let id = status.target else { return }
             self?.card(id)?.updateClipboard(state: status.state)
         }
         if clipboard?.arguments == next?.arguments { return }
         clipboard?.stop()
-        for card in cards { card.updateClipboard(state: "unavailable") }
+        for card in cards where card.tile.kind == .moonlight { card.updateClipboard(state: "unavailable") }
         clipboard = next
         clipboard?.start()
         clipboard?.setFocus(router.target?.id)
@@ -442,6 +445,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard sidebar.states[id] != state else { return }
         if status == .ready { recovery[id]?.schedule.connected() }
         sidebar.states[id] = state
+        if status == .ready && connectionProfiles[id]?.kind == .moonlight { configureClipboard() }
         layoutGrid()
         renderRoster()
     }
