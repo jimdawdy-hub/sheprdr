@@ -350,10 +350,12 @@ extension NativeWorkspaceShellTests {
         }
     }
 
-    @Test(arguments: [false, true])
-    func disconnectingABroadcastTargetNeverRestartsItsClipboard(all: Bool) async throws {
+    @Test(arguments: ["disconnect", "all", "remove", "workspace"])
+    func disconnectingABroadcastTargetNeverRestartsItsClipboard(_ action: String) async throws {
         try await withWorkspace(configure: { file in
-            try WorkspaceSettingsStore(url: file).save(clipboardMode: "shared")
+            let store = try WorkspaceSettingsStore(url: file)
+            try store.save(clipboardMode: "shared")
+            try store.saveWorkspace(name: "Single", tiles: ["omarchy"])
         }) { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
             let cards = try broadcastCards(window)
@@ -367,15 +369,17 @@ extension NativeWorkspaceShellTests {
             try #require(peers.allSatisfy { $0.active })
             try await chooseBroadcast(Array(cards.prefix(2)), in: window)
             try #require(peers.allSatisfy { !$0.active && $0.activations == 1 })
-            if all {
+            switch action {
+            case "all":
                 let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
                 let item = try #require(view.item(withTitle: "Disconnect All"))
                 view.performActionForItem(at: view.index(of: item))
-            } else {
-                cards[1].primary.performClick(nil)
+            case "remove": cards[1].removeButton.performClick(nil)
+            case "workspace": try #require(buttons("Single", in: window).first).performClick(nil)
+            default: cards[1].primary.performClick(nil)
             }
             for (index, peer) in peers.enumerated() {
-                if all || index == 1 {
+                if action == "all" || (action == "workspace" ? peer.target.id != "omarchy" : index == 1) {
                     #expect(!peer.active && peer.activations == 1)
                     #expect(peer.disconnects == 1)
                 } else {

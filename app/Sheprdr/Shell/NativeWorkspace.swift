@@ -280,7 +280,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let visible = ids.subtracting(removed)
         for id in existing.keys where !visible.contains(id) {
             detached[id]?.close()
-            disconnect(id)
+            disconnect(id, refreshClipboard: false)
             hostActions.removeValue(forKey: id)?.stop()
         }
         if let selected, !visible.contains(selected) { self.selected = nil }
@@ -338,7 +338,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func applySettings(_ updated: WorkspaceConfig) {
-        clearInput()
+        releaseInput()
         if updated.window.followFocusAudio != config.window.followFocusAudio {
             for id in unmuted { stopAudio(id) }
         }
