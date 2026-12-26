@@ -111,5 +111,62 @@ struct NativeClipboardChildTests {
         }
         for pid in second { #expect(kill(pid, 0) == -1 && errno == ESRCH) }
     }
+
+    @Test func immediateRestartFromAnUnavailableCallbackDoesNotScheduleASecondHelper() async throws {
+        let fixture = try Fixture(#"""
+        [ -f "$0.pids" ] && retry=1
+        echo "$$ $$" >> "$0.pids"
+        [ "$retry" = 1 ] || exit 23
+        echo '{"target":"peer","state":"connected"}'
+        exec /bin/sleep 10
+        """#)
+        defer { fixture.remove() }
+        var states: [String] = []
+        weak var active: NativeClipboardController?
+        let controller = try fixture.controller { status in
+            states.append(status.state)
+            if status.state == "helper_unavailable" {
+                active?.stop()
+                active?.start()
+            }
+        }
+        active = controller
+        controller.start()
+        defer { controller.stop() }
+        let replacement = try await fixture.processes(line: 1)[0]
+        defer {
+            controller.stop()
+            var info = siginfo_t()
+            if getpgid(replacement) == replacement,
+               waitid(P_PID, id_t(replacement), &info, WNOHANG | WNOWAIT | WEXITED) == 0 {
+                kill(replacement, SIGKILL)
+                waitpid(replacement, nil, 0)
+            }
+        }
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(states == ["helper_unavailable", "connected"])
+        #expect(try String(contentsOf: fixture.log, encoding: .utf8).split(separator: "\n").count == 2)
+        controller.stop()
+        #expect(kill(replacement, 0) == -1 && errno == ESRCH)
+    }
+
+    @Test func stoppingFromAStatusCallbackDiscardsBufferedUpdatesFromThatHelper() async throws {
+        let fixture = try Fixture(#"""
+        printf '{"target":"peer","state":"connected"}\n{"target":"peer","state":"stale"}\n'
+        exec /bin/sleep 10
+        """#)
+        defer { fixture.remove() }
+        weak var active: NativeClipboardController?
+        var states: [String] = []
+        let controller = try fixture.controller { status in
+            states.append(status.state)
+            active?.stop()
+        }
+        active = controller
+        controller.start()
+        defer { controller.stop() }
+        for _ in 0..<100 where states.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(states == ["connected"])
+    }
 }
 #endif

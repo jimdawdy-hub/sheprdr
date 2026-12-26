@@ -172,6 +172,7 @@ final class NativeClipboardController {
             for status in statuses.append(Data(buffer.prefix(count))) {
                 if status.state == "connected" || status.state == "focused" { delay = 1 }
                 onStatus(status)
+                guard child?.id == id else { return }
             }
         } else if count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             unavailable()
@@ -209,8 +210,10 @@ final class NativeClipboardController {
 
     private func unavailable() {
         retire()
-        for peer in peers { onStatus(.init(target: peer, state: "helper_unavailable")) }
-        guard running, retry == nil else { return }
+        for peer in peers {
+            onStatus(.init(target: peer, state: "helper_unavailable"))
+            guard running, child == nil, retry == nil else { return }
+        }
         let interval = delay
         delay = min(delay * 2, 8)
         retry = Task { [weak self] in
