@@ -32,7 +32,7 @@ make package-mac
 codesign --verify --deep --strict app/.build/Sheprdr.app
 ```
 
-`make native-deps` builds the pinned FreeRDP and Moonlight dependencies. Rerun it when upgrading to pick up the embedded audio and display channels. `make package-mac` produces the ad-hoc-signed Intel bundle at `app/.build/Sheprdr.app` with the Mac clipboard helper, a signed Moonlight helper and the runtime libraries.
+`make native-deps` builds the pinned FreeRDP and Moonlight dependencies. Rerun it when upgrading to pick up self-contained Windows sign-in support and the audio and display channels. `make package-mac` produces the ad-hoc-signed Intel bundle at `app/.build/Sheprdr.app` with the Mac clipboard helper, a signed Moonlight helper and the runtime libraries.
 
 ### Configure and launch
 

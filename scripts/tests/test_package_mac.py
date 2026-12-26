@@ -10,6 +10,12 @@ bundle = Path(__file__).resolve().parents[2] / "app" / ".build" / "Sheprdr.app"
 
 
 class ReleaseBundleTests(unittest.TestCase):
+    def test_nla_needs_no_external_openssl_module(self):
+        # A clean Mac has no Homebrew OpenSSL provider for Windows logins.
+        winpr = (bundle / "Contents/Frameworks/libwinpr3.3.dylib").read_bytes()
+        for setting in (b"WITH_INTERNAL_MD4=ON", b"WITH_INTERNAL_RC4=ON"):
+            self.assertTrue(setting in winpr, f"Missing {setting!r}. Rerun make native-deps.")
+
     def test_version_matches_changelog(self):
         changelog = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
         release = re.search(r"^## \[v\.(\d+\.\d+\.\d+)\]", changelog.read_text(), re.MULTILINE)
