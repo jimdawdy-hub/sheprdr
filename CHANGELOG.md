@@ -18,12 +18,14 @@
 
 - Connect to Windows Remote Desktop, GNOME Desktop Sharing, KDE Plasma or xrdp with a hostname and port. Check the service and network path in Connection Doctor. Credential and certificate failures pause automatic reconnects.
 - RDP updates a display layer from new framebuffer revisions, requests resolution changes when supported, and shares text and images through the native clipboard channel.
+- A late RDP reply no longer overwrites a newer Mac copy. Targeted clipboard pushes ignore identical replies, and Sunshine cancels a queued push if the Mac clipboard changed after the click.
 - Each Sunshine stream runs in its own signed helper. Use tile speakers or **Audio Follows Focus** to play audio from RDP or Sunshine.
+- Disconnecting a desktop stops queued input and clipboard requests before background cleanup finishes.
 - Copy an original-resolution screenshot or request an alert when a desktop changes or becomes idle.
 
 ### Host tools
 
-- Drop files onto a desktop with SSH and SFTP configured. Confirm the destination before transfer. Progress counts completed files. Only completed uploads replace matching filenames. An interruption can leave a hidden `.sheprdr-<id>.part` file.
+- Drop files onto a desktop with SSH and SFTP configured. Confirm the destination before transfer. Each drop requires unique filenames. Progress counts completed files. Only completed uploads replace matching filenames. An interruption can leave a hidden `.sheprdr-<id>.part` file.
 - Open SSH in Terminal, request Linux CPU, memory and GPU readings, confirm an xrdp or Sunshine service restart, or send a Wake-on-LAN packet to a configured adapter.
 
 [Installation and limits](README.md) · [Compare with v.0.0.2](https://github.com/jimdawdy-hub/sheprdr/compare/v.0.0.2..v.0.1.0)

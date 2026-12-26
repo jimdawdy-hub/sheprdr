@@ -143,6 +143,8 @@ In **VM Setup**, enter an **SSH target** such as `user@host` or an alias from yo
 - **Restart Remote Desktop Service** asks for confirmation before restarting Linux xrdp via noninteractive sudo or the Sunshine user service. Restarting a service can disconnect other users. This action does not manage Windows or GNOME services.
 - **Wake-on-LAN** sends a local network wake packet to the configured `wake_mac` address. It requires a compatible adapter on the local network and works without SSH.
 
+Give each file in a drop a distinct name. Sheprdr rejects matching filenames, including names that differ only in capitalization, before starting the transfer.
+
 Sheprdr checks each file’s identity before and after confirmation and sends a private local copy. Allow free space for the largest file. Finish editing files before dropping them. The same file can still change in place before its copy starts.
 
 Each upload uses a hidden `.sheprdr-<id>.part` file in the destination folder. Sheprdr renames it only after the transfer finishes. Replacing an existing file requires a server that supports overwriting by rename. Sheprdr requests owner-only permissions for the new file, so a replacement can change who has access. An interruption or failed rename can leave the hidden file behind.
@@ -173,6 +175,8 @@ Open **Settings → Clipboard** or **Help → Clipboard Help** for sharing optio
 Copy plain text, click the connected desktop or its **Focus** button, then press **Command–V** or choose **Edit → Paste**. You can copy before selecting the desktop. This works with the default profile and requires no SSH setup. In an RDP terminal that uses Control–Shift–V, press **Command–Shift–V**. Use the guest’s own paste shortcut to paste its existing clipboard.
 
 Sheprdr skips file URLs and Mac clipboard items marked concealed or transient during automatic sharing on both protocols. An explicit paste or clipboard push can still send marked text. Only use it on a trusted desktop.
+
+If the Mac clipboard changes before the Sunshine helper handles a push, the push fails. Copy the intended text and click the clipboard icon again. Sheprdr ignores an identical reply from the destination to keep a targeted paste from spreading to other desktops. A deliberate repeat of the same text can also be ignored until you copy something different.
 
 Enable clipboard redirection on the RDP server for two-way text and image copies. The Mac uses PNG or TIFF. RDP uses PNG or uncompressed 24-bit or 32-bit Windows bitmaps. Images are limited to 8,192 pixels per side, 16 megapixels and 64 MiB per transfer. The workspace byte limit applies to text.
 
@@ -214,7 +218,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 
 Run `make test` for the shared tests and `make test-native` on the Intel Mac for the native bridge and app suites. For a disposable Wayland test compositor, set `SHEPRDR_WAYLAND_TEST_DISPLAY` to its absolute socket path under `/tmp` and have `wl-copy` and `wl-paste` available.
 
-On the Intel test Mac, standalone Command Line Tools required a SwiftPM overlay for Swift Testing. The [build record](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7264869281) shows that setup and the verification commands. [Original implementation handoff and test plan](ARCHITECTURE.md)
+Run the native suite in an unlocked graphical session so macOS can enter and leave full screen. On the Intel test Mac, standalone Command Line Tools required a SwiftPM overlay for Swift Testing. The [build record](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7264869281) shows that setup and the verification commands. [Original implementation handoff and test plan](https://github.com/jimdawdy-hub/sheprdr/blob/v.0.1.0/ARCHITECTURE.md)
 
 Set `SHEPRDR_FRAME_STATS=1` before launching from a terminal to emit opt-in JSON frame samples to stderr. Use counter differences within the same connection generation and Moonlight renderer epoch. RDP reports drawn and coalesced framebuffer revisions. Moonlight reports submissions and sequence gaps, plus AVFoundation presentation and drop counters on macOS 14.4 or later.
 
