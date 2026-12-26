@@ -100,6 +100,50 @@ private struct HostActionFixture {
     #expect(badge.stringValue.isEmpty && badge.toolTip == nil)
 }
 
+@Test @MainActor func tileHostActionsCancelHiddenTelemetryAndRecoverAfterFailure() async throws {
+    let fixture = try HostActionFixture(#"""
+    if [ ! -e "$0.record" ]; then
+        echo "$$" > "$0.record"
+        exec /bin/sleep 20
+    fi
+    if [ ! -e "$0.ready" ]; then
+        echo 'private synthetic process output'
+        exit 1
+    fi
+    /bin/cat <<'SAMPLE'
+    cpu 1 2 3 4 5 6 7 8
+    cpu 1 2 3 5 5 6 7 8
+    MemTotal: 2048 kB
+    MemAvailable: 1024 kB
+    SAMPLE
+    """#)
+    defer { fixture.remove() }
+    var settings = WorkspaceProfile(host: "desktop.invalid")
+    settings.sshTarget = "guest@synthetic"
+    settings.telemetry = true
+    let card = try NativeTileCard(tile: fixture.store.preview(profile: settings))
+    let actions = TileHostActions(card: card, operations: fixture.operations)
+    defer { actions.stop() }
+    let target = DesktopInputTarget(id: card.tile.id, generation: 1, transport: .rdp)
+    actions.update(profile: card.tile, target: target, visible: true, now: 0)
+    try await fixture.wait { !fixture.record.isEmpty }
+    let pid = try #require(Int32(fixture.record.trimmingCharacters(in: .whitespacesAndNewlines)))
+    try #require(pid > 1 && kill(pid, 0) == 0)
+    actions.update(profile: card.tile, target: target, visible: false, now: 1)
+    try await fixture.wait { kill(pid, 0) == -1 && errno == ESRCH }
+    actions.update(profile: card.tile, target: target, visible: true, now: 2)
+    let labels = card.subviews.compactMap { $0 as? NSTextField }
+    try await fixture.wait { labels.contains { $0.stringValue == "Stats unavailable" } }
+    let badge = try #require(labels.first { $0.stringValue == "Stats unavailable" })
+    #expect(badge.toolTip == HostOperationError.commandFailed.localizedDescription)
+    try Data().write(to: fixture.executable.appendingPathExtension("ready"))
+    actions.update(profile: card.tile, target: target, visible: true, now: 12)
+    try await fixture.wait { badge.stringValue == "CPU 0% · RAM 50%" }
+    #expect(badge.toolTip?.contains("GPU") == false)
+    actions.update(profile: card.tile, target: nil, visible: true, now: 13)
+    #expect(badge.stringValue.isEmpty && badge.toolTip == nil)
+}
+
 extension NativeWorkspaceShellTests {
     @Test(arguments: [true, false])
     func tileHostActionsConfirmTheExactOfflineServiceAndInvalidateStaleChoices(rdp: Bool) async throws {
