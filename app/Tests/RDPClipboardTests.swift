@@ -96,6 +96,51 @@ struct RDPClipboardTests {
         #expect(!replacement.active && replacement.offered.isEmpty)
     }
 
+    @Test func imageSyncOffersBothMacTypesAndDropsWorkOnFocusChange() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let one = Peer("one"), two = Peer("two")
+        let sessions = ["one": one, "two": two]
+        controller.update(sessions: sessions, focus: nil, config: shared)
+        one.next = .dib(dib)
+        controller.poll()
+        for _ in 0..<150 where two.offered.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let png = try #require(board.data(forType: .png))
+        let tiff = try #require(board.data(forType: .tiff))
+        guard case let .image(toPeer) = two.offered.first else {
+            Issue.record("Image missing")
+            return
+        }
+        #expect(try RDPClipboardImage(png: png).dib == toPeer.dib)
+        #expect(try RDPClipboardImage(tiff: tiff).dib == toPeer.dib)
+        let count = board.changeCount
+        two.next = .png(png)
+        controller.poll()
+        try await Task.sleep(for: .milliseconds(60))
+        controller.poll()
+        #expect(one.offered.isEmpty && board.changeCount == count)
+        copy("different", to: board)
+        controller.poll()
+        board.clearContents()
+        #expect(board.setData(tiff, forType: .tiff))
+        controller.poll()
+        for _ in 0..<150 where one.offered.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        guard case let .image(mac) = one.offered.last else {
+            Issue.record("Expected Mac image")
+            return
+        }
+        #expect(mac.dib == toPeer.dib)
+        copy("before change", to: board)
+        controller.poll()
+        one.next = .png(png)
+        controller.poll()
+        controller.update(sessions: sessions, focus: two.target, config: focused)
+        try await Task.sleep(for: .milliseconds(60))
+        controller.poll()
+        #expect(board.string(forType: .string) == "before change")
+    }
+
     @Test func explicitPasteSnapshotsOneValueAndRechecksTheLiveTarget() async throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
