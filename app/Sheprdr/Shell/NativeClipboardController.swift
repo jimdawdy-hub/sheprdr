@@ -31,7 +31,8 @@ final class NativeClipboardController {
 
     init?(config: WorkspaceConfig, profiles: [WorkspaceConfig.Tile], onStatus: @escaping (ClipboardHelperStatus) -> Void) {
         let configuredPeers = profiles.compactMap { tile -> Peer? in
-            guard let target = tile.sshTarget, tile.kind != .macAnchor else { return nil }
+            // RDP uses CLIPRDR even if the profile also has SSH for file transfer.
+            guard tile.kind == .moonlight, let target = tile.sshTarget else { return nil }
             return Peer(id: tile.id, target: target, kind: tile.effectiveSessionType,
                         session: tile.clipboardSession)
         }
