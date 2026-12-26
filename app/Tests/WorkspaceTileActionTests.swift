@@ -67,5 +67,66 @@ extension NativeWorkspaceShellTests {
             #expect(cards[1].window === window && cards[2].window === window)
         }
     }
+
+    @Test func doctorOnFailedTileRequiresConfirmationBeforeForgettingTheShownPin() async throws {
+        let fingerprint = String(repeating: "12", count: 32)
+        var url: URL?
+        try await withWorkspace(configure: { file in
+            url = file
+            let store = try WorkspaceSettingsStore(url: file)
+            let tile = try #require(store.config.tiles.first { $0.id == "vm100" })
+            var profile = WorkspaceProfile(tile: tile)
+            profile.host = "127.0.0.1"
+            profile.certificateSHA256 = fingerprint
+            try store.save(profile: profile)
+        }) { window in
+            let file = try #require(url)
+            let content = try #require(window.contentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.id == "vm100" })
+            try #require(card.tile.username == nil && card.tile.host == "127.0.0.1")
+            card.showEnded(.failed("The RDP certificate changed."))
+            content.layoutSubtreeIfNeeded()
+            @MainActor func doctorButton(_ title: String) throws -> NSButton {
+                let pop = try #require(NSApp.windows.first { $0.isVisible && !buttons("Retry", in: $0).isEmpty })
+                return try #require(buttons(title, in: pop).first)
+            }
+            card.doctorButton.performClick(nil)
+            let retry = try doctorButton("Retry")
+            var logins = 0
+            let cancel = Timer(timeInterval: 0.15, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    if NSApp.modalWindow != nil { logins += 1 }
+                    NSApp.abortModal()
+                }
+            }
+            RunLoop.main.add(cancel, forMode: .modalPanel)
+            defer { cancel.invalidate() }
+            retry.performClick(nil)
+            #expect(logins == 1)
+            let live = try attachReady(card, to: window)
+            try perform("Connection Doctor", on: card)
+            try doctorButton("Retry").performClick(nil)
+            #expect(live.disconnected && logins == 2)
+            cancel.invalidate()
+            try perform("Connection Doctor", on: card)
+            try doctorButton("Edit Profile").performClick(nil)
+            let editor = try #require(NSApp.windows.first { $0.isVisible && $0.title == "VM Setup" })
+            editor.close()
+            for choice in ["Cancel", "Forget Certificate"] {
+                try perform("Connection Doctor", on: card)
+                try doctorButton("Forget Certificate").performClick(nil)
+                let sheet = try #require(window.attachedSheet)
+                #expect(card.tile.certificateSHA256 == fingerprint)
+                let button = try #require(buttons(choice, in: sheet).first)
+                button.performClick(nil)
+                for _ in 0..<100 where window.attachedSheet != nil { try await Task.sleep(for: .milliseconds(20)) }
+                let expected = choice == "Cancel" ? fingerprint : nil
+                #expect(card.tile.certificateSHA256 == expected)
+                #expect(try WorkspaceSettingsStore(url: file).config.tiles.first { $0.id == "vm100" }?.certificateSHA256 == expected)
+            }
+        }
+    }
 }
 #endif

@@ -252,6 +252,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                      (card.focusButton, #selector(selectCard(_:))),
                                      (card.zoomButton, #selector(zoomCard(_:))),
                                      (card.popOutButton, #selector(popOutCard(_:))),
+                                     (card.doctorButton, #selector(diagnose(_:))),
                                      (card.removeButton, #selector(removeCard(_:))), (card.sendClipboard, #selector(sendClipboard(_:)))] {
                 button.target = self
                 button.action = action
@@ -440,6 +441,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.target = self
             item.representedObject = id
         }
+        item("Connection Doctor", #selector(diagnose(_:)))
         item("Edit Profile", #selector(editTile(_:)))
         let title = splitPins.contains(id) ? "Unpin from Split" : "Pin for Split"
         item(title, #selector(toggleSplitPin(_:)))
@@ -456,8 +458,40 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func editTile(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
+        editProfile(id)
+    }
+
+    private func editProfile(_ id: String) {
         clearInput()
         settings.showVMSetup(profileID: id)
+    }
+
+    @objc private func diagnose(_ sender: AnyObject) {
+        guard let id = (sender as? NSButton)?.identifier?.rawValue ?? (sender as? NSMenuItem)?.representedObject as? String,
+              let card = card(id) else { return }
+        clearInput()
+        let tile = card.tile
+        ConnectionDoctor.show(for: tile, reason: card.status.stringValue, relativeTo: (sender as? NSButton) ?? card,
+            retry: { [weak self, weak card] in
+                guard let self, let card else { return }
+                disconnect(id)
+                connectCard(card.primary)
+            }, edit: { [weak self] in self?.editProfile(id) },
+            forgetCertificate: { [weak self] in self?.confirmForget(tile) })
+    }
+
+    private func confirmForget(_ tile: WorkspaceConfig.Tile) {
+        guard let owner = card(tile.id)?.window, let pin = tile.certificateSHA256 else { return }
+        let alert = NSAlert()
+        alert.messageText = "Forget the certificate for \(tile.label)?"
+        alert.informativeText = "Verify the change with the administrator of \(tile.host ?? tile.label) before resetting trust. The saved SHA-256 fingerprint is \(pin)."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Forget Certificate").hasDestructiveAction = true
+        alert.beginSheetModal(for: owner) { [weak self] result in
+            guard result == .alertSecondButtonReturn, let self else { return }
+            do { applySettings(try store.forgetRDPCertificate(for: tile)) }
+            catch { NSAlert(error: error).runModal() }
+        }
     }
 
     @objc private func disconnectTile(_ sender: NSMenuItem) {
