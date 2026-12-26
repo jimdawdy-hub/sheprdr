@@ -1116,6 +1116,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     visible: visible, thumbnail: card.isThumbnail,
                     streaming: session.target.transport == .moonlight, now: now)
                 card.showReady(session, present: present)
+                if now >= display.nextObservation {
+                    display.nextObservation = now + 1
+                    _ = display.watchdog.observe(lastDamageTime: session.lastDamageTime,
+                        visualFingerprint: card.video?.visualFingerprint(), now: now)
+                    card.activity = display.watchdog.activity(now: now)
+                }
                 if session.target.transport == .rdp && card.tile.dynamicResolution != false {
                     let enlarged = zoomed == id || detached[id] != nil || (layoutMode == .hero && !card.isThumbnail)
                     let pixels = visible && enlarged ? card.video.map { $0.convertToBacking($0.bounds).size } : nil

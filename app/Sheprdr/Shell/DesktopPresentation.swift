@@ -3,6 +3,8 @@ import Foundation
 
 /// One connection generation, driven by the workspace's monotonic clock.
 struct DesktopPresentation {
+    var watchdog = DesktopWatchdog()
+    var nextObservation: TimeInterval = 0
     private var visible = false
     private var thumbnail = false
     private var lastRevision: UInt64 = 0

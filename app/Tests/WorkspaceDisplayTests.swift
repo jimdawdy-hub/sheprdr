@@ -226,5 +226,29 @@ extension NativeWorkspaceShellTests {
             #expect(rdp.clipboardConnected && rdp.sendClipboard.isEnabled)
         }
     }
+
+    @Test func desktopActivitySamplesDamageOncePerSecondAndResetsOnReplacement() async throws {
+        try await withWorkspace { window in
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .rdp })
+            let session = try attachReady(card, to: window)
+            let now = TimeInterval(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
+            session.damageTimestamp = now - 135
+            try await Task.sleep(for: .milliseconds(700))
+            #expect(session.observations == 1)
+            #expect(card.activity == "Idle 2m" && card.status.stringValue.contains("Idle 2m"))
+            session.damageTimestamp = now
+            for _ in 0..<65 where card.activity != "Active" { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(card.activity == "Active" && session.observations == 2)
+            let next = try attachReady(card, to: window, generation: 2)
+            next.damageTimestamp = now - 200
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(card.activity == "Idle 3m" && next.observations == 1)
+            card.primary.performClick(nil)
+            #expect(card.activity.isEmpty)
+        }
+    }
 }
 #endif

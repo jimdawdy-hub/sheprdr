@@ -16,6 +16,12 @@ struct NativeWorkspaceShellTests {
         }
         var presentations = 0
         var revision: UInt64 = 1
+        var damageTimestamp: TimeInterval?
+        var observations = 0
+        var lastDamageTime: TimeInterval? {
+            observations += 1
+            return damageTimestamp
+        }
         var revisionReads = 0
         var resizes: [CGSize] = []
         func requestResize(width: Int, height: Int) {
