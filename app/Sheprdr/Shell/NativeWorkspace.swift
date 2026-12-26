@@ -799,9 +799,16 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return commands
     }
 
+    private func matchesConnectedDesktop(_ tile: WorkspaceConfig.Tile) -> Bool {
+        guard let live = connectionProfiles[tile.id] else { return false }
+        return live.hasSameRDPLogin(as: tile) ||
+            (live.kind == .moonlight && tile.kind == .moonlight && live.host == tile.host && live.app == tile.app)
+    }
+
     private func canBroadcast(to target: DesktopInputTarget) -> Bool {
         guard let session = sessions[target.id], session.target == target, session.status == .ready,
-              let video = card(target.id)?.video, video.window === window, video.hasFrame,
+              let card = card(target.id), matchesConnectedDesktop(card.tile),
+              let video = card.video, video.window === window, video.hasFrame,
               !video.isHiddenOrHasHiddenAncestor else { return false }
         return !video.visibleRect.intersection(video.bounds).isEmpty
     }

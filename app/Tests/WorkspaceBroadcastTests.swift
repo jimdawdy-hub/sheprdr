@@ -262,5 +262,34 @@ extension NativeWorkspaceShellTests {
             #expect(second.pointers.isEmpty && stream.pointers.isEmpty)
         }
     }
+
+    @Test(arguments: ["Address", "RDP port", "User name", "Sunshine address", "Sunshine app"])
+    func broadcastExcludesAnEditedProfileUntilItsLiveSessionMatches(_ field: String) async throws {
+        try await withWorkspace { window in
+            let cards = try broadcastCards(window)
+            let peers = try cards.map { try attachReady($0, to: window) }
+            let index = field.hasPrefix("Sunshine") ? 2 : 0
+            let changed = cards[index]
+            let old = changed.tile
+            let actions = try #require(changed.makeMenu?())
+            actions.performActionForItem(at: actions.indexOfItem(withTitle: "Edit Profile"))
+            let editor = try #require(NSApp.windows.first { $0.isVisible && $0.title == "VM Setup" })
+            defer { editor.close() }
+            let form = try #require(editor.contentView)
+            let label = field == "Sunshine address" ? "Address" : field
+            let input = try #require(form.setupControl(label, as: NSTextField.self))
+            input.stringValue = field == "RDP port" ? "3391" : "somebody.else"
+            let save = try #require(form.setupViews.first { $0.identifier?.rawValue == "vm.save" } as? NSButton)
+            save.performClick(nil)
+            editor.orderOut(nil)
+            try #require(changed.tile != old && !peers[index].disconnected)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Broadcast Mode…"))
+            let sheet = try #require(window.attachedSheet)
+            defer { window.endSheet(sheet) }
+            #expect(buttons(changed.tile.label, in: sheet).isEmpty)
+            #expect(!buttons(cards[1].tile.label, in: sheet).isEmpty)
+        }
+    }
 }
 #endif
