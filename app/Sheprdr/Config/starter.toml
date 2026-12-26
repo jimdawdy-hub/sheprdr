@@ -3,8 +3,10 @@
 zoom_hotkey = "ctrl+opt+shift+z"
 mac_hotkey = "ctrl+opt+shift+m"
 number_shortcuts = true
+# auto_reconnect = true  # Override in VM Setup for individual hosts.
 
 [clipboard]
+# RDP shares text and images natively. Sunshine can use an SSH helper for two-way text.
 mode = "focused"
 max_bytes = 1048576
 

@@ -86,9 +86,11 @@ Click the **Cotal Mesh** health badge to open **Mesh Inspector**. The inspector 
 
 Copy plain text, click the connected desktop or its **Focus** button, then press **Command–V** or choose **Edit → Paste**. You can copy before selecting the desktop. This works with the default profile and requires no SSH setup. In an RDP terminal that uses Control–Shift–V, press **Command–Shift–V**. Use the guest’s own paste shortcut to paste its existing clipboard.
 
-RDP requires clipboard redirection on the server. Sunshine receives the text through Moonlight text input. Both routes send plain text from the Mac to the guest and respect the workspace byte limit. Image paste is unsupported. Automatic sharing and guest-to-Mac copies require the SSH helper below.
+Enable clipboard redirection on the RDP server for two-way text and image copies. The Mac uses PNG or TIFF. RDP uses PNG or uncompressed 24-bit or 32-bit Windows bitmaps. Images are limited to 8,192 pixels per side, 16 megapixels and 64 MiB per transfer. The workspace byte limit applies to text. Sheprdr skips files and items marked concealed or transient when sharing automatically over RDP.
 
-### Enable automatic or two-way clipboard sharing
+Sunshine receives manually pasted text through Moonlight. For automatic two-way text sharing on Sunshine, set up the SSH helper below.
+
+### Enable Sunshine clipboard sharing
 
 Build the helper on a compatible Linux amd64 system with Go, a C compiler, pkg-config, and X11, XFixes, and Wayland client development files. Install it under the SSH user's home directory on each participating guest.
 
@@ -97,7 +99,7 @@ make package-linux
 install -Dm755 cliphub/bin/cliphub-linux "$HOME/.local/bin/cliphub-linux"
 ```
 
-In a terminal **inside the graphical login you want to share**, note `XDG_SESSION_ID`, then run the owner. Keep the owner running while sharing. Use `x11` in a KDE xrdp login and `wayland` in the Omarchy login. The Wayland owner requires `ext-data-control-v1` and one seat.
+In a terminal **inside the graphical login you want to share**, note `XDG_SESSION_ID`, then run the owner. Keep the owner running while sharing. Use `x11` for an X11 login and `wayland` for a Wayland login. The Wayland owner requires `ext-data-control-v1` and one seat.
 
 ```sh
 printf '%s\n' "$XDG_SESSION_ID"
@@ -116,7 +118,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 
 - This alpha targets Intel macOS. The acceptance run covered macOS 14.8.7. Sleep and wake remain untested.
 - A saved Sunshine identity may prompt for Keychain access. If the stream times out while the prompt is open, approve it in the foreground and reconnect.
-- Automatic or two-way clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
+- Sunshine clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
 - One Moonlight stream can run at a time. Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
 - The optional Thincast companion can miss the first keystroke after VM100 reconnects. Click inside the guest terminal first when using that companion. The native xrdp route passed the reconnect check. [Companion findings](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7254012154)
 - The native and stock benchmarks used different window sizes. The runs record CPU and frame behavior under those conditions. [Benchmark results](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)

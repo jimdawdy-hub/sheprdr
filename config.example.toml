@@ -11,10 +11,11 @@
 zoom_hotkey = "ctrl+opt+shift+z"
 mac_hotkey = "ctrl+opt+shift+m"
 number_shortcuts = true  # Set false to send Command + 1 through 9 to the guest.
+# auto_reconnect = true  # Retry transport failures. Individual tiles can override this.
 
 [clipboard]
 # "focused" connects the Mac clipboard to the selected remote desktop.
-# Choosing "shared" includes the Mac and every remote tile with an ssh_target.
+# "shared" includes all connected RDP clipboards and Sunshine desktops with a working SSH relay.
 mode = "focused"
 max_bytes = 1048576  # UTF-8 bytes per change, in each direction
 
@@ -51,8 +52,8 @@ port = 3389
 width = 1280
 height = 800
 ssh_target = "vm100"
-# session_type = "x11"  # Optional clipboard backend: x11 or wayland
-# clipboard_session = "c3"  # XDG_SESSION_ID from the intended xrdp login
+# dynamic_resolution = false  # Keep the initial width and height when enlarging a desktop.
+# auto_reconnect = false  # Always wait for a manual connection on this desktop.
 # username = "jim"
 # Sheprdr adds certificate_sha256 when you trust this desktop on first connection.
 
@@ -65,7 +66,6 @@ port = 3389
 width = 1280
 height = 800
 ssh_target = "vm104"
-# clipboard_session = "c4"  # XDG_SESSION_ID from the intended xrdp login
 # username = "jim"
 # Sheprdr adds certificate_sha256 when you trust this desktop on first connection.
 
