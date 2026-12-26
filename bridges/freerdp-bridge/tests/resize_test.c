@@ -41,15 +41,22 @@ static void test_server_resizes_without_changing_generation(void) {
     SheprdrFrame *original = sheprdr_rdp_snapshot(&session, 0);
     assert(original && sheprdr_frame_width(original) == 800);
     const uint64_t revision = sheprdr_frame_revision(original);
+    const SheprdrFrameActivity activity = sheprdr_rdp_frame_activity(&session);
+    assert(activity.revision == revision && activity.damage_time_ns > 0);
 
     assert(freerdp_settings_set_uint32(context->settings, FreeRDP_DesktopWidth, 1000));
     assert(freerdp_settings_set_uint32(context->settings, FreeRDP_DesktopHeight, 500));
     assert(desktop_resize(context));
     assert(gdi->width == 1000 && gdi->height == 500 && gdi->stride >= 4000);
     assert(!sheprdr_rdp_snapshot(&session, 0));
+    assert(sheprdr_rdp_frame_activity(&session).revision == revision);
     paint_pixel(context, 999, 499, 73);
     SheprdrFrame *updated = sheprdr_rdp_snapshot(&session, revision);
     assert(updated && sheprdr_frame_generation(updated) == 27);
+    assert(sheprdr_rdp_frame_activity(&session).revision == sheprdr_frame_revision(updated));
+    atomic_store(&session.phase, SHEPRDR_RDP_STOPPED);
+    assert(sheprdr_rdp_frame_activity(&session).revision == 0);
+    atomic_store(&session.phase, SHEPRDR_RDP_READY);
     assert(sheprdr_frame_width(updated) == 1000 && sheprdr_frame_height(updated) == 500);
     assert(sheprdr_frame_pixels(updated)[499 * sheprdr_frame_stride(updated) + 999 * 4] == 73);
     assert(desktop_resize(context));
@@ -65,7 +72,75 @@ static void test_server_resizes_without_changing_generation(void) {
     freerdp_free(session.instance);
 }
 
+static unsigned layouts;
+
+static UINT receive_layout(DispClientContext *channel, UINT32 count, DISPLAY_CONTROL_MONITOR_LAYOUT *layout) {
+    assert(channel && count == 1 && layout);
+    assert(layout->Flags == DISPLAY_CONTROL_MONITOR_PRIMARY && layout->Left == 0 && layout->Top == 0);
+    assert(layout->Width == 1280 && layout->Height == 720);
+    assert(layout->PhysicalWidth >= 10 && layout->PhysicalHeight >= 10);
+    assert(layout->DesktopScaleFactor == 100 && layout->DeviceScaleFactor == 100);
+    ++layouts;
+    return CHANNEL_RC_NOT_OPEN; // A racing channel close must not end the desktop.
+}
+
+static void test_resize_waits_for_caps_and_uses_the_latest_valid_request(void) {
+    SheprdrRDPSession session = {.instance = freerdp_new(), .generation = 33};
+    assert(session.instance);
+    session.instance->ContextSize = sizeof(SessionContext);
+    assert(freerdp_context_new(session.instance));
+    SessionContext *context = (SessionContext *)session.instance->context;
+    context->owner = &session;
+    SheprdrRDPOptions options = {.host = "127.0.0.1", .port = 3389, .width = 800, .height = 600};
+    assert(configure(session.instance, &options));
+    assert(!freerdp_settings_get_bool(context->base.settings, FreeRDP_SupportDisplayControl));
+    assert(!freerdp_settings_get_bool(context->base.settings, FreeRDP_DynamicResolutionUpdate));
+    atomic_init(&session.phase, SHEPRDR_RDP_READY);
+    atomic_init(&session.stopping, false);
+    assert(pthread_mutex_init(&session.input_lock, NULL) == 0);
+    session.wake = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(session.wake);
+    assert(!sheprdr_rdp_request_resize(&session, 33, 1280, 720));
+    session.dynamic_resolution = options.dynamic_resolution = true;
+    assert(configure(session.instance, &options));
+    assert(freerdp_settings_get_bool(context->base.settings, FreeRDP_SupportDisplayControl));
+    assert(freerdp_settings_get_bool(context->base.settings, FreeRDP_DynamicResolutionUpdate));
+    assert(sheprdr_rdp_request_resize(&session, 33, 900, 640));
+    assert(WaitForSingleObject(session.wake, 0) == WAIT_OBJECT_0);
+    assert(service_resize(&session, GetTickCount64()) == INFINITE && layouts == 0);
+
+    DispClientContext channel = {.SendMonitorLayout = receive_layout};
+    const ChannelConnectedEventArgs opened = {.name = DISP_DVC_CHANNEL_NAME, .pInterface = &channel};
+    const ChannelDisconnectedEventArgs closed = {.name = DISP_DVC_CHANNEL_NAME, .pInterface = &channel};
+    channel_connected(context, &opened);
+    assert(channel.DisplayControlCaps);
+    assert(sheprdr_rdp_request_resize(&session, 33, 1281, 720));
+    assert(!sheprdr_rdp_request_resize(&session, 32, 1024, 768));
+    assert(!sheprdr_rdp_request_resize(&session, 33, 199, 720));
+    assert(!sheprdr_rdp_request_resize(&session, 33, 1920, 8193));
+    assert(service_resize(&session, GetTickCount64()) == INFINITE && layouts == 0);
+    const UINT64 now = GetTickCount64();
+    assert(channel.DisplayControlCaps(&channel, 1, 1920, 1080) == CHANNEL_RC_OK);
+    const DWORD delay = service_resize(&session, now);
+    assert(delay > 0 && delay != INFINITE && layouts == 0);
+    assert(service_resize(&session, now + delay) == INFINITE && layouts == 1);
+    assert(service_resize(&session, now + delay + 1000) == INFINITE && layouts == 1);
+    assert(atomic_load(&session.phase) == SHEPRDR_RDP_READY);
+    assert(sheprdr_rdp_request_resize(&session, 33, 3840, 2160));
+    assert(service_resize(&session, now + delay + 2000) == INFINITE && layouts == 1);
+    assert(sheprdr_rdp_request_resize(&session, 33, 1280, 720));
+    channel_disconnected(context, &closed);
+    assert(service_resize(&session, now + delay + 3000) == INFINITE && layouts == 1);
+    atomic_store(&session.stopping, true);
+    assert(!sheprdr_rdp_request_resize(&session, 33, 1280, 720));
+    CloseHandle(session.wake);
+    pthread_mutex_destroy(&session.input_lock);
+    freerdp_context_free(session.instance);
+    freerdp_free(session.instance);
+}
+
 int main(void) {
     test_server_resizes_without_changing_generation();
+    test_resize_waits_for_caps_and_uses_the_latest_valid_request();
     return 0;
 }

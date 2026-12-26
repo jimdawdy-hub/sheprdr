@@ -25,10 +25,11 @@ final class RDPDesktopSession: NativeDesktopSession {
     let target: DesktopInputTarget
     private(set) var loginForTrustRetry: (username: String?, password: String?)?
     private var handle: Handle?
-    private var lastRevision: UInt64 = 0
+    private var display: RDPDisplay
     private var pasteInProgress = false
 
-    init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?) {
+    init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?,
+          dynamicResolution: Bool = true) {
         guard tile.kind == .rdp, let host = tile.host, let port = tile.port,
               let width = tile.width, let height = tile.height,
               let wirePort = UInt16(exactly: port), let wireWidth = UInt16(exactly: width),
@@ -39,7 +40,8 @@ final class RDPDesktopSession: NativeDesktopSession {
                     withOptionalCString(tile.normalizedCertificateSHA256) { fingerprint in
                         var options = SheprdrRDPOptions(
                             host: hostname, port: wirePort, width: wireWidth, height: wireHeight,
-                            generation: generation, username: username, password: password, certificate_sha256: fingerprint
+                            generation: generation, username: username, password: password,
+                            certificate_sha256: fingerprint, dynamic_resolution: dynamicResolution
                         )
                         return sheprdr_rdp_start(&options)
                     }
@@ -48,6 +50,7 @@ final class RDPDesktopSession: NativeDesktopSession {
         }
         guard let pointer else { return nil }
         self.target = DesktopInputTarget(id: tile.id, generation: generation, transport: .rdp)
+        self.display = RDPDisplay(generation: generation, dynamicResolution: dynamicResolution)
         self.handle = Handle(pointer)
         if tile.certificateSHA256 == nil { loginForTrustRetry = (username, password) }
     }
@@ -113,8 +116,33 @@ final class RDPDesktopSession: NativeDesktopSession {
         }
     }
 
+    var frameRevision: UInt64 {
+        guard let handle else { return 0 }
+        return sheprdr_rdp_frame_activity(handle.pointer).revision
+    }
+
+    var lastDamageTime: TimeInterval? {
+        guard let handle else { return nil }
+        let stamp = sheprdr_rdp_frame_activity(handle.pointer).damage_time_ns
+        return stamp == 0 ? nil : TimeInterval(stamp) / 1_000_000_000
+    }
+
+    func requestResize(width: Int, height: Int) {
+        guard let handle else { return }
+        display.requestResize(width: width, height: height) { generation, width, height in
+            _ = sheprdr_rdp_request_resize(handle.pointer, generation, width, height)
+        }
+    }
+
+    private func image(presenting: Bool) -> CGImage? {
+        guard let handle else { return nil }
+        return display.image(presenting: presenting) { sheprdr_rdp_snapshot(handle.pointer, $0) }
+    }
+
+    func nativeScreenshot() -> CGImage? { image(presenting: false) }
+
     func present(in view: NativeGuestView) {
-        if let image = takeFrame() { view.presentRDP(image, revision: lastRevision) }
+        if let image = image(presenting: true) { view.presentRDP(image, revision: display.revision) }
     }
 
     func paste(_ text: GuestPasteText, terminal: Bool) async throws {
@@ -156,35 +184,6 @@ final class RDPDesktopSession: NativeDesktopSession {
             if !sentKeys || !Task.isCancelled { sheprdr_rdp_cancel_paste(handle.pointer) }
             throw error
         }
-    }
-
-    private func takeFrame() -> CGImage? {
-        guard let pointer = handle?.pointer,
-              let frame = sheprdr_rdp_snapshot(pointer, lastRevision) else { return nil }
-        guard sheprdr_frame_generation(frame) == target.generation,
-              let pixels = sheprdr_frame_pixels(frame) else {
-            sheprdr_frame_release(frame)
-            return nil
-        }
-        lastRevision = sheprdr_frame_revision(frame)
-        let width = sheprdr_frame_width(frame)
-        let height = sheprdr_frame_height(frame)
-        let stride = sheprdr_frame_stride(frame)
-        guard let data = CGDataProvider(
-            dataInfo: UnsafeMutableRawPointer(frame), data: UnsafeRawPointer(pixels), size: stride * height,
-            releaseData: { info, _, _ in
-                if let info { sheprdr_frame_release(OpaquePointer(info)) }
-            }
-        ) else {
-            sheprdr_frame_release(frame)
-            return nil
-        }
-        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue).union(.byteOrder32Little)
-        return CGImage(
-            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo, provider: data, decode: nil,
-            shouldInterpolate: true, intent: .defaultIntent
-        )
     }
 
     func key(_ code: UInt16, down: Bool, repeated: Bool) {
@@ -232,6 +231,52 @@ final class RDPDesktopSession: NativeDesktopSession {
 
     private func wheelFlag(_ amount: Int) -> UInt16 {
         UInt16(truncatingIfNeeded: max(-255, min(255, amount))) & 0x01ff
+    }
+}
+
+struct RDPDisplay {
+    let generation: UInt64
+    let dynamicResolution: Bool
+    private(set) var revision: UInt64 = 0
+
+    init(generation: UInt64, dynamicResolution: Bool = true) {
+        self.generation = generation
+        self.dynamicResolution = dynamicResolution
+    }
+
+    func requestResize(width: Int, height: Int, send: (UInt64, UInt32, UInt32) -> Void) {
+        guard dynamicResolution, let width = UInt32(exactly: width), let height = UInt32(exactly: height) else { return }
+        send(generation, width, height)
+    }
+
+    mutating func image(presenting: Bool, from snapshot: (UInt64) -> OpaquePointer?) -> CGImage? {
+        guard let frame = snapshot(presenting ? revision : 0) else { return nil }
+        guard sheprdr_frame_generation(frame) == generation,
+              let pixels = sheprdr_frame_pixels(frame) else {
+            sheprdr_frame_release(frame)
+            return nil
+        }
+        let next = sheprdr_frame_revision(frame)
+        let width = sheprdr_frame_width(frame)
+        let height = sheprdr_frame_height(frame)
+        let stride = sheprdr_frame_stride(frame)
+        guard let data = CGDataProvider(
+            dataInfo: UnsafeMutableRawPointer(frame), data: UnsafeRawPointer(pixels), size: stride * height,
+            releaseData: { info, _, _ in
+                if let info { sheprdr_frame_release(OpaquePointer(info)) }
+            }
+        ) else {
+            sheprdr_frame_release(frame)
+            return nil
+        }
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue).union(.byteOrder32Little)
+        let image = CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo, provider: data, decode: nil,
+            shouldInterpolate: true, intent: .defaultIntent
+        )
+        if presenting, image != nil { revision = next }
+        return image
     }
 }
 

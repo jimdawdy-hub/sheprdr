@@ -18,6 +18,7 @@ typedef struct {
     const char *username;
     const char *password;
     const char *certificate_sha256;
+    bool dynamic_resolution;
 } SheprdrRDPOptions;
 
 typedef enum {
@@ -55,6 +56,11 @@ SheprdrRDPStatus sheprdr_rdp_status(const SheprdrRDPSession *session);
 // Both strings belong to FreeRDP, independently of the lifetime of the session.
 SheprdrRDPError sheprdr_rdp_error(uint32_t protocol_error);
 SheprdrRDPCertificateFailure sheprdr_rdp_certificate_failure(const SheprdrRDPSession *session);
+// Coalesces requests on the transport worker. Acceptance does not imply that
+// the server supports or will honor the requested resolution.
+bool sheprdr_rdp_request_resize(SheprdrRDPSession *session, uint64_t generation,
+                                uint32_t width, uint32_t height);
+SheprdrFrameActivity sheprdr_rdp_frame_activity(SheprdrRDPSession *session);
 SheprdrFrame *sheprdr_rdp_snapshot(SheprdrRDPSession *session, uint64_t after_revision);
 
 bool sheprdr_rdp_key(SheprdrRDPSession *session, uint32_t scan_code, bool down, bool repeat);

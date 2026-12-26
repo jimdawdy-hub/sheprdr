@@ -7,6 +7,7 @@
 #include <freerdp/client.h>
 #include <freerdp/client/channels.h>
 #include <freerdp/client/cmdline.h>
+#include <freerdp/client/disp.h>
 #include <freerdp/codec/color.h>
 #include <freerdp/error.h>
 #include <freerdp/gdi/gdi.h>
@@ -22,6 +23,7 @@
 #include <string.h>
 #include <strings.h>
 #include <winpr/synch.h>
+#include <winpr/sysinfo.h>
 
 enum { input_capacity = 512, pin_size = 32, max_certificate_chain = 1 << 20 };
 
@@ -34,6 +36,13 @@ typedef struct {
     bool down, repeat;
 } InputEvent;
 
+typedef struct {
+    DispClientContext *channel;
+    uint64_t max_area, send_after_ms;
+    uint32_t width, height;
+    bool pending;
+} DisplayControl;
+
 struct SheprdrRDPSession {
     freerdp *instance;
     SheprdrFrameStore *frames;
@@ -45,7 +54,9 @@ struct SheprdrRDPSession {
     bool certificate_outside_validity;
     pthread_t worker;
     bool worker_created;
+    bool dynamic_resolution;
     pthread_mutex_t input_lock;
+    DisplayControl display; // Protected by input_lock, shared with the channel callbacks.
     RDPPasteboard clipboard;
     HANDLE wake;
     size_t dequeue_index, input_count;
@@ -187,8 +198,33 @@ static bool initialize_graphics_pipeline(SessionContext *context) {
     return context->gfx_initialized;
 }
 
+static UINT display_caps(DispClientContext *channel, UINT32 monitors, UINT32 factor_a, UINT32 factor_b) {
+    SheprdrRDPSession *session = channel->custom;
+    pthread_mutex_lock(&session->input_lock);
+    if (session->display.channel == channel) {
+        const uint64_t area = (uint64_t)factor_a * factor_b;
+        const uint64_t limit = DISPLAY_CONTROL_MAX_MONITOR_WIDTH * DISPLAY_CONTROL_MAX_MONITOR_HEIGHT;
+        session->display.max_area = monitors * (area < limit ? area : limit);
+        // Like FreeRDP's X11 client, wait out the interval when Windows ignores early layouts.
+        session->display.send_after_ms = GetTickCount64() + 500;
+        SetEvent(session->wake);
+    }
+    pthread_mutex_unlock(&session->input_lock);
+    return CHANNEL_RC_OK;
+}
+
 static void channel_connected(void *value, const ChannelConnectedEventArgs *event) {
     SessionContext *context = value;
+    if (strcmp(event->name, DISP_DVC_CHANNEL_NAME) == 0 && event->pInterface &&
+        context->owner->dynamic_resolution) {
+        DispClientContext *channel = event->pInterface;
+        pthread_mutex_lock(&context->owner->input_lock);
+        context->owner->display.channel = channel;
+        context->owner->display.max_area = 0;
+        channel->custom = context->owner;
+        channel->DisplayControlCaps = display_caps;
+        pthread_mutex_unlock(&context->owner->input_lock);
+    }
     if (strcmp(event->name, CLIPRDR_SVC_CHANNEL_NAME) == 0 && event->pInterface)
         rdp_clipboard_attach(&context->owner->clipboard, event->pInterface);
     if (strcmp(event->name, RDPGFX_DVC_CHANNEL_NAME) == 0) {
@@ -201,6 +237,14 @@ static void channel_connected(void *value, const ChannelConnectedEventArgs *even
 
 static void channel_disconnected(void *value, const ChannelDisconnectedEventArgs *event) {
     SessionContext *context = value;
+    if (strcmp(event->name, DISP_DVC_CHANNEL_NAME) == 0) {
+        pthread_mutex_lock(&context->owner->input_lock);
+        if (context->owner->display.channel == event->pInterface) {
+            context->owner->display.channel = NULL;
+            context->owner->display.max_area = 0;
+        }
+        pthread_mutex_unlock(&context->owner->input_lock);
+    }
     if (strcmp(event->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
         rdp_clipboard_detach(&context->owner->clipboard);
     if (strcmp(event->name, RDPGFX_DVC_CHANNEL_NAME) == 0 && event->pInterface == context->gfx) {
@@ -276,8 +320,8 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
                                   options->certificate_sha256 != NULL) &&
         freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE) &&
         freerdp_settings_set_uint32(settings, FreeRDP_ClipboardFeatureMask, CLIPRDR_FLAG_LOCAL_TO_REMOTE) &&
-        freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, FALSE) &&
-        freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, FALSE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, options->dynamic_resolution) &&
+        freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, options->dynamic_resolution) &&
         freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE) &&
         freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE) &&
         freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, FALSE) &&
@@ -319,15 +363,57 @@ static bool transmit(rdpInput *input, InputEvent event) {
     return false;
 }
 
+static bool valid_layout(uint32_t width, uint32_t height) {
+    return width >= DISPLAY_CONTROL_MIN_MONITOR_WIDTH && width <= DISPLAY_CONTROL_MAX_MONITOR_WIDTH &&
+        height >= DISPLAY_CONTROL_MIN_MONITOR_HEIGHT && height <= DISPLAY_CONTROL_MAX_MONITOR_HEIGHT;
+}
+
+// Called only by the transport worker. No polling while waiting for server support.
+static DWORD service_resize(SheprdrRDPSession *session, UINT64 now) {
+    pthread_mutex_lock(&session->input_lock);
+    DisplayControl *display = &session->display;
+    DispClientContext *channel = display->channel;
+    if (!display->pending || !channel || !display->max_area) {
+        pthread_mutex_unlock(&session->input_lock);
+        return INFINITE;
+    }
+    if (now < display->send_after_ms) {
+        const DWORD delay = (DWORD)(display->send_after_ms - now);
+        pthread_mutex_unlock(&session->input_lock);
+        return delay;
+    }
+    const uint32_t width = display->width & ~1u; // MS-RDPEDISP requires even widths.
+    const uint32_t height = display->height;
+    const uint64_t max_area = display->max_area;
+    display->pending = false;
+    pthread_mutex_unlock(&session->input_lock);
+
+    if (!valid_layout(width, height) || (uint64_t)width * height > max_area ||
+        !channel->SendMonitorLayout || atomic_load(&session->stopping)) return INFINITE;
+    DISPLAY_CONTROL_MONITOR_LAYOUT layout = {
+        .Flags = DISPLAY_CONTROL_MONITOR_PRIMARY, .Width = width, .Height = height,
+        // Physical dimensions in millimeters at 96 DPI.
+        .PhysicalWidth = (width * 254 + 480) / 960, .PhysicalHeight = (height * 254 + 480) / 960,
+        .DesktopScaleFactor = 100, .DeviceScaleFactor = 100,
+    };
+    // The plugin lives until transport teardown. Its lock serializes sends with
+    // channel closure, which may invoke our disconnect callback synchronously.
+    // A failed or ignored request leaves the negotiated desktop intact.
+    (void)channel->SendMonitorLayout(channel, 1, &layout);
+    return INFINITE;
+}
+
 static void run_connection(SheprdrRDPSession *session) {
     rdpContext *context = session->instance->context;
     while (!atomic_load(&session->stopping) && !freerdp_shall_disconnect_context(context)) {
         HANDLE handles[MAXIMUM_WAIT_OBJECTS] = { session->wake };
         const DWORD count = freerdp_get_event_handles(context, handles + 1, MAXIMUM_WAIT_OBJECTS - 1);
-        if (count == 0 || WaitForMultipleObjects(count + 1, handles, FALSE, INFINITE) == WAIT_FAILED ||
-            atomic_load(&session->stopping) || !freerdp_check_event_handles(context)) {
-            break;
-        }
+        if (count == 0) break;
+        const DWORD delay = service_resize(session, GetTickCount64());
+        const DWORD event_result = WaitForMultipleObjects(count + 1, handles, FALSE, delay);
+        if (event_result == WAIT_TIMEOUT) continue;
+        if (event_result == WAIT_FAILED || atomic_load(&session->stopping) ||
+            !freerdp_check_event_handles(context)) break;
         InputEvent event;
         while (!atomic_load(&session->stopping) && take_input(session, &event)) {
             if (!transmit(context->input, event)) return;
@@ -362,6 +448,7 @@ SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options) {
     atomic_init(&session->phase, SHEPRDR_RDP_CONNECTING);
     atomic_init(&session->protocol_error, 0);
     session->generation = options->generation;
+    session->dynamic_resolution = options->dynamic_resolution;
     session->has_pin = options->certificate_sha256 != NULL;
     if ((session->has_pin && !parse_pin(options->certificate_sha256, session->pin)) ||
         pthread_mutex_init(&session->input_lock, NULL) != 0) {
@@ -475,6 +562,29 @@ SheprdrRDPCertificateFailure sheprdr_rdp_certificate_failure(const SheprdrRDPSes
         .certificate_changed = session->certificate_changed,
         .certificate_outside_validity = session->certificate_outside_validity,
     };
+}
+
+bool sheprdr_rdp_request_resize(SheprdrRDPSession *session, uint64_t generation,
+                                uint32_t width, uint32_t height) {
+    if (generation != session->generation || !session->dynamic_resolution ||
+        !valid_layout(width, height)) return false;
+    pthread_mutex_lock(&session->input_lock);
+    const int phase = atomic_load(&session->phase);
+    const bool accepted = !atomic_load(&session->stopping) &&
+        (phase == SHEPRDR_RDP_CONNECTING || phase == SHEPRDR_RDP_READY);
+    if (accepted) {
+        session->display.width = width;
+        session->display.height = height;
+        session->display.pending = true;
+        SetEvent(session->wake);
+    }
+    pthread_mutex_unlock(&session->input_lock);
+    return accepted;
+}
+
+SheprdrFrameActivity sheprdr_rdp_frame_activity(SheprdrRDPSession *session) {
+    if (atomic_load(&session->phase) != SHEPRDR_RDP_READY) return (SheprdrFrameActivity){0};
+    return sheprdr_frame_store_activity(session->frames, session->generation);
 }
 
 SheprdrFrame *sheprdr_rdp_snapshot(SheprdrRDPSession *session, uint64_t after_revision) {
