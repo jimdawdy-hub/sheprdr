@@ -292,8 +292,8 @@ struct WorkspaceConfig: Decodable {
                 throw InvalidSetting(field, "is reserved for disconnecting a focused Moonlight stream.")
             }
         }
-        guard ["focused", "shared"].contains(clipboard.mode) else {
-            throw InvalidSetting("clipboard.mode", "must be focused or shared.")
+        guard ["focused", "shared", "mac_to_guest", "none"].contains(clipboard.mode) else {
+            throw InvalidSetting("clipboard.mode", "must be focused, shared, mac_to_guest, or none.")
         }
         guard (1...1_048_576).contains(clipboard.maxBytes) else {
             throw InvalidSetting("clipboard.max_bytes", "must be in 1...1048576.")

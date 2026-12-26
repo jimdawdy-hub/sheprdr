@@ -40,6 +40,7 @@ struct RDPClipboardTests {
         var offered: [RDPClipboardContent] = []
         var manual = [Bool]()
         var next: RDPClipboardPacket?
+        var reads = 0
         var pasted: [RDPClipboardContent] = []
         var terminal = [Bool]()
 
@@ -51,6 +52,7 @@ struct RDPClipboardTests {
             if !on { next = nil }
         }
         func takeClipboard() -> RDPClipboardPacket? {
+            reads += 1
             defer { next = nil }
             return next
         }
@@ -83,6 +85,67 @@ struct RDPClipboardTests {
     private func copy(_ text: String, to board: NSPasteboard) {
         board.clearContents()
         #expect(board.setString(text, forType: .string))
+    }
+
+    @Test func disabledModeRevokesFocusAndDeniesAutomaticManualAndPendingTransfers() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let peer = Peer("one")
+        let sessions = ["one": peer]
+        controller.update(sessions: sessions, focus: peer.target, config: focused)
+        copy("first", to: board)
+        let queued = try controller.preparePaste(to: peer, terminal: false, limit: 64)
+        let untracked = Peer("late")
+        let waitingForChannel = try controller.preparePaste(to: untracked, terminal: true, limit: 64)
+        try controller.sendCurrent(to: "one")
+        let disabled = WorkspaceConfig.Clipboard(mode: "none", maxBytes: 64)
+        controller.update(sessions: sessions, focus: peer.target, config: disabled)
+        #expect(!peer.active)
+        copy("private", to: board)
+        controller.poll()
+        #expect(throws: GuestPasteError.self) { try controller.sendCurrent(to: "one") }
+        #expect(throws: GuestPasteError.self) { _ = try controller.preparePaste(to: peer, terminal: false, limit: 64) }
+        await #expect(throws: GuestPasteError.self) { try await queued() }
+        await #expect(throws: GuestPasteError.self) { try await waitingForChannel() }
+        #expect(untracked.pasted.isEmpty)
+        peer.next = .unicode(try GuestPasteText("guest", limit: 64).rdpData)
+        controller.poll()
+        #expect(board.string(forType: .string) == "private")
+        #expect(peer.pasted.isEmpty && peer.texts == ["first"])
+        let replacement = Peer("one", 2)
+        controller.update(sessions: ["one": replacement], focus: replacement.target, config: disabled)
+        #expect(!replacement.active)
+    }
+
+    @Test func macToGuestOnlySendsNewCopiesAndNeverRequestsGuestData() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let first = Peer("a"), second = Peer("b")
+        let both = ["a": first, "b": second]
+        let oneWay = WorkspaceConfig.Clipboard(mode: "mac_to_guest", maxBytes: 64)
+        copy("preexisting", to: board)
+        controller.update(sessions: both, focus: first.target, config: oneWay)
+        controller.poll()
+        #expect(!first.active && !second.active)
+        #expect(first.offered.isEmpty && second.offered.isEmpty)
+        first.next = .unicode(try GuestPasteText("private", limit: 64).rdpData)
+        controller.poll()
+        #expect(board.string(forType: .string) == "preexisting")
+        copy("from Mac", to: board)
+        controller.poll()
+        #expect(first.texts == ["from Mac"] && second.texts == first.texts)
+        #expect(first.manual == [true] && second.manual == first.manual)
+        let next = Peer("b", 2)
+        board.clearContents()
+        try #require(board.setData(try RDPClipboardImage(dib: dib).png, forType: .png))
+        controller.update(sessions: ["a": first, "b": next], focus: nil, config: oneWay)
+        controller.poll()
+        for _ in 0..<60 where first.offered.count == 1 { try await Task.sleep(for: .milliseconds(10)) }
+        if case .image = first.offered.last {} else { Issue.record("one-way PNG missing") }
+        #expect(next.offered.isEmpty && !next.active)
+        #expect(first.reads + second.reads + next.reads == 0)
     }
 
     @Test func forwardsOnlyNewCopiesToFocusedGeneration() throws {
@@ -535,11 +598,16 @@ struct RDPClipboardTests {
         fps = 30
         ssh_target = "sunshine-peer"
         """
-        for mode in ["focused", "shared"] {
+        for mode in ["focused", "shared", "mac_to_guest", "none"] {
             let config = try WorkspaceConfig.load(Data(source.replacingOccurrences(of: "focused", with: mode).utf8))
             let rdp = config.tiles.filter { $0.kind == .rdp }
             #expect(NativeClipboardController(config: config, profiles: rdp) { _ in } == nil)
+            if mode == "none" {
+                #expect(NativeClipboardController(config: config, profiles: config.tiles) { _ in } == nil)
+                continue
+            }
             let controller = try #require(NativeClipboardController(config: config, profiles: config.tiles) { _ in })
+            #expect(controller.arguments.prefix(2) == ["--mode", mode])
             #expect(controller.arguments.contains { $0.contains("sunshine-peer") })
             #expect(!controller.arguments.contains { $0.contains("rdp-peer") })
         }

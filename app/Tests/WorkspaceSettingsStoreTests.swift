@@ -3,6 +3,23 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsStoreTests {
+    @Test(arguments: ["none", "mac_to_guest", "shared", "focused"])
+    func releaseClipboardModesSurviveProfileEditsWithoutEnablingCotal(_ mode: String) throws {
+        try withConfig { url in
+            let setting = "mode = '\(mode)' # keep direction"
+            let source = WorkspaceSettingsStore.starter
+                .replacingOccurrences(of: "mode = \"focused\"", with: setting)
+                .replacingOccurrences(of: "enabled = false\n", with: "")
+            try source.write(to: url, atomically: true, encoding: .utf8)
+            let store = try WorkspaceSettingsStore(url: url)
+            #expect(store.config.clipboard.mode == mode && !store.config.cotal.enabled)
+            try store.save(profile: WorkspaceProfile(host: "desk.test"))
+            let reopened = try WorkspaceSettingsStore(url: url)
+            #expect(reopened.config.clipboard.mode == mode && !reopened.config.cotal.enabled)
+            #expect(try String(contentsOf: url, encoding: .utf8).contains(setting))
+        }
+    }
+
     @Test func movingAnRDPProfileCannotTransferAConcurrentLoginOrCertificate() throws {
         try withConfig { url in
             let store = try WorkspaceSettingsStore(url: url)

@@ -91,7 +91,9 @@ final class RDPClipboardController {
     private var statuses: [String: String] = [:]
     private var change = 0
     private var limit = 0
-    private var shared = false
+    private var mode = "focused"
+    private var disabled: Bool { mode == "none" }
+    private var oneWay: Bool { mode == "mac_to_guest" }
     private var revision: UInt64 = 0
     private var converting = false
 
@@ -107,10 +109,14 @@ final class RDPClipboardController {
 
     func update(sessions: [String: any NativeDesktopSession], focus: DesktopInputTarget?,
                 config: WorkspaceConfig.Clipboard) {
+        var reset = limit != config.maxBytes || mode != config.mode
+        mode = config.mode
+        if disabled {
+            if !peers.isEmpty { stop() }
+            return
+        }
         self.focus = focus
-        let shared = config.mode == "shared"
-        var reset = limit != config.maxBytes || self.shared != shared
-        self.shared = shared
+        let shared = mode == "shared" || oneWay
         limit = config.maxBytes
         for (id, peer) in peers {
             guard sessions[id] === peer.session, peer.live else {
@@ -137,7 +143,7 @@ final class RDPClipboardController {
                 peer.last = nil
             }
             peer.active = active
-            session.setClipboardActive(active)
+            session.setClipboardActive(active && !oneWay)
             report(id, active ? "focused" : "connected")
         }
         // Never read or advertise preexisting Mac contents when focus changes.
@@ -167,6 +173,7 @@ final class RDPClipboardController {
     // Capture once at the key event. Never reread the pasteboard after a focus or session change.
     func preparePaste(to session: any NativeDesktopSession, terminal: Bool, limit: Int) throws
         -> @MainActor () async throws -> Void {
+        guard !disabled else { throw GuestPasteError.unavailable }
         let target = session.target
         let tracked = peers[target.id]?.session === session
         let packet = try local(limit: limit, images: session is any RDPClipboardSession)
@@ -174,7 +181,7 @@ final class RDPClipboardController {
             try Task.checkCancellation()
             let value = try await Task.detached(priority: .userInitiated) { try packet.decode(limit: limit) }.value
             try Task.checkCancellation()
-            guard let self, let session, session.status == .ready, session.target == target,
+            guard let self, !self.disabled, let session, session.status == .ready, session.target == target,
                   !tracked || self.peers[target.id]?.session === session else { throw GuestPasteError.unavailable }
             switch value {
             case let .text(text): try await session.paste(text, terminal: terminal)
@@ -243,7 +250,7 @@ final class RDPClipboardController {
             // A new shared peer must not inherit a copy made before it joined.
             let recipients = active.filter { $0.joinedAt != change }
             for peer in recipients {
-                _ = peer.session.takeClipboard()
+                if !oneWay { _ = peer.session.takeClipboard() }
                 peer.pending = nil
             }
             guard !recipients.isEmpty, let packet = try? local(limit: limit, images: true, automatic: true) else { return }
@@ -254,6 +261,7 @@ final class RDPClipboardController {
     }
 
     private func receiveCopies(from active: [Peer]) -> Bool {
+        guard !oneWay else { return false }
         var received = false
         for peer in active where peer.active && peer.live {
             guard let packet = peer.session.takeClipboard() else { continue }
@@ -330,7 +338,8 @@ final class RDPClipboardController {
         for peer in peers {
             guard let pending = peer.pending, !peer.pushingImage, peer.live, peer.session.canOfferClipboard else { continue }
             peer.pending = nil
-            if peer.session.offerClipboard(pending.content, manual: false) {
+            // One-way mode keeps guest reads off and uses the send-only CLIPRDR path.
+            if peer.session.offerClipboard(pending.content, manual: oneWay) {
                 peer.last = pending.copy
             } else {
                 report(peer.target.id, "send_failed")
