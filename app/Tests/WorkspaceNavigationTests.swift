@@ -47,6 +47,71 @@ extension NativeWorkspaceShellTests {
         }
     }
 
+    @Test(arguments: [true, false], ["Overview / Zoom", "Pop Out / Snap Back"])
+    func scrolledGridActionsUseAVisibleDesktop(focusFirst: Bool, action: String) async throws {
+        try await withWorkspace(configure: addFourDesktops) { window in
+            window.setContentSize(NSSize(width: 760, height: 530))
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let sidebar = try #require(root.subviews.compactMap { $0 as? WorkspaceSidebar }.first)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let canvas = try #require(grid.documentView)
+            let cards = canvas.subviews.compactMap { $0 as? NativeTileCard }
+            try #require(cards.count == 7)
+            let sessions = try cards.map { try attachReady($0, to: window) }
+            for _ in 0..<100 where sidebar.states.count < 7 { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(cards.allSatisfy { sidebar.states[$0.tile.id] == "Connected" })
+            root.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            if focusFirst {
+                cards[0].focusButton.performClick(nil)
+                try #require(root.focusedGuest?() == sessions[0].target)
+            }
+            grid.contentView.scroll(to: NSPoint(x: 0, y: canvas.bounds.height - grid.contentView.bounds.height))
+            try #require(cards[0].visibleRect.isEmpty && root.focusedGuest?() == nil && !cards[0].selected)
+            let visible = try #require(cards.firstIndex { card in
+                guard let video = card.video else { return false }
+                return !video.visibleRect.intersection(video.bounds).isEmpty
+            })
+
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: action))
+            grid.layoutSubtreeIfNeeded()
+            if action == "Overview / Zoom" {
+                #expect(cards.filter { $0.window === window } == [cards[visible]])
+                #expect(cards[visible].video?.visibleRect.isEmpty == false)
+            } else {
+                let owner = try #require(cards.first { $0.isDetached }?.window)
+                defer { if owner.isVisible { owner.close() } }
+                #expect(cards[visible].window === owner)
+                let host = try #require(owner.contentView as? WorkspaceContentView)
+                #expect(host.focusedGuest?() == sessions[visible].target)
+                menu.performActionForItem(at: menu.indexOfItem(withTitle: action))
+                #expect(!owner.isVisible && cards[visible].window === window)
+            }
+        }
+    }
+
+    @Test func headerPopOutTargetsItsOwnCardEvenWhenTheVideoIsClipped() async throws {
+        try await withWorkspace(configure: addFourDesktops) { window in
+            window.setContentSize(NSSize(width: 760, height: 530))
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let last = try #require(cards.last)
+            root.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            let bottom = last.frame.minY + last.popOutButton.frame.midY
+            grid.contentView.scroll(to: NSPoint(x: 0, y: bottom - grid.contentView.bounds.height))
+            try #require(!last.popOutButton.visibleRect.isEmpty)
+            let video = try #require(last.video)
+            try #require(video.visibleRect.intersection(video.bounds).isEmpty)
+            last.popOutButton.performClick(nil)
+            let owner = try #require(cards.first { $0.isDetached }?.window)
+            defer { owner.close() }
+            #expect(last.window === owner)
+        }
+    }
+
     @Test func resizingAndResortingKeepTheFocusedGridDesktopVisible() async throws {
         try await withWorkspace(configure: addFourDesktops) { window in
             window.setContentSize(NSSize(width: 1320, height: 820))

@@ -315,17 +315,28 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func popOutCard(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
         selected = id
-        popOutSelection()
+        popOut(id)
     }
 
     private var displayedSelection: String? {
-        if let selected, card(selected)?.window != nil { return selected }
-        return splitPair.first ?? orderedCards.first { $0.window === window }?.tile.id
+        if let selected, detached[selected] != nil { return selected }
+        grid.layoutSubtreeIfNeeded()
+        let displayed = orderedCards.compactMap { card -> String? in
+            guard card.window === window, let video = card.video,
+                  !video.visibleRect.intersection(video.bounds).isEmpty else { return nil }
+            return card.tile.id
+        }
+        if let selected, displayed.contains(selected) { return selected }
+        return splitPair.first(where: displayed.contains) ?? displayed.first
     }
 
     @objc private func popOutSelection() {
-        guard let id = displayedSelection,
-              let card = card(id) else { return }
+        guard let id = displayedSelection else { return }
+        popOut(id)
+    }
+
+    private func popOut(_ id: String) {
+        guard let card = card(id) else { return }
         if let other = detached[id] {
             other.close()
             return
