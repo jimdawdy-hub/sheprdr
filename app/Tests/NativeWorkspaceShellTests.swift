@@ -46,7 +46,8 @@ struct NativeWorkspaceShellTests {
             let session = ReadySession()
             try #require(await video.frameSample(for: session.target) != nil)
             clip.scroll(to: NSPoint(x: 350, y: 0))
-            try #require(!video.visibleRect.intersects(video.bounds))
+            try #require(video.visibleRect.intersection(video.bounds).isEmpty)
+            #expect(!video.isVisibleForPresentation)
             tile.showConnecting()
             for _ in 0..<30 { tile.showReady(session) }
             #expect(session.presentations == 0)

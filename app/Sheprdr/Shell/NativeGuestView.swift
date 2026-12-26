@@ -20,7 +20,8 @@ final class NativeGuestView: NSView {
 
     var isVisibleForPresentation: Bool {
         guard let window, window.isVisible, !window.isMiniaturized else { return false }
-        return window.occlusionState.contains(.visible) && !isHiddenOrHasHiddenAncestor && visibleRect.intersects(bounds)
+        return window.occlusionState.contains(.visible) && !isHiddenOrHasHiddenAncestor &&
+            !visibleRect.intersection(bounds).isEmpty
     }
 
     var hasFrame: Bool {
