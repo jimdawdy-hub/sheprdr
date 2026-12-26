@@ -4,11 +4,13 @@ import Testing
 @testable import SheprdrCompanion
 
 extension NativeWorkspaceShellTests {
+    private func addFourDesktops(_ file: URL) throws {
+        let store = try WorkspaceSettingsStore(url: file)
+        for index in 2...5 { try store.save(profile: WorkspaceProfile(host: "127.0.0.\(index)")) }
+    }
+
     @Test func keyboardJumpsScrollTheGuestIntoViewAndScrollingAwayReleasesCapture() async throws {
-        try await withWorkspace(configure: { file in
-            let store = try WorkspaceSettingsStore(url: file)
-            for index in 2...5 { try store.save(profile: WorkspaceProfile(host: "127.0.0.\(index)")) }
-        }) { window in
+        try await withWorkspace(configure: addFourDesktops) { window in
             window.setContentSize(NSSize(width: 760, height: 530))
             let root = try #require(window.contentView as? WorkspaceContentView)
             let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
@@ -28,6 +30,56 @@ extension NativeWorkspaceShellTests {
             #expect(video.visibleRect.isEmpty)
             #expect(root.focusedGuest?() == nil)
             #expect(!last.selected)
+            grid.needsLayout = true
+            grid.layoutSubtreeIfNeeded()
+            #expect(grid.contentView.bounds.origin == .zero)
+
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Hero + Filmstrip"))
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 7"))
+            try #require(root.focusedGuest?()?.id == last.tile.id)
+            try #require(!video.visibleRect.isEmpty)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Grid"))
+            root.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            #expect(!video.visibleRect.isEmpty)
+            #expect(root.focusedGuest?()?.id == last.tile.id)
+            #expect(last.selected)
+        }
+    }
+
+    @Test func resizingAndResortingKeepTheFocusedGridDesktopVisible() async throws {
+        try await withWorkspace(configure: addFourDesktops) { window in
+            window.setContentSize(NSSize(width: 1320, height: 820))
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let sidebar = try #require(root.subviews.compactMap { $0 as? WorkspaceSidebar }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            try #require(cards.count == 7)
+            let sessions = try cards.map { try attachReady($0, to: window) }
+            root.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            let video = try #require(cards[3].video)
+            cards[3].focusButton.performClick(nil)
+            try #require(root.focusedGuest?() == sessions[3].target && !video.visibleRect.isEmpty)
+            let previous = cards[3].frame
+            window.setContentSize(NSSize(width: 760, height: 530))
+            root.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            #expect(cards[3].frame.minY > previous.minY)
+            #expect(!video.visibleRect.isEmpty)
+            #expect(root.focusedGuest?() == sessions[3].target)
+
+            let last = try #require(cards[6].video)
+            cards[6].focusButton.performClick(nil)
+            try #require(!last.visibleRect.isEmpty && grid.contentView.bounds.minY > 0)
+            for session in sessions.dropLast() { session.status = .connecting }
+            for _ in 0..<100 where sidebar.states[cards[5].tile.id] != "Connecting" {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            grid.layoutSubtreeIfNeeded()
+            #expect(cards[6].frame.minY == 0)
+            #expect(!last.visibleRect.isEmpty)
+            #expect(root.focusedGuest?() == sessions[6].target)
         }
     }
 

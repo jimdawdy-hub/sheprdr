@@ -60,14 +60,18 @@ final class NativeGuestGrid: NSScrollView {
             let rowSize = NSSize(width: max(size.width, last.maxX), height: strip.contentSize.height)
             if thumbnails.frame.size != rowSize { thumbnails.setFrameSize(rowSize) }
         }
+        var movedFocus: NativeTileCard?
         for (view, frame) in zip(guests, frames) {
             var local = frame
             if view.superview === thumbnails {
                 local.origin.y = 0
                 local.size.height = thumbnails.bounds.height
             }
-            if view.frame != local { view.frame = local }
+            guard view.frame != local else { continue }
+            view.frame = local
+            if mode == .grid, let card = view as? NativeTileCard, card.selected { movedFocus = card }
         }
+        if let movedFocus { movedFocus.scrollToVisible(movedFocus.bounds) }
     }
 }
 #endif
