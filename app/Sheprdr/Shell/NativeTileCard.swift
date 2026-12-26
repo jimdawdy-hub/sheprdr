@@ -18,7 +18,8 @@ final class NativeTileCard: NSView {
     var makeMenu: (() -> NSMenu)?
     private let dot = NSView()
     private let heading = NSTextField(labelWithString: "")
-    private let transport = NSTextField(labelWithString: "")
+    private let transport = pill()
+    private var agentPill: NSTextField?
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let pending = NSTextField(labelWithString: "↻")
     private var pendingReconnect = false
@@ -68,6 +69,43 @@ final class NativeTileCard: NSView {
         return button
     }
 
+    private static func pill() -> NSTextField {
+        let field = NSTextField(labelWithString: "")
+        field.lineBreakMode = .byTruncatingTail
+        field.font = .systemFont(ofSize: 9, weight: .bold)
+        field.textColor = .secondaryLabelColor
+        field.alignment = .center
+        field.wantsLayer = true
+        field.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
+        field.layer?.cornerRadius = 5
+        return field
+    }
+
+    func showAgents(_ agents: [CotalRosterCard], stale: Bool) {
+        guard let first = agents.first else {
+            guard let agentPill else { return }
+            agentPill.removeFromSuperview()
+            self.agentPill = nil
+            needsLayout = true
+            return
+        }
+        let field = agentPill ?? Self.pill()
+        if agentPill == nil {
+            addSubview(field)
+            agentPill = field
+        }
+        let state = stale ? "Stale" : first.status
+        let count = agents.count > 1 ? " +\(agents.count - 1)" : ""
+        field.stringValue = "\(state) · \(first.name)\(count)"
+        field.toolTip = agents.map { agent in
+            [agent.name, agent.status, agent.activity].compactMap { $0 }.joined(separator: " · ")
+        }.joined(separator: "\n")
+        let color = stale ? NSColor.systemOrange : .systemCyan
+        field.textColor = color
+        field.layer?.backgroundColor = color.withAlphaComponent(0.14).cgColor
+        needsLayout = true
+    }
+
     init(tile: WorkspaceConfig.Tile) {
         self.tile = tile
         super.init(frame: .zero)
@@ -83,12 +121,6 @@ final class NativeTileCard: NSView {
         dot.layer?.backgroundColor = NSColor.systemGray.cgColor
         heading.font = .systemFont(ofSize: 12, weight: .semibold)
         heading.lineBreakMode = .byTruncatingTail
-        transport.font = .systemFont(ofSize: 9, weight: .bold)
-        transport.textColor = .secondaryLabelColor
-        transport.alignment = .center
-        transport.wantsLayer = true
-        transport.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
-        transport.layer?.cornerRadius = 5
         moreButton.target = self
         moreButton.action = #selector(showMenu)
         focusButton.isEnabled = false
@@ -158,6 +190,13 @@ final class NativeTileCard: NSView {
         let footer: CGFloat = isThumbnail ? 0 : 28
         let body = NSRect(x: 2, y: header, width: max(0, width - 4), height: max(0, bounds.height - header - footer - 2))
         video?.frame = body
+        layoutHeader(height: header)
+        layoutFooter(height: footer)
+        layoutNotice(in: body)
+    }
+
+    private func layoutHeader(height header: CGFloat) {
+        let width = bounds.width
         dot.frame = NSRect(x: 10, y: header / 2 - 4, width: 8, height: 8)
         var right = width - 6
         if isThumbnail && !doctorButton.isHidden {
@@ -172,15 +211,21 @@ final class NativeTileCard: NSView {
         }
         right -= transport.intrinsicContentSize.width + 12
         transport.frame = NSRect(x: right, y: header / 2 - 8, width: transport.intrinsicContentSize.width + 8, height: 16)
+        if let agentPill {
+            let size = min(agentPill.intrinsicContentSize.width + 8, max(0, (right - 28) * 0.52))
+            right -= size + 4
+            agentPill.frame = NSRect(x: right, y: header / 2 - 8, width: size, height: 16)
+        }
         heading.frame = NSRect(x: 23, y: header / 2 - 9, width: max(0, right - 28), height: 18)
+    }
 
+    private func layoutFooter(height footer: CGFloat) {
         let bottom = bounds.height - footer
         pending.isHidden = isThumbnail || !pendingReconnect
         pasteError.isHidden = isThumbnail || pasteError.stringValue.isEmpty
-        trustButton.isHidden = isThumbnail || !awaitingTrust
         for item in [primary, focusButton, removeButton] { item.isHidden = isThumbnail }
         if !isThumbnail {
-            right = width - 6
+            var right = bounds.width - 6
             for item in [removeButton, primary, focusButton, doctorButton] where !item.isHidden {
                 let size: CGFloat = item === primary ? 76 : 22
                 right -= size
@@ -191,14 +236,17 @@ final class NativeTileCard: NSView {
             pasteError.frame = status.frame
         }
         status.isHidden = isThumbnail || !pasteError.isHidden
-        if !notice.isHidden {
-            let buttonHeight: CGFloat = trustButton.isHidden ? 0 : 34
-            let textWidth = max(0, body.width - 24)
-            notice.preferredMaxLayoutWidth = textWidth
-            let height = min(max(0, body.height - buttonHeight), notice.intrinsicContentSize.height)
-            notice.frame = NSRect(x: 12, y: body.midY - (height + buttonHeight) / 2, width: textWidth, height: height)
-            trustButton.frame = NSRect(x: body.midX - 78, y: notice.frame.maxY + 3, width: 156, height: 30)
-        }
+    }
+
+    private func layoutNotice(in body: NSRect) {
+        trustButton.isHidden = isThumbnail || !awaitingTrust
+        guard !notice.isHidden else { return }
+        let buttonHeight: CGFloat = trustButton.isHidden ? 0 : 34
+        let textWidth = max(0, body.width - 24)
+        notice.preferredMaxLayoutWidth = textWidth
+        let height = min(max(0, body.height - buttonHeight), notice.intrinsicContentSize.height)
+        notice.frame = NSRect(x: 12, y: body.midY - (height + buttonHeight) / 2, width: textWidth, height: height)
+        trustButton.frame = NSRect(x: body.midX - 78, y: notice.frame.maxY + 3, width: 156, height: 30)
     }
 
     func updateProfile(_ profile: WorkspaceConfig.Tile, pendingReconnect: Bool) {

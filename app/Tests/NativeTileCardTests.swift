@@ -135,4 +135,28 @@ private func testCard(kind: WorkspaceConfig.Kind = .rdp, ssh: Bool = false) thro
     #expect(more.frame.minX >= card.popOutButton.frame.maxX)
     #expect(more.frame.maxX <= card.bounds.maxX)
 }
+
+@Test @MainActor func tileCardIncludesAgentStatusOnlyWhenAssigned() throws {
+    let card = try testCard(kind: .moonlight)
+    let base = card.subviews
+    let agents = [CotalRosterCard(name: "studio", status: "busy", activity: "Rendering", unmapped: false),
+                  CotalRosterCard(name: "office", status: "idle", activity: nil, unmapped: false)]
+    card.showAgents([], stale: false)
+    #expect(card.subviews == base)
+    card.showAgents(agents, stale: false)
+    card.layoutSubtreeIfNeeded()
+    let heading = try #require(base.compactMap { $0 as? NSTextField }.first { $0.stringValue == card.tile.label })
+    let pill = try #require(card.subviews.compactMap { $0 as? NSTextField }.first { !base.contains($0) })
+    #expect(pill.stringValue.contains("busy"))
+    #expect(pill.toolTip?.contains("office") == true)
+    #expect(pill.toolTip?.contains("Rendering") == true)
+    #expect(pill.frame.width >= 32)
+    #expect(!pill.frame.intersects(heading.frame))
+    #expect(heading.frame.width >= 32)
+    #expect(!pill.frame.intersects(card.zoomButton.frame))
+    card.showAgents(agents, stale: true)
+    #expect(pill.stringValue.contains("Stale"))
+    card.showAgents([], stale: false)
+    #expect(card.subviews == base)
+}
 #endif
