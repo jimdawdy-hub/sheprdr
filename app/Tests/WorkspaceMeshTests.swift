@@ -94,6 +94,9 @@ struct WorkspaceMeshTests {
         #expect(labels.map(\.stringValue).contains("Connecting"))
         try Data().write(to: ready)
         try await waitFor { mesh.roster.health == .healthy }
+        // Other AppKit suites can dismiss this transient popover while the watcher starts.
+        if !initial.isShown { try #require(inspect() === initial) }
+        try #require(initial.isShown)
         #expect(labels.map(\.stringValue).contains("Healthy"))
         let pid = try #require(mesh.roster.agents.first.flatMap { Int32($0.id) })
         let restart = try #require(views(content).compactMap { $0 as? NSButton }.first { $0.title == "Restart Watch" })
