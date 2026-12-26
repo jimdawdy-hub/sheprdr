@@ -7,6 +7,8 @@ final class CotalWatch {
         let id: UUID
         let process: Process
         let reader: DispatchSourceRead
+        let exited: DispatchSemaphore
+        let privateGroup: Bool
     }
 
     private let executable: URL
@@ -17,6 +19,7 @@ final class CotalWatch {
     private var retry: Task<Void, Never>?
     private var nextDelay = 1
     private var started = false
+    private(set) var lastIssue: CotalRoster.Issue?
 
     init(executable: URL, space: String, onOutput: @escaping (Data) -> Void, onUnavailable: @escaping () -> Void) {
         self.executable = executable
@@ -45,12 +48,13 @@ final class CotalWatch {
 
     private func launch() {
         guard started else { return }
+        lastIssue = nil
         let pipe = Pipe()
         let handle = pipe.fileHandleForReading
         let fd = handle.fileDescriptor
         let flags = fcntl(fd, F_GETFL)
         guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
-            unavailable()
+            unavailable(.readFailed)
             return
         }
 
@@ -60,10 +64,12 @@ final class CotalWatch {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         do {
             try process.run()
         } catch {
-            unavailable()
+            unavailable(.launchFailed)
             return
         }
         try? pipe.fileHandleForWriting.close()
@@ -74,19 +80,25 @@ final class CotalWatch {
             MainActor.assumeIsolated { self?.read(fd: fd, childID: id) }
         }
         reader.setCancelHandler { try? handle.close() }
-        child = Child(id: id, process: process, reader: reader)
+        // A wrapper can exit before the watcher that inherits its pipe and private process group.
+        let pid = process.processIdentifier
+        let privateGroup = pid > 1 && getpgrp() != pid && getpgid(pid) == pid
+        child = Child(id: id, process: process, reader: reader, exited: exited, privateGroup: privateGroup)
         reader.resume()
     }
 
     private func read(fd: Int32, childID: UUID) {
-        guard child?.id == childID else { return }
+        guard let child, child.id == childID else { return }
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
         if count > 0 {
             onOutput(Data(buffer.prefix(count)))
         } else if count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             retireChild()
-            unavailable()
+            guard count == 0 else { return unavailable(.readFailed) }
+            guard !child.process.isRunning else { return unavailable(.observerEnded) }
+            let code = child.process.terminationStatus
+            unavailable(child.process.terminationReason == .exit ? .watchExited(code) : .watchSignalled(code))
         }
     }
 
@@ -94,10 +106,24 @@ final class CotalWatch {
         guard let child else { return }
         self.child = nil
         child.reader.cancel()
-        if child.process.isRunning { child.process.terminate() }
+        let pid = child.process.processIdentifier
+        guard pid > 1 else { return }
+        if !child.process.isRunning {
+            guard child.privateGroup, kill(pid, 0) == -1, errno == ESRCH else { return }
+        }
+        let target = child.privateGroup ? -pid : pid
+        kill(target, SIGTERM)
+        let timedOut = child.exited.wait(timeout: .now() + .milliseconds(100)) == .timedOut
+        if (child.privateGroup && kill(target, 0) == 0) || child.process.isRunning {
+            kill(target, SIGKILL)
+        }
+        if timedOut {
+            _ = child.exited.wait(timeout: .now() + .milliseconds(250))
+        }
     }
 
-    private func unavailable() {
+    private func unavailable(_ issue: CotalRoster.Issue) {
+        lastIssue = issue
         onUnavailable()
         guard started else { return }
         let delay = nextDelay
