@@ -27,6 +27,11 @@ install(FILES include/sheprdr_moonlight.h include/sheprdr_sunshine.h DESTINATION
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sheprdr-moonlight.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 
 if(BUILD_TESTING)
+    add_executable(sheprdr_moonlight_helper_test tests/helper_test.c tests/fake_stream.c)
+    target_include_directories(sheprdr_moonlight_helper_test PRIVATE $<TARGET_PROPERTY:sheprdr_moonlight,INCLUDE_DIRECTORIES>)
+    target_link_libraries(sheprdr_moonlight_helper_test PRIVATE sheprdr_moonlight OpenSSL::Crypto)
+    add_test(NAME sheprdr_moonlight_helper_test COMMAND sheprdr_moonlight_helper_test)
+    set_tests_properties(sheprdr_moonlight_helper_test PROPERTIES TIMEOUT 10)
     add_executable(sheprdr_moonlight_ipc_test tests/ipc_test.c)
     target_link_libraries(sheprdr_moonlight_ipc_test PRIVATE sheprdr_moonlight)
     add_test(NAME sheprdr_moonlight_ipc_test COMMAND sheprdr_moonlight_ipc_test)
