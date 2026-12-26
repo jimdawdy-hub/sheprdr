@@ -927,23 +927,29 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             card.showEnded(.failed("Set the desktop width and height to 8192 pixels or less in VM Setup."))
             return
         }
-        guard let (profile, credentials) = rdpLogin(for: tile, promptForSignIn: card.needsRDPSignIn) else { return }
-        startRDP(profile, in: card, credentials: credentials)
+        guard let (profile, credentials, saved) = rdpLogin(for: tile, promptForSignIn: card.needsRDPSignIn) else { return }
+        startRDP(profile, in: card, credentials: credentials, saved: saved)
     }
 
     func startRDP(_ tile: WorkspaceConfig.Tile, in card: NativeTileCard,
-                  credentials: (username: String?, password: String?)) {
+                  credentials: (username: String?, password: String?), saved: Bool = false) {
         generation += 1
         let connection = RDPDesktopSession(
             tile: tile, generation: generation, username: credentials.username, password: credentials.password
         )
         if let connection {
             attach(connection, profile: tile)
-            if credentials.password == nil, recovery[tile.id] == nil {
+            if saved || credentials.password == nil, recovery[tile.id] == nil {
                 let username = credentials.username
                 recovery[tile.id] = Recovery(profile: tile) { [weak self, weak card] in
-                    guard let card else { return }
-                    self?.startRDP(card.tile, in: card, credentials: (username, nil))
+                    guard let self, let card else { return }
+                    let password = saved ? username.flatMap { self.lookupPassword(card.tile, $0) } : nil
+                    guard !saved || password != nil else {
+                        recovery[card.tile.id] = nil
+                        card.showEnded(.signInRequired)
+                        return
+                    }
+                    startRDP(card.tile, in: card, credentials: (username, password), saved: saved)
                 }
             }
             card.showConnecting()
@@ -1148,11 +1154,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    var lookupPassword: (WorkspaceConfig.Tile, String) -> String? = RDPCredentials.password
+
     private func rdpLogin(for tile: WorkspaceConfig.Tile, promptForSignIn: Bool)
-        -> (WorkspaceConfig.Tile, (username: String?, password: String?))? {
-        if let login = settings.takeRDPCredentials(for: tile) { return (tile, login) }
-        if !promptForSignIn, let username = tile.username, let password = RDPCredentials.password(for: tile, username: username) {
-            return (tile, (username, password))
+        -> (WorkspaceConfig.Tile, (username: String?, password: String?), Bool)? {
+        if let login = settings.takeRDPCredentials(for: tile) { return (tile, login, false) }
+        if !promptForSignIn, let username = tile.username, let password = lookupPassword(tile, username) {
+            return (tile, (username, password), true)
         }
         let username = NSTextField(string: tile.username ?? "")
         username.placeholderString = "User name"
@@ -1195,7 +1203,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 failure.runModal()
             }
         }
-        return (profile, (login, secret))
+        return (profile, (login, secret), false)
     }
 
     private func renderRoster() {

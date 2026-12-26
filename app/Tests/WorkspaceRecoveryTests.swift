@@ -117,10 +117,9 @@ extension NativeWorkspaceShellTests {
         }
     }
 
-    @Test func refusedRDPBacksOffOnlyForReusableLogins() async throws {
+    private func closedPort() throws -> (Int32, Int) {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         try #require(fd >= 0)
-        defer { close(fd) }
         var address = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         address.sin_len = UInt8(length)
@@ -131,12 +130,19 @@ extension NativeWorkspaceShellTests {
                 bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
             }
         }
+        if !bound { close(fd) }
         try #require(bound)
+        return (fd, Int(UInt16(bigEndian: address.sin_port)))
+    }
+
+    @Test func refusedRDPBacksOffOnlyForReusableLogins() async throws {
+        let (fd, port) = try closedPort()
+        defer { close(fd) }
         try await withWorkspace(configure: { file in
             let store = try WorkspaceSettingsStore(url: file)
             var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
             profile.host = "127.0.0.1"
-            profile.port = Int(UInt16(bigEndian: address.sin_port))
+            profile.port = port
             profile.username = ""
             try store.save(profile: profile)
         }) { window in
@@ -218,6 +224,36 @@ extension NativeWorkspaceShellTests {
             for _ in 0..<80 where card.primary.title == "Cancel" { try await Task.sleep(for: .milliseconds(10)) }
             #expect(pairings == 1)
             #expect(card.status.toolTip == SunshineControlError.invalidPin.localizedDescription)
+        }
+    }
+
+    @Test func savedRDPLoginReloadsOnRetryAndStopsIfTheSecretDisappears() async throws {
+        let (fd, port) = try closedPort()
+        defer { close(fd) }
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.host = "127.0.0.1"
+            profile.port = port
+            profile.username = "fixture"
+            try store.save(profile: profile)
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.host == "127.0.0.1" })
+            var lookups: [String] = []
+            shell.lookupPassword = { profile, username in
+                lookups.append("\(profile.host ?? ""):\(profile.port ?? 0)/\(username)")
+                return lookups.count == 1 ? "mock-secret" : nil
+            }
+            card.primary.performClick(nil)
+            for _ in 0..<520 where lookups.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(lookups == Array(repeating: "127.0.0.1:\(port)/fixture", count: 2))
+            #expect(card.needsRDPSignIn)
+            #expect(card.primary.title == "Sign In…" && NSApp.modalWindow == nil)
+            #expect(!card.status.stringValue.contains("mock-secret"))
         }
     }
 }
