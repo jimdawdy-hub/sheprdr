@@ -38,6 +38,67 @@ struct WorkspaceSettingsStoreTests {
             #expect(throws: (any Error).self) { try other.trustRDP(String(repeating: "cd", count: 32), for: second) }
         }
     }
+
+    @Test func forgettingTheConfirmedPinPreservesOtherProfilesCommentsAndHandEdits() throws {
+        try withConfig { url in
+            let store = try WorkspaceSettingsStore(url: url)
+            var second = WorkspaceProfile(host: "other.test")
+            second.certificateSHA256 = String(repeating: "cd", count: 32)
+            try store.save(profile: second)
+            var profile = WorkspaceProfile(host: "desk.test")
+            let pin = String(repeating: "ab", count: 32)
+            profile.certificateSHA256 = pin
+            profile.label = "Original name"
+            profile.username = "guest"
+            let original = try #require(try store.save(profile: profile).tiles.last)
+            let uppercase = Array(repeating: "AB", count: 32).joined(separator: ":")
+            let assignment = "certificate_sha256 = '\(uppercase)'"
+            let external = try String(contentsOf: url, encoding: .utf8)
+                .replacingOccurrences(of: "certificate_sha256 = \"\(pin)\"", with: assignment + " # check renewal")
+                .replacingOccurrences(of: "Original name", with: "Renamed")
+                + "custom_note = 'retained'\n"
+            try external.write(to: url, atomically: true, encoding: .utf8)
+            let result = try store.forgetRDPCertificate(for: original)
+            let saved = try #require(result.tiles.first { $0.id == original.id })
+            #expect(saved.label == "Renamed")
+            #expect(saved.certificateSHA256 == nil)
+            #expect(store.config.tiles.last?.certificateSHA256 == nil)
+            let text = try String(contentsOf: url, encoding: .utf8)
+            #expect(text == external.replacingOccurrences(of: assignment, with: ""))
+        }
+    }
+
+    @Test func forgettingRequiresAnExistingPinAndAnUnchangedRDPEndpoint() throws {
+        try withConfig { url in
+            let store = try WorkspaceSettingsStore(url: url)
+            var profile = WorkspaceProfile(host: "original.test")
+            profile.username = "guest"
+            let missing = try #require(try store.save(profile: profile).tiles.last)
+            let unpinned = try Data(contentsOf: url)
+            #expect(throws: WorkspaceEditError.self) { try store.forgetRDPCertificate(for: missing) }
+            #expect(try Data(contentsOf: url) == unpinned)
+
+            let pin = String(repeating: "ab", count: 32)
+            let original = try #require(try store.trustRDP(pin, for: missing).tiles.last)
+            let current = try String(contentsOf: url, encoding: .utf8)
+            let changes = [
+                (profile.id, "other-id"),
+                ("host = \"original.test\"", "host = \"other.test\""),
+                ("port = 3389", "port = 3390"),
+                ("\"guest\"", "\"other\""),
+                (pin, String(repeating: "cd", count: 32)),
+                ("certificate_sha256 = \"\(pin)\"", ""),
+            ]
+            for (before, after) in changes {
+                let external = Data(current.replacingOccurrences(of: before, with: after).utf8)
+                try external.write(to: url, options: .atomic)
+                _ = try WorkspaceConfig.load(external)
+                #expect(throws: WorkspaceEditError.self) { try store.forgetRDPCertificate(for: original) }
+                #expect(try Data(contentsOf: url) == external)
+            }
+        }
+    }
+
     private func withConfig(_ body: (URL) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

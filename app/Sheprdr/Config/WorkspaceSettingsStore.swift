@@ -57,6 +57,19 @@ final class WorkspaceSettingsStore {
         }
     }
 
+    func forgetRDPCertificate(for original: WorkspaceConfig.Tile) throws -> WorkspaceConfig {
+        try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8))
+            guard original.certificateSHA256 != nil,
+                  let tile = current.tiles.first(where: { $0.hasSameRDPLogin(as: original) }) else {
+                throw WorkspaceEditError.changed("RDP connection settings")
+            }
+            var profile = WorkspaceProfile(tile: tile)
+            profile.certificateSHA256 = ""
+            return try Self.edit(profile, in: source)
+        }
+    }
+
     @discardableResult
     func save(zoomHotkey: String, macHotkey: String, numberShortcuts: Bool? = nil) throws -> WorkspaceConfig {
         let original = config.window
