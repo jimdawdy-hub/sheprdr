@@ -2,8 +2,10 @@
 #define SHEPRDR_MOONLIGHT_IPC_H
 
 #include "sheprdr_moonlight.h"
+#include <sys/types.h>
 
 // Private to the app and the helper shipped in the same bundle and architecture.
+enum { ML_CHANNEL_FD = 3 };
 enum {
     ML_START = 1, ML_STATUS, ML_VIDEO, ML_KEY, ML_TEXT, ML_POINTER,
     ML_BUTTON, ML_SCROLL, ML_PAUSE, ML_KEYFRAME,
@@ -27,5 +29,7 @@ bool ml_send(int fd, MlHeader header, const void *body);
 bool ml_read_header(int fd, MlHeader *header);
 bool ml_read_body(int fd, void *body, size_t size);
 int ml_serve(int fd);
+int ml_spawn(pid_t *pid);
+void ml_reap(pid_t pid);
 
 #endif

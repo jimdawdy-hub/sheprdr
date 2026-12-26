@@ -40,8 +40,8 @@ typedef struct {
 
 const char *sheprdr_moonlight_launch_parameters(void);
 
-// The upstream library has one connection per process. Start copies
-// options before returning and fails while another session owns it.
+// Copies options and spawns an isolated helper for this stream. No connection
+// state, input queue or codec instance is shared with other tiles.
 SheprdrMoonlightSession *sheprdr_moonlight_start(const SheprdrMoonlightOptions *options);
 // Stop joins the transport worker. Call it off the AppKit thread and
 // serialize it with Destroy.

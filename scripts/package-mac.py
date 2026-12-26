@@ -30,7 +30,7 @@ def xcframeworks(prefix, destination):
         ),
         (
             "moonlight",
-            ("sheprdr_moonlight", "moonlight-common-c", "enet"),
+            ("sheprdr_moonlight",),
             ("sheprdr_moonlight.h", "sheprdr_sunshine.h"),
             "libcrypto >= 3",
         ),

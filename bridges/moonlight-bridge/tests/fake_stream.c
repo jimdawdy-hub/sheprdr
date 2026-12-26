@@ -20,7 +20,7 @@ int fake_start(PSERVER_INFORMATION server, PSTREAM_CONFIGURATION config,
                void *audio_context, int audio_flags) {
     (void)listener; (void)audio; (void)audio_context; (void)audio_flags;
     if (config->remoteInputAesKey[0] != 1 || config->remoteInputAesIv[0] != 2 ||
-        strcmp(server->address, "desktop.example") != 0) return -1;
+        (strcmp(server->address, "desktop.example") && strcmp(server->address, "127.0.0.1"))) return -1;
     if (video->setup(VIDEO_FORMAT_H264, config->width, config->height, config->fps, video_context, video_flags)) return -1;
     submit = video->submitDecodeUnit;
     char bytes[] = {0, 0, 1, 0x65};
