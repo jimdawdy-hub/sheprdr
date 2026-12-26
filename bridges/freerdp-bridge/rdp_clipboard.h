@@ -7,7 +7,7 @@
 #include <pthread.h>
 
 // Registered PNG format IDs vary by peer. Use one local ID in both directions.
-#define RDP_CLIPBOARD_PNG 0xc001u
+#define RDP_CLIPBOARD_PNG SHEPRDR_RDP_CLIPBOARD_PNG
 
 typedef struct {
     pthread_mutex_t lock;

@@ -252,6 +252,8 @@ static void promote_sync(RDPPasteboard *board, CliprdrClientContext *channel) {
     rdp_clipboard_set_active(board, false);
     assert(channel->ServerFormatListResponse(channel, &ack) == 0);
     assert(channel->ServerFormatDataRequest(channel, &request) == 0 && !board->data_sent);
+    assert(!rdp_clipboard_sync_text(board, expected, sizeof(expected)));
+    assert(!rdp_clipboard_offer_image(board, png, sizeof(png), dib, sizeof(dib), false));
     rdp_clipboard_set_active(board, true);
     offers_image = true;
     assert(rdp_clipboard_offer_image(board, png, sizeof(png), dib, sizeof(dib), false));

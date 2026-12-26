@@ -70,8 +70,25 @@ bool sheprdr_rdp_pointer(SheprdrRDPSession *session, uint16_t flags, uint16_t x,
 bool sheprdr_rdp_sync_keys(SheprdrRDPSession *session, uint32_t toggles);
 
 typedef enum { SHEPRDR_PASTE_FAILED, SHEPRDR_PASTE_WAITING, SHEPRDR_PASTE_ACCEPTED } SheprdrPasteResult;
+#define SHEPRDR_RDP_CLIPBOARD_TEXT 13u
+#define SHEPRDR_RDP_CLIPBOARD_DIB 8u
+#define SHEPRDR_RDP_CLIPBOARD_PNG 0xc001u
+typedef struct {
+    uint8_t *data;
+    size_t size;
+    uint32_t format;
+} SheprdrRDPClipboardData;
+
+// A connected clipboard can still be waiting for a previous offer's acknowledgement.
+bool sheprdr_rdp_clipboard_connected(SheprdrRDPSession *session);
 bool sheprdr_rdp_clipboard_ready(SheprdrRDPSession *session);
+void sheprdr_rdp_set_clipboard_active(SheprdrRDPSession *session, bool active);
+// Takes ownership of one received payload. The caller must free non-NULL data.
+SheprdrRDPClipboardData sheprdr_rdp_take_clipboard(SheprdrRDPSession *session);
+bool sheprdr_rdp_sync_text(SheprdrRDPSession *session, const uint8_t *utf16le, size_t size);
 bool sheprdr_rdp_offer_text(SheprdrRDPSession *session, const uint8_t *utf16le, size_t size);
+bool sheprdr_rdp_offer_image(SheprdrRDPSession *session, const uint8_t *png, size_t png_size,
+                             const uint8_t *dib, size_t dib_size, bool explicit_offer);
 SheprdrPasteResult sheprdr_rdp_paste_result(SheprdrRDPSession *session);
 void sheprdr_rdp_cancel_paste(SheprdrRDPSession *session);
 bool sheprdr_rdp_paste_keys(SheprdrRDPSession *session, bool shift);

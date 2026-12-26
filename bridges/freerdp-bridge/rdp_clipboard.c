@@ -251,7 +251,7 @@ static bool offer(RDPPasteboard *board, const BYTE *data, size_t size, const BYT
         !memcmp(board->data, data, size) && (!png || !memcmp(board->png, png, png_size))) {
         board->sync_offer = false;
         offered = true;
-    } else if (board->ready && board->channel && !board->awaiting_ack) {
+    } else if ((paste || board->active) && board->ready && board->channel && !board->awaiting_ack) {
         discard(board);
         board->data = malloc(size);
         if (png) board->png = malloc(png_size);

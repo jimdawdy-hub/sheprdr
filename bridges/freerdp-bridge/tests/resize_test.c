@@ -93,6 +93,9 @@ static void test_resize_waits_for_caps_and_uses_the_latest_valid_request(void) {
     context->owner = &session;
     SheprdrRDPOptions options = {.host = "127.0.0.1", .port = 3389, .width = 800, .height = 600};
     assert(configure(session.instance, &options));
+    assert(freerdp_settings_get_bool(context->base.settings, FreeRDP_RedirectClipboard));
+    assert(freerdp_settings_get_uint32(context->base.settings, FreeRDP_ClipboardFeatureMask) ==
+           (CLIPRDR_FLAG_LOCAL_TO_REMOTE | CLIPRDR_FLAG_REMOTE_TO_LOCAL));
     assert(!freerdp_settings_get_bool(context->base.settings, FreeRDP_SupportDisplayControl));
     assert(!freerdp_settings_get_bool(context->base.settings, FreeRDP_DynamicResolutionUpdate));
     atomic_init(&session.phase, SHEPRDR_RDP_READY);
@@ -139,7 +142,55 @@ static void test_resize_waits_for_caps_and_uses_the_latest_valid_request(void) {
     freerdp_free(session.instance);
 }
 
+static UINT offer_clipboard(CliprdrClientContext *channel, const CLIPRDR_FORMAT_LIST *list) {
+    assert(list->numFormats == 1 && list->formats[0].formatId == SHEPRDR_RDP_CLIPBOARD_TEXT);
+    return CHANNEL_RC_OK;
+}
+
+static void test_clipboard_session_scope(void) {
+    SheprdrRDPSession session = {.generation = 14};
+    atomic_init(&session.phase, SHEPRDR_RDP_READY);
+    atomic_init(&session.stopping, false);
+    assert(pthread_mutex_init(&session.clipboard.lock, NULL) == 0);
+    CliprdrClientContext channel = {.ClientFormatList = offer_clipboard};
+    rdp_clipboard_attach(&session.clipboard, &channel);
+    assert(!sheprdr_rdp_clipboard_connected(&session));
+    session.clipboard.ready = true;
+    assert(sheprdr_rdp_clipboard_connected(&session));
+    sheprdr_rdp_set_clipboard_active(&session, true);
+    assert(session.clipboard.active);
+    session.clipboard.received = calloc(4, 1);
+    session.clipboard.received_format = SHEPRDR_RDP_CLIPBOARD_TEXT;
+    session.clipboard.received_size = 4;
+    const SheprdrRDPClipboardData value = sheprdr_rdp_take_clipboard(&session);
+    assert(value.data && value.size == 4 && value.format == SHEPRDR_RDP_CLIPBOARD_TEXT);
+    free(value.data);
+    assert(!sheprdr_rdp_take_clipboard(&session).data);
+    const BYTE text[] = {'a', 0, 0, 0};
+    assert(sheprdr_rdp_sync_text(&session, text, sizeof(text)));
+    assert(sheprdr_rdp_clipboard_connected(&session) && !sheprdr_rdp_clipboard_ready(&session));
+    const CLIPRDR_FORMAT_LIST_RESPONSE ack = {.common.msgFlags = CB_RESPONSE_OK};
+    sheprdr_rdp_set_clipboard_active(&session, false);
+    assert(channel.ServerFormatListResponse(&channel, &ack) == 0);
+    assert(sheprdr_rdp_paste_result(&session) == SHEPRDR_PASTE_FAILED);
+    // An explicit push may be in flight while another desktop has focus.
+    assert(sheprdr_rdp_offer_text(&session, text, sizeof(text)));
+    sheprdr_rdp_set_clipboard_active(&session, false);
+    assert(channel.ServerFormatListResponse(&channel, &ack) == 0);
+    assert(sheprdr_rdp_paste_result(&session) == SHEPRDR_PASTE_ACCEPTED);
+    atomic_store(&session.stopping, true);
+    sheprdr_rdp_set_clipboard_active(&session, true);
+    assert(!session.clipboard.active && !sheprdr_rdp_clipboard_connected(&session));
+    assert(!sheprdr_rdp_clipboard_ready(&session) && !sheprdr_rdp_take_clipboard(&session).data);
+    assert(!sheprdr_rdp_offer_text(&session, text, sizeof(text)));
+    assert(!sheprdr_rdp_sync_text(&session, text, sizeof(text)));
+    assert(!sheprdr_rdp_offer_image(&session, NULL, 0, NULL, 0, true));
+    rdp_clipboard_detach(&session.clipboard);
+    pthread_mutex_destroy(&session.clipboard.lock);
+}
+
 int main(void) {
+    test_clipboard_session_scope();
     test_server_resizes_without_changing_generation();
     test_resize_waits_for_caps_and_uses_the_latest_valid_request();
     return 0;

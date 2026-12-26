@@ -319,7 +319,8 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
         freerdp_settings_set_bool(settings, FreeRDP_ExternalCertificateManagement,
                                   options->certificate_sha256 != NULL) &&
         freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE) &&
-        freerdp_settings_set_uint32(settings, FreeRDP_ClipboardFeatureMask, CLIPRDR_FLAG_LOCAL_TO_REMOTE) &&
+        freerdp_settings_set_uint32(settings, FreeRDP_ClipboardFeatureMask,
+                                    CLIPRDR_FLAG_LOCAL_TO_REMOTE | CLIPRDR_FLAG_REMOTE_TO_LOCAL) &&
         freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, options->dynamic_resolution) &&
         freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, options->dynamic_resolution) &&
         freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE) &&
@@ -512,15 +513,49 @@ void sheprdr_rdp_destroy(SheprdrRDPSession *session) {
     free(session);
 }
 
+static bool clipboard_live(SheprdrRDPSession *session) {
+    return atomic_load(&session->phase) == SHEPRDR_RDP_READY && !atomic_load(&session->stopping);
+}
+
+bool sheprdr_rdp_clipboard_connected(SheprdrRDPSession *session) {
+    if (!clipboard_live(session)) return false;
+    pthread_mutex_lock(&session->clipboard.lock);
+    const bool ready = session->clipboard.ready;
+    pthread_mutex_unlock(&session->clipboard.lock);
+    return ready;
+}
+
 bool sheprdr_rdp_clipboard_ready(SheprdrRDPSession *session) {
+    if (!clipboard_live(session)) return false;
     pthread_mutex_lock(&session->clipboard.lock);
     const bool ready = session->clipboard.ready && !session->clipboard.awaiting_ack;
     pthread_mutex_unlock(&session->clipboard.lock);
     return ready;
 }
 
+void sheprdr_rdp_set_clipboard_active(SheprdrRDPSession *session, bool active) {
+    rdp_clipboard_set_active(&session->clipboard, active && clipboard_live(session));
+}
+
+SheprdrRDPClipboardData sheprdr_rdp_take_clipboard(SheprdrRDPSession *session) {
+    SheprdrRDPClipboardData value = {0};
+    if (clipboard_live(session))
+        value.data = rdp_clipboard_take(&session->clipboard, &value.format, &value.size);
+    return value;
+}
+
+bool sheprdr_rdp_sync_text(SheprdrRDPSession *session, const uint8_t *utf16le, size_t size) {
+    return clipboard_live(session) && rdp_clipboard_sync_text(&session->clipboard, utf16le, size);
+}
+
 bool sheprdr_rdp_offer_text(SheprdrRDPSession *session, const uint8_t *utf16le, size_t size) {
-    return atomic_load(&session->phase) == SHEPRDR_RDP_READY && rdp_clipboard_offer(&session->clipboard, utf16le, size);
+    return clipboard_live(session) && rdp_clipboard_offer(&session->clipboard, utf16le, size);
+}
+
+bool sheprdr_rdp_offer_image(SheprdrRDPSession *session, const uint8_t *png, size_t png_size,
+                             const uint8_t *dib, size_t dib_size, bool explicit_offer) {
+    return clipboard_live(session) &&
+           rdp_clipboard_offer_image(&session->clipboard, png, png_size, dib, dib_size, explicit_offer);
 }
 
 SheprdrPasteResult sheprdr_rdp_paste_result(SheprdrRDPSession *session) {
