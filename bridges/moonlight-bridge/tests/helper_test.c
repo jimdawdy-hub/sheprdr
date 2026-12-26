@@ -17,7 +17,7 @@ extern _Atomic unsigned int fixture_events;
 
 static void *serve(void *argument) {
     int fd = *(int *)argument;
-    CHECK(ml_serve(fd) == 0);
+    CHECK(ml_serve(fd, 0) == 0);
     close(fd);
     return NULL;
 }

@@ -1,4 +1,5 @@
 #include "sheprdr_moonlight.h"
+#include "../moonlight_ipc.h"
 #include <Limelight.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -95,14 +96,51 @@ static int descriptor_count(void) {
     return count;
 }
 
+static void parent_disappears(bool stuck) {
+    pid_t child;
+    int fd = ml_spawn(&child);
+    CHECK(fd >= 0 && (fcntl(fd, F_GETFD) & FD_CLOEXEC));
+    MlStart start = {
+        .host = "127.0.0.1", .version = "7.1.431.0", .url = "rtsp://127.0.0.1:1",
+        .width = 1920, .height = 1080, .fps = 60, .bitrate = stuck ? 22222 : 20000, .generation = 6,
+        .key = {1}, .iv = {2},
+    };
+    CHECK(ml_send(fd, (MlHeader){ML_START, sizeof(start)}, &start));
+    MlHeader header;
+    SheprdrMoonlightStatus status;
+    CHECK(ml_read_header(fd, &header) && header.kind == ML_STATUS);
+    CHECK(ml_read_body(fd, &status, header.size) && status.phase == SHEPRDR_MOONLIGHT_READY);
+    close(fd); // Abrupt app exit closes the socket without a disconnect message.
+    int result;
+    const struct timespec pause = {.tv_nsec = 10000000};
+    for (int i = 0; i < 300; i++) {
+        pid_t ended = waitpid(child, &result, WNOHANG);
+        CHECK(ended >= 0);
+        if (ended == child) {
+            CHECK(stuck || (WIFEXITED(result) && WEXITSTATUS(result) == 0));
+            return;
+        }
+        nanosleep(&pause, NULL);
+    }
+    CHECK(kill(child, SIGKILL) == 0 && waitpid(child, NULL, 0) == child);
+    CHECK(!"helper failed to exit after its parent disappeared");
+}
+
 int main(int argc, char **argv) {
     CHECK(strcmp(sheprdr_moonlight_launch_parameters(), LiGetLaunchUrlQueryParameters()) == 0);
     const int before = descriptor_count();
     if (argc == 2 && !strcmp(argv[1], "missing")) {
         for (int i = 1; i <= 8; i++) CHECK(start(i) == NULL);
     } else {
+        CHECK(setenv("SHEPRDR_TEST_PARENT_ONLY", "sentinel", 1) == 0);
+        int source = open("/dev/null", O_RDONLY);
+        CHECK(source >= 0 && fcntl(source, F_DUPFD, 200) == 200);
+        close(source);
         simultaneous();
         crash_and_replace();
+        parent_disappears(false);
+        parent_disappears(true);
+        close(200);
     }
     CHECK(descriptor_count() == before);
     CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);

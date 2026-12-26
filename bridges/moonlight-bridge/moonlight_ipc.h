@@ -28,7 +28,7 @@ bool ml_unpack_start(const MlStart *start, SheprdrMoonlightOptions *options);
 bool ml_send(int fd, MlHeader header, const void *body);
 bool ml_read_header(int fd, MlHeader *header);
 bool ml_read_body(int fd, void *body, size_t size);
-int ml_serve(int fd);
+int ml_serve(int fd, unsigned teardown_seconds);
 int ml_spawn(pid_t *pid);
 void ml_reap(pid_t pid);
 

@@ -9,10 +9,12 @@
 #define LiSendHighResHScrollEvent fake_hscroll
 #define LiRequestIdrFrame fake_idr
 #include "../moonlight_session.c"
+#include <fcntl.h>
 #include <unistd.h>
 
 _Atomic unsigned int fixture_events;
 static DecoderRendererSubmitDecodeUnit submit;
+static bool stuck_stop;
 
 int fake_start(PSERVER_INFORMATION server, PSTREAM_CONFIGURATION config,
                PCONNECTION_LISTENER_CALLBACKS listener, PDECODER_RENDERER_CALLBACKS video,
@@ -21,8 +23,13 @@ int fake_start(PSERVER_INFORMATION server, PSTREAM_CONFIGURATION config,
     (void)listener; (void)audio; (void)audio_context; (void)audio_flags;
     if (config->remoteInputAesKey[0] != 1 || config->remoteInputAesIv[0] != 2 ||
         (strcmp(server->address, "desktop.example") && strcmp(server->address, "127.0.0.1"))) return -1;
+#ifdef __APPLE__
+    if (!strcmp(server->address, "127.0.0.1") &&
+        (getenv("SHEPRDR_TEST_PARENT_ONLY") || fcntl(200, F_GETFD) != -1 || errno != EBADF)) return -1;
+#endif
     if (video->setup(VIDEO_FORMAT_H264, config->width, config->height, config->fps, video_context, video_flags)) return -1;
     submit = video->submitDecodeUnit;
+    stuck_stop = config->bitrate == 22222;
     char bytes[] = {0, 0, 1, 0x65};
     LENTRY entry = {.data = bytes, .length = sizeof(bytes)};
     DECODE_UNIT unit = {.fullLength = sizeof(bytes), .bufferList = &entry,
@@ -30,7 +37,9 @@ int fake_start(PSERVER_INFORMATION server, PSTREAM_CONFIGURATION config,
     return submit(&unit);
 }
 
-void fake_stop(void) {}
+void fake_stop(void) {
+    if (stuck_stop) for (;;) pause();
+}
 int fake_key(short key, char action, char modifiers) {
     if (key == 123 && action == KEY_ACTION_DOWN && modifiers == 4) fixture_events |= 1;
     return 0;

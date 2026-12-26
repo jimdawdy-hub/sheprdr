@@ -1,5 +1,6 @@
 #include "../moonlight_ipc.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +48,39 @@ static void test_socket_frames(void) {
     close(pair[1]);
 }
 
+static void *send_large_frame(void *context) {
+    int fd = *(int *)context;
+    const uint32_t size = 1024 * 1024;
+    uint8_t *bytes = malloc(size);
+    CHECK(bytes != NULL);
+    for (uint32_t i = 0; i < size; i++) bytes[i] = (uint8_t)i;
+    CHECK(ml_send(fd, (MlHeader){ML_VIDEO, size, 456, 0}, bytes));
+    CHECK(ml_send(fd, (MlHeader){ML_KEYFRAME}, NULL));
+    close(fd);
+    free(bytes);
+    return NULL;
+}
+
+static void test_fragmented_access_unit(void) {
+    int pair[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    const int capacity = 4096;
+    CHECK(setsockopt(pair[0], SOL_SOCKET, SO_SNDBUF, &capacity, sizeof(capacity)) == 0);
+    pthread_t sender;
+    CHECK(pthread_create(&sender, NULL, send_large_frame, &pair[0]) == 0);
+    MlHeader header;
+    CHECK(ml_read_header(pair[1], &header) && header.kind == ML_VIDEO && header.value == 456);
+    CHECK(header.size == 1024 * 1024);
+    uint8_t *bytes = malloc(header.size);
+    CHECK(bytes && ml_read_body(pair[1], bytes, header.size));
+    for (uint32_t i = 0; i < header.size; i++) CHECK(bytes[i] == (uint8_t)i);
+    free(bytes);
+    CHECK(ml_read_header(pair[1], &header) && header.kind == ML_KEYFRAME);
+    CHECK(!ml_read_header(pair[1], &header));
+    close(pair[1]);
+    CHECK(pthread_join(sender, NULL) == 0);
+}
+
 static void test_start_is_bounded_and_pointer_free(void) {
     const uint8_t key[16] = {1}, iv[16] = {2};
     char host[sizeof(((MlStart *)0)->host) + 1] = "desktop.example";
@@ -78,6 +112,7 @@ static void test_start_is_bounded_and_pointer_free(void) {
 
 int main(void) {
     test_socket_frames();
+    test_fragmented_access_unit();
     test_start_is_bounded_and_pointer_free();
     return 0;
 }

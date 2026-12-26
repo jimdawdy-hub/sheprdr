@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
+#include <unistd.h>
 
 enum {
     frames_capacity = 24,
@@ -468,7 +469,7 @@ static bool handle_control(int fd, SheprdrMoonlightSession *stream, MlHeader h) 
     }
 }
 
-int ml_serve(int fd) {
+int ml_serve(int fd, unsigned teardown_seconds) {
     MlHeader header;
     MlStart start;
     SheprdrMoonlightOptions options;
@@ -482,6 +483,10 @@ int ml_serve(int fd) {
 
     while (ml_read_header(fd, &header) && handle_control(fd, stream, header)) {}
     shutdown(fd, SHUT_RDWR);
+    // The app can exit before its background reaper runs. A stalled native
+    // join must not leave an orphan when EOF is all we have left.
+    if (teardown_seconds) alarm(teardown_seconds);
     sheprdr_moonlight_destroy(stream);
+    if (teardown_seconds) alarm(0);
     return 0;
 }
