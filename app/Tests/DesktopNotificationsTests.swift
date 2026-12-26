@@ -4,7 +4,7 @@ import UserNotifications
 @testable import SheprdrCompanion
 
 @MainActor
-private final class WatchdogCenter: DesktopNotificationCenter {
+final class WatchdogCenter: DesktopNotificationCenter {
     weak var delegate: UNUserNotificationCenterDelegate?
     var requests: [UNNotificationRequest] = []
     var askCount = 0

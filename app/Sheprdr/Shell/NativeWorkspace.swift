@@ -45,6 +45,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var detached: [String: NSWindow] = [:]
     private(set) var frames: Timer?
     private var presentation: [String: DesktopPresentation] = [:]
+    var notifications = DesktopNotifications()
+    var uptime: () -> TimeInterval = { TimeInterval(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000 }
     private var nextFrameSample: TimeInterval? =
         ProcessInfo.processInfo.environment["SHEPRDR_FRAME_STATS"] == "1" ? 0 : nil
     private var frameSampling: Task<Void, Never>?
@@ -166,6 +168,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         installMenus()
         reconcileCards()
         monitorInput()
+        notifications.onOpen = { [weak self] id, generation in
+            guard let self, let session = sessions[id], session.target.generation == generation,
+                  session.status == .ready else { return }
+            NSApp.activate()
+            (detached[id] ?? self.window)?.deminiaturize(nil)
+            select(id)
+        }
         mesh.onChange = { [weak self] in self?.renderRoster() }
         mesh.configure(config.cotal)
         rdpClipboard.onStatus = { [weak self] id, state in self?.card(id)?.updateClipboard(state: state) }
@@ -509,7 +518,18 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.target = self
             item.representedObject = id
         }
-        if sessions[id]?.status == .ready { item("Copy Screenshot", #selector(copyTile(_:))) }
+        if sessions[id]?.status == .ready {
+            item("Copy Screenshot", #selector(copyTile(_:)))
+            let choices = NSMenu(title: "Watchdog")
+            for (index, choice) in Self.watches.enumerated() {
+                let action = choices.addItem(withTitle: choice.title, action: #selector(watchTile(_:)), keyEquivalent: "")
+                action.tag = index
+                action.target = self
+                action.representedObject = id
+                action.state = presentation[id]?.watchdog.mode == choice.mode ? .on : .off
+            }
+            menu.addItem(withTitle: choices.title, action: nil, keyEquivalent: "").submenu = choices
+        }
         item("Connection Doctor", #selector(diagnose(_:)))
         item("Edit Profile", #selector(editTile(_:)))
         let title = splitPins.contains(id) ? "Unpin from Split" : "Pin for Split"
@@ -523,6 +543,21 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item("Disconnect", #selector(disconnectTile(_:)))
         item("Remove", #selector(removeTile(_:)))
         return menu
+    }
+
+    private static let watches: [(title: String, mode: DesktopWatchdog.Mode)] = [
+        ("Off", .off), ("Notify when idle (30s)", .idle), ("Notify on screen change", .change)
+    ]
+
+    @objc private func watchTile(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, Self.watches.indices.contains(sender.tag) else { return }
+        armWatch(id, mode: Self.watches[sender.tag].mode)
+    }
+
+    private func armWatch(_ id: String, mode: DesktopWatchdog.Mode) {
+        guard sessions[id]?.status == .ready else { return }
+        presentation[id]?.watchdog.arm(mode, now: uptime())
+        if mode != .off { notifications.requestPermission() }
     }
 
     @objc private func copyTile(_ sender: NSMenuItem) {
@@ -696,6 +731,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         add("Pop Out / Snap Back", "Layout") { $0.popOutSelection() }
         if let id = displayedSelection, sessions[id]?.status == .ready, let card = card(id) {
             add("Copy Screenshot", card.tile.label) { $0.copyScreenshot(id) }
+            for choice in Self.watches where choice.mode != .off {
+                add(choice.title, card.tile.label) { $0.armWatch(id, mode: choice.mode) }
+            }
+            add("Toggle Watchdog", card.tile.label) {
+                $0.armWatch(id, mode: $0.presentation[id]?.watchdog.mode == .off ? .idle : .off)
+            }
         }
         add(Self.numberPreference, config.window.numberShortcuts ? "On" : "Off") { $0.toggleNumbers() }
         add("Reconnect All", "Desktops") { $0.reconnectAll() }
@@ -1095,7 +1136,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func refreshFrames() {
-        let now = TimeInterval(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
+        let now = uptime()
         var interval = 0.25
         for card in cards {
             guard let session = sessions[card.tile.id] else { continue }
@@ -1118,8 +1159,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 card.showReady(session, present: present)
                 if now >= display.nextObservation {
                     display.nextObservation = now + 1
-                    _ = display.watchdog.observe(lastDamageTime: session.lastDamageTime,
-                        visualFingerprint: card.video?.visualFingerprint(), now: now)
+                    if let alert = display.watchdog.observe(lastDamageTime: session.lastDamageTime,
+                        visualFingerprint: card.video?.visualFingerprint(), now: now) {
+                        notifications.post(target: session.target, label: card.tile.label, mode: alert)
+                    }
                     card.activity = display.watchdog.activity(now: now)
                 }
                 if session.target.transport == .rdp && card.tile.dynamicResolution != false {

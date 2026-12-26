@@ -1,6 +1,7 @@
 #if canImport(CSheprdrRDP)
 import AppKit
 import Testing
+import UserNotifications
 @testable import SheprdrCompanion
 
 extension NativeWorkspaceShellTests {
@@ -591,6 +592,87 @@ extension NativeWorkspaceShellTests {
         }
         try await Task.sleep(for: .milliseconds(150))
         #expect(!ranAfterShutdown)
+    }
+
+    @Test func watchFromMenuAndPaletteFiresOnceAndOpensOnlyTheSameConnection() async throws {
+        let app = NSApplication.shared
+        let policy = app.activationPolicy()
+        try #require(app.setActivationPolicy(.regular))
+        defer { app.setActivationPolicy(policy) }
+        var tick: TimeInterval = 1000
+        let center = WatchdogCenter()
+        try await withWorkspace(prepare: { shell in
+            shell.notifications = DesktopNotifications(center: { center })
+            shell.uptime = { tick }
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let one = try attachReady(cards[0], to: window)
+            let two = try attachReady(cards[1], to: window)
+            one.damageTimestamp = tick
+            two.damageTimestamp = tick
+            for _ in 0..<40 where one.observations == 0 { try await Task.sleep(for: .milliseconds(15)) }
+            let idle = "Notify when idle (30s)"
+            let change = "Notify on screen change"
+            @MainActor func modes() throws -> NSMenu {
+                try #require(cards[0].makeMenu?().item(withTitle: "Watchdog")?.submenu)
+            }
+            #expect(center.askCount == 0)
+            #expect(try modes().item(withTitle: "Off")?.state == .on)
+            let menu = try modes()
+            try #require(menu.indexOfItem(withTitle: idle) >= 0 && menu.indexOfItem(withTitle: change) >= 0)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: idle))
+            #expect(center.askCount == 1)
+            center.answer?(true)
+            #expect(try modes().item(withTitle: idle)?.state == .on)
+            cards[1].focusButton.performClick(nil)
+            tick += 29
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(center.requests.isEmpty)
+            tick += 1
+            for _ in 0..<60 where center.requests.isEmpty { try await Task.sleep(for: .milliseconds(15)) }
+            let alert = try #require(center.requests.first)
+            #expect(alert.content.title == cards[0].tile.label && alert.content.body.contains("idle"))
+            #expect(try modes().item(withTitle: "Off")?.state == .on)
+            tick += 50
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(center.requests.count == 1 && root.focusedGuest?() == two.target)
+            window.miniaturize(nil)
+            for _ in 0..<80 where !window.isMiniaturized { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(window.isMiniaturized)
+            shell.notifications.open(alert, action: UNNotificationDefaultActionIdentifier)
+            // The Swift test runner does not call NSApplication.run to drain window activation events.
+            for _ in 0..<80 where window.isMiniaturized || !window.isKeyWindow {
+                while let event = app.nextEvent(matching: .appKitDefined, until: .distantPast, inMode: .default, dequeue: true) {
+                    app.sendEvent(event)
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(!window.isMiniaturized)
+            #expect(window.isKeyWindow)
+            #expect(NSApp.isActive)
+            #expect(root.focusedGuest?() == one.target)
+            try runCommand(change, from: view)
+            #expect(try modes().item(withTitle: change)?.state == .on)
+            tick += 1
+            one.damageTimestamp = tick
+            for _ in 0..<60 where center.requests.count < 2 { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(center.requests.count == 2 && center.requests.last?.content.body.contains("changed") == true)
+            try runCommand(idle, from: view)
+            #expect(try modes().item(withTitle: idle)?.state == .on)
+            try runCommand("Toggle Watchdog", from: view)
+            #expect(try modes().item(withTitle: "Off")?.state == .on)
+            try runCommand("Toggle Watchdog", from: view)
+            #expect(try modes().item(withTitle: idle)?.state == .on)
+            cards[1].focusButton.performClick(nil)
+            try attachReady(cards[0], to: window, generation: 9)
+            shell.notifications.open(alert, action: UNNotificationDefaultActionIdentifier)
+            #expect(root.focusedGuest?() == two.target)
+            #expect(try modes().item(withTitle: "Off")?.state == .on)
+        }
     }
 }
 #endif
