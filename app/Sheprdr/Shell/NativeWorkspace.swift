@@ -122,6 +122,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updateSidebarLayout()
         sidebar.onBeginAddressEditing = { [weak self] in self?.clearInput() }
         sidebar.onOpenWorkspace = { [weak self] in self?.openWorkspace($0) }
+        sidebar.onSaveWorkspace = { [weak self] in self?.saveWorkspace() }
+        sidebar.onDeleteWorkspace = { [weak self] in self?.updateWorkspace($0, members: nil) }
         sidebar.wireAddress(target: self, action: #selector(addVM))
         sidebar.returnToMac.target = self
         sidebar.returnToMac.action = #selector(returnToMac)
@@ -356,6 +358,30 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let members = name.flatMap { config.workspaces[$0] } ?? ids
         let hidden = Set(ids).subtracting(members)
         arrange(order: members + ids.filter(hidden.contains), hidden: hidden)
+    }
+
+    private func saveWorkspace() {
+        guard let window else { return }
+        clearInput()
+        let members = cards.map(\.tile.id).filter { !removed.contains($0) }
+        let name = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        name.placeholderString = "Workspace name"
+        let alert = NSAlert()
+        alert.messageText = "Save Current Workspace"
+        alert.informativeText = "Save \(members.count) desktops in their current order. Enter an existing name to replace it."
+        alert.accessoryView = name
+        alert.window.initialFirstResponder = name
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            self?.updateWorkspace(name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), members: members)
+        }
+    }
+
+    private func updateWorkspace(_ name: String, members: [String]?) {
+        do { applySettings(try store.saveWorkspace(name: name, tiles: members)) }
+        catch { NSAlert(error: error).runModal() }
     }
 
     @objc private func removeCard(_ sender: NSButton) {

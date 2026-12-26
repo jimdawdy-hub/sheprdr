@@ -426,6 +426,37 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func saveAndDeleteTheCurrentVisibleWorkspace() async throws {
+        var url: URL?
+        try await withWorkspace(configure: { url = $0 }) { window in
+            let file = try #require(url)
+            let remove = try #require(buttons("Remove", in: window).first { $0.identifier?.rawValue == "vm104" })
+            remove.performClick(nil)
+            @MainActor func find<T: NSView>(_ view: NSView, matching: (T) -> Bool) -> T? {
+                if let item = view as? T, matching(item) { return item }
+                return view.subviews.compactMap { find($0, matching: matching) }.first
+            }
+            let root = try #require(window.contentView)
+            let add: NSButton = try #require(find(root) { (button: NSButton) in button.toolTip == "Save Current Workspace" })
+            add.performClick(nil)
+            let sheet = try #require(window.attachedSheet)
+            let form = try #require(sheet.contentView)
+            let name = try #require(find(form) { (field: NSTextField) in field.isEditable })
+            name.stringValue = "Office"
+            let save = try #require(buttons("Save", in: sheet).first)
+            save.performClick(nil)
+            for _ in 0..<100 where buttons("Office", in: window).isEmpty {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(try WorkspaceSettingsStore(url: file).config.workspaces["Office"] == ["vm100", "omarchy"])
+            let menu = try #require(buttons("Office", in: window).first?.menu)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Delete Workspace"))
+            #expect(try WorkspaceSettingsStore(url: file).config.workspaces.isEmpty)
+            #expect(buttons("Office", in: window).isEmpty)
+            #expect(buttons("Remove", in: window).count == 2)
+        }
+    }
+
     @Test func rejectedRDPLoginOffersFreshSignIn() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView)
