@@ -45,7 +45,7 @@ test-native-rdp:
 	ctest --test-dir "$(RDP_BUILD_DIR)" --output-on-failure --no-tests=error
 
 test-native-moonlight:
-	@$(call with-openssl,cmake -U '*OPENSSL*' -S bridges/moonlight-bridge -B "$(MOONLIGHT_BUILD_DIR)" \
+	@$(call with-openssl,cmake -U '*OPENSSL*' -U '*OPUS*' -S bridges/moonlight-bridge -B "$(MOONLIGHT_BUILD_DIR)" \
 		-DSHEPRDR_OPENSSL_HEADERS="$(RDP_OPENSSL_HEADERS)")
 	cmake --build "$(MOONLIGHT_BUILD_DIR)"
 	ctest --test-dir "$(MOONLIGHT_BUILD_DIR)" --output-on-failure --no-tests=error
@@ -73,6 +73,7 @@ package-mac: native-xcframeworks
 		bin_dir=$$($(SWIFT) build --package-path app -c release --show-bin-path $(SWIFT_FLAGS)) && \
 		$(PYTHON) scripts/package-mac.py --prefix "$(RDP_PREFIX)" bundle "$(MAC_APP)" \
 			"$$bin_dir/SheprdrCompanion" "$(CURDIR)/cliphub/bin/cliphub-mac" "$(CURDIR)/app/.build/checkouts/TOMLDecoder")
+	$(PYTHON) scripts/tests/test_package_mac.py "$(MAC_APP)"
 
 package-linux:
 	mkdir -p "$$(dirname "$(LINUX_HELPER)")"

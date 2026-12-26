@@ -5,7 +5,10 @@ find_package(OpenSSL 3...<4 REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(OPUS REQUIRED opus)
-find_file(OPUS_STATIC_LIBRARY NAMES libopus.a HINTS "${OPUS_LIBDIR}" REQUIRED)
+find_file(OPUS_STATIC_LIBRARY NAMES libopus.a HINTS "${OPUS_LIBDIR}" NO_DEFAULT_PATH REQUIRED)
+find_file(OPUS_LICENSE NAMES COPYING LICENSE copyright
+    HINTS "${OPUS_PREFIX}" "${OPUS_PREFIX}/share/doc/opus" "${OPUS_PREFIX}/share/doc/libopus-dev"
+    NO_DEFAULT_PATH REQUIRED)
 include(CTest)
 include(GNUInstallDirs)
 
@@ -38,6 +41,7 @@ endif()
 configure_file(sheprdr-moonlight.pc.in sheprdr-moonlight.pc @ONLY)
 install(TARGETS sheprdr_moonlight ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(TARGETS sheprdr-moonlight-helper RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES "${OPUS_LICENSE}" DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/opus" RENAME COPYING)
 install(FILES include/sheprdr_moonlight.h include/sheprdr_sunshine.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sheprdr-moonlight.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 
