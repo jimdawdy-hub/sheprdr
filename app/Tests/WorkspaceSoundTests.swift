@@ -52,5 +52,39 @@ extension NativeWorkspaceShellTests {
             #expect(!sunshine.audible && replacement.audioEvents.isEmpty)
         }
     }
+
+    @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "Requires a graphical login."),
+          arguments: ["failed", "replace", "quit"])
+    func audioPermissionCannotFollowAFailedOrReplacedConnectionOrSurviveQuit(_ reason: String) async throws {
+        var previous: ReadySession?
+        try await withWorkspace { window in
+            window.level = .floating
+            window.orderFrontRegardless()
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let content = try #require(window.contentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .rdp })
+            let peer = try attachReady(card, to: window)
+            previous = peer
+            for _ in 0..<120 where card.video?.isVisibleForPresentation != true {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            card.speakerButton.performClick(nil)
+            try #require(card.audible && peer.audioEvents == [true])
+            if reason == "quit" { return }
+            if reason == "failed" {
+                peer.status = .failed("No route")
+                shell.frames?.fire()
+                #expect(!card.audible)
+            }
+            let replacement = try attachReady(card, to: window, generation: 2)
+            shell.frames?.fire()
+            #expect(!card.audible && replacement.audioEvents.isEmpty)
+            card.speakerButton.performClick(nil)
+            #expect(replacement.audioEvents == [true])
+        }
+        #expect(previous?.audioEvents == [true, false])
+    }
 }
 #endif

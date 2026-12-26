@@ -229,7 +229,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         recovery.removeAll()
         if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
         for observer in workspaceObservers { workspaceEvents.removeObserver(observer) }
-        for connection in sessions.values { connection.disconnect() }
+        for (id, connection) in sessions {
+            stopAudio(id)
+            connection.disconnect()
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { sidebar.refreshIdentity() }
@@ -1101,6 +1104,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         card.audible = play
     }
 
+    private func stopAudio(_ id: String) {
+        unmuted.remove(id)
+        if let card = card(id) { updateAudio(card, visible: false) }
+    }
+
     @objc private func sendClipboard(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let card = card(id), card.hasLiveDesktop, card.clipboardConnected else { return }
         if sessions[id] is any RDPClipboardSession {
@@ -1181,6 +1189,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func attach(_ session: any NativeDesktopSession, profile: WorkspaceConfig.Tile,
                 reconnect: (@MainActor () -> Void)? = nil) {
         if card(profile.id)?.broadcasting == true { clearInput() }
+        stopAudio(profile.id)
         if connectionProfiles[profile.id] == nil, let pending = connecting.removeValue(forKey: profile.id) {
             pending.cancel()
             recovery[profile.id] = nil
@@ -1224,8 +1233,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func disconnect(_ id: String) {
         if router.target?.id == id || card(id)?.broadcasting == true { clearInput() }
-        unmuted.remove(id)
-        if let card = card(id) { updateAudio(card, visible: false) }
+        stopAudio(id)
         recovery[id] = nil
         connecting.removeValue(forKey: id)?.cancel()
         sessions.removeValue(forKey: id)?.disconnect()
@@ -1304,6 +1312,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 presentation[id] = display
             case .disconnected, .failed, .signInRequired:
                 if router.target == session.target { clearInput() }
+                stopAudio(card.tile.id)
                 let transient = session.allowsAutomaticReconnect
                 connecting.removeValue(forKey: card.tile.id)?.cancel()
                 sessions.removeValue(forKey: card.tile.id)
