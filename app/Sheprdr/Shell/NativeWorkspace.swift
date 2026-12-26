@@ -824,7 +824,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func select(_ id: String) {
         guard let card = card(id) else { return }
         if offlineCollapsed, sidebar.states[id] == nil, detached[id] == nil { toggleOffline() }
-        if layoutMode == .split, detached[id] == nil, splitPins.count == 2, !splitPins.contains(id) {
+        if layoutMode == .split, detached[id] == nil,
+           splitPins.count == 2, splitPins == splitPair, !splitPins.contains(id) {
             splitPins[1] = id
         }
         selected = id

@@ -42,6 +42,54 @@ extension NativeWorkspaceShellTests {
         }
     }
 
+    @Test func detachedSplitPinLeavesTheSurvivingPaneInPlaceOnClickAndKeyboardJump() async throws {
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            try store.save(profile: WorkspaceProfile(host: "127.0.0.4"))
+        }) { window in
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let sidebar = try #require(root.subviews.compactMap { $0 as? WorkspaceSidebar }.first)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            try #require(cards.count == 4)
+            let sessions = try cards.map { try attachReady($0, to: window) }
+            for _ in 0..<100 where sidebar.states.count < 4 { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(cards.allSatisfy { sidebar.states[$0.tile.id] == "Connected" })
+            try perform("Pin for Split", on: cards[0])
+            try perform("Pin for Split", on: cards[1])
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "2-Up Split"))
+            cards[0].popOutButton.performClick(nil)
+            let detached = try #require(cards[0].window)
+            try #require(detached !== window)
+            defer { detached.close() }
+            root.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            let left = cards[1].frame
+            let right = cards[2].frame
+            try #require(cards[1].window === window && cards[2].window === window)
+            try #require(left.minX == 0 && right.minX > 0)
+
+            let click = GuestPointerEvent.button(.left, down: true, at: GuestPixel(x: 2, y: 2))
+            cards[2].video?.onPointer?(click)
+            grid.layoutSubtreeIfNeeded()
+            #expect(root.focusedGuest?() == sessions[2].target)
+            #expect(sessions[2].pointers == [click])
+            #expect(cards[1].window === window && cards[1].frame == left)
+            #expect(cards[2].frame == right)
+            #expect(cards[1].makeMenu?().item(withTitle: "Unpin from Split") != nil)
+            #expect(cards[2].makeMenu?().item(withTitle: "Pin for Split") != nil)
+
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 4"))
+            grid.layoutSubtreeIfNeeded()
+            #expect(root.focusedGuest?() == sessions[3].target)
+            #expect(cards[0].window === detached && cards[2].window == nil)
+            #expect(cards[1].window === window && cards[1].frame == left)
+            #expect(cards[3].window === window && cards[3].frame == right)
+            #expect(cards[1].makeMenu?().item(withTitle: "Unpin from Split") != nil)
+        }
+    }
+
     @Test func tileMenuDisconnectsEditsAndRemovesOnlyItsOwnDesktop() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView)
