@@ -52,10 +52,20 @@ struct WorkspaceConfig: Decodable {
     struct Window: Decodable {
         let zoomHotkey: Hotkey
         let macHotkey: Hotkey
+        private let useNumberShortcuts: Bool?
+        var numberShortcuts: Bool { useNumberShortcuts ?? true }
+
+        var keybindings: [String: String] {
+            var fields = ["zoom_hotkey": tomlString(zoomHotkey.displayString),
+                          "mac_hotkey": tomlString(macHotkey.displayString)]
+            fields["number_shortcuts"] = useNumberShortcuts.map(String.init)
+            return fields
+        }
 
         enum CodingKeys: String, CodingKey {
             case zoomHotkey = "zoom_hotkey"
             case macHotkey = "mac_hotkey"
+            case useNumberShortcuts = "number_shortcuts"
         }
     }
 

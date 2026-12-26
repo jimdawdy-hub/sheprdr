@@ -10,6 +10,7 @@
 # Omarchy uses Command-Shift-Return to open Chromium.
 zoom_hotkey = "ctrl+opt+shift+z"
 mac_hotkey = "ctrl+opt+shift+m"
+number_shortcuts = true  # Set false to send Command + 1 through 9 to the guest.
 
 [clipboard]
 # "focused" connects the Mac clipboard to the selected remote desktop.

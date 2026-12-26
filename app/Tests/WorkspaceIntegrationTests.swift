@@ -123,6 +123,27 @@ struct WorkspaceIntegrationTests {
         #expect(saved == text.replacingOccurrences(of: "'a # = b' = 'mac'", with: ""))
     }
 
+    @MainActor @Test func keybindingsCanLeaveCommandDigitsToTheGuest() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(minimal.utf8).write(to: url)
+        let store = try WorkspaceSettingsStore(url: url)
+        let settings = WorkspaceSettingsController(store: store) { _ in }
+        settings.showKeybindings()
+        defer { settings.window.close() }
+        let panel = try #require(settings.window.contentView)
+        let digits = try #require(panel.control(NSButton.self, "keys.numberShortcuts"))
+        let save = try #require(panel.control(NSButton.self, "keys.save"))
+        #expect(digits.state == .on)
+        digits.performClick(nil)
+        save.performClick(nil)
+        let saved = try String(contentsOf: url, encoding: .utf8)
+        #expect(saved.contains("number_shortcuts = false"))
+        settings.showKeybindings()
+        let reopened = try #require(settings.window.contentView)
+        #expect(reopened.control(NSButton.self, "keys.numberShortcuts")?.state == .off)
+    }
+
     @MainActor @Test func integrationsTabAddsAndDisablesTheWatcherInAnExistingWorkspace() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

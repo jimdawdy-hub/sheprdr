@@ -58,17 +58,17 @@ final class WorkspaceSettingsStore {
     }
 
     @discardableResult
-    func save(zoomHotkey: String, macHotkey: String) throws -> WorkspaceConfig {
+    func save(zoomHotkey: String, macHotkey: String, numberShortcuts: Bool? = nil) throws -> WorkspaceConfig {
         let original = config.window
         return try write { source in
             let current = try WorkspaceConfig.load(Data(source.utf8)).window
-            guard current.zoomHotkey == original.zoomHotkey, current.macHotkey == original.macHotkey else {
-                throw WorkspaceEditError.changed("Keybindings")
-            }
-            let updated = try SettingsTOML.update(source, section: .window,
-                before: ["zoom_hotkey": tomlString(current.zoomHotkey.displayString),
-                         "mac_hotkey": tomlString(current.macHotkey.displayString)],
-                after: ["zoom_hotkey": tomlString(zoomHotkey), "mac_hotkey": tomlString(macHotkey)])
+            let before = current.keybindings
+            guard before == original.keybindings else { throw WorkspaceEditError.changed("Keybindings") }
+            var after = before
+            after["zoom_hotkey"] = tomlString(zoomHotkey)
+            after["mac_hotkey"] = tomlString(macHotkey)
+            if let numberShortcuts { after["number_shortcuts"] = String(numberShortcuts) }
+            let updated = try SettingsTOML.update(source, section: .window, before: before, after: after)
             let window = try WorkspaceConfig.load(Data(updated.utf8)).window
             if [window.zoomHotkey, window.macHotkey].contains(where: { $0.key == "q" && $0.modifiers == ["shift", "ctrl", "opt"] }) {
                 throw WorkspaceEditError.reserved

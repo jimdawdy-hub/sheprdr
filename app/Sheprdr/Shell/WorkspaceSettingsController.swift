@@ -34,6 +34,7 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     private let onSave: (WorkspaceConfig) -> Void
     private let zoom = NSTextField()
     private let toMac = NSTextField()
+    private let numberShortcuts = NSButton(checkboxWithTitle: "Use ⌘1 through ⌘9 to focus desktops", target: nil, action: nil)
     private let keyStatus = NSTextField(wrappingLabelWithString: "")
     private let cotalEnabled = NSButton(checkboxWithTitle: "Enable Cotal", target: nil, action: nil)
     private let cotalPath = NSTextField()
@@ -78,9 +79,12 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         toMac.stringValue = store.config.window.macHotkey.displayString
         zoom.identifier = .init("keys.zoom")
         toMac.identifier = .init("keys.mac")
+        numberShortcuts.identifier = .init("keys.numberShortcuts")
+        numberShortcuts.state = store.config.window.numberShortcuts ? .on : .off
         keyStatus.stringValue = ""
         form.row("Overview / Zoom", zoom)
         form.row("Return to Mac", toMac)
+        form.addArrangedSubview(numberShortcuts)
         form.row("Detach Moonlight", NSTextField(labelWithString: "Control + Option + Shift + Q (reserved)"))
         form.note("Enter modifiers and a key, for example ctrl+opt+shift+z.")
         let save = NSButton(title: "Save Keybindings", target: self, action: #selector(saveKeys))
@@ -152,7 +156,8 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
 
     @objc private func saveKeys() {
         do {
-            let config = try store.save(zoomHotkey: zoom.stringValue, macHotkey: toMac.stringValue)
+            let config = try store.save(zoomHotkey: zoom.stringValue, macHotkey: toMac.stringValue,
+                                        numberShortcuts: numberShortcuts.state == .on)
             onSave(config)
             keyStatus.stringValue = "Keybindings saved."
         } catch { keyStatus.stringValue = error.localizedDescription }

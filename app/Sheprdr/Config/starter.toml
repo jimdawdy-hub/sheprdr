@@ -2,6 +2,7 @@
 [window]
 zoom_hotkey = "ctrl+opt+shift+z"
 mac_hotkey = "ctrl+opt+shift+m"
+number_shortcuts = true
 
 [clipboard]
 mode = "focused"
