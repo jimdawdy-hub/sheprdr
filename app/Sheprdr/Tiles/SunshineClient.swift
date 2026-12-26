@@ -58,7 +58,7 @@ enum SunshineClient {
         }
         let identity = try SunshineClientIdentity.create()
         let tlsIdentity = try identity.tlsIdentity()
-        let initial = SunshineHTTP(host: host, port: 47989, clientID: identity.id, credential: nil)
+        let initial = SunshineHTTP(host: host, port: 47989, clientID: identity.id, credential: nil, pairing: true)
         let discovery = try SunshineServerInfo(await initial.request("serverinfo"))
         let salt = try SunshineCrypto.random(16)
         let key = Data(SunshineCrypto.digest(salt + Data(pin.utf8)).prefix(16))
@@ -100,7 +100,7 @@ enum SunshineClient {
         ])
         let tls = SunshineHTTP(
             host: host, port: discovery.httpsPort, clientID: identity.id,
-            credential: .init(certificate: serverDER, identity: tlsIdentity)
+            credential: .init(certificate: serverDER, identity: tlsIdentity), pairing: true
         )
         _ = try await pairedReply(tls, arguments: [URLQueryItem(name: "phrase", value: "pairchallenge")])
         let verified = try SunshineServerInfo(await tls.request("serverinfo"))
@@ -118,7 +118,7 @@ enum SunshineClient {
         -> (SunshineHTTP, SunshineServerInfo, Data) {
         let client = SunshineHTTP(
             host: host, port: pairing.httpsPort, clientID: pairing.client.id,
-            credential: .init(certificate: pairing.certificate, identity: try pairing.client.tlsIdentity())
+            credential: .init(certificate: pairing.certificate, identity: try pairing.client.tlsIdentity()), pairing: false
         )
         let server = try SunshineServerInfo(await client.request("serverinfo"))
         guard server.id == pairing.serverID else { throw SunshineControlError.changedIdentity }
@@ -188,13 +188,15 @@ private final class SunshineHTTP {
     private let port: UInt16
     private let clientID: String
     private let authenticated: Bool
+    private let pairing: Bool
     private let session: URLSession
     private let trust: SunshineConnectionTrust
 
-    init(host: String, port: UInt16, clientID: String, credential: SunshineConnectionTrust.Credential?) {
+    init(host: String, port: UInt16, clientID: String, credential: SunshineConnectionTrust.Credential?, pairing: Bool) {
         self.host = host
         self.port = port
         self.clientID = clientID
+        self.pairing = pairing
         authenticated = credential != nil
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -235,12 +237,12 @@ private final class SunshineHTTP {
             throw error
         } catch {
             try Task.checkCancellation()
-            throw SunshineControlError.connectionUnavailable
+            throw trust.failure(error, pairing: pairing)
         }
     }
 }
 
-private final class SunshineConnectionTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class SunshineConnectionTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     struct Credential {
         let certificate: Data
         let identity: SunshineTLSIdentity
@@ -249,6 +251,8 @@ private final class SunshineConnectionTrust: NSObject, URLSessionTaskDelegate, @
     private let host: String
     private let port: UInt16
     private let credential: Credential?
+    private let lock = NSLock()
+    private var challengeRejected = false
 
     init(host: String, port: UInt16, credential: Credential?) {
         self.host = host
@@ -256,26 +260,67 @@ private final class SunshineConnectionTrust: NSObject, URLSessionTaskDelegate, @
         self.credential = credential
     }
 
+    func failure(_ error: Error, pairing: Bool) -> SunshineControlError {
+        // URLSession can surface a cancelled authentication challenge as a lost connection.
+        guard !pairing, !lock.withLock({ challengeRejected }), error is URLError else { return .connectionUnavailable }
+        var cause = error
+        // Fail closed if a malformed NSError chain is cyclic or unusually deep.
+        for _ in 0..<8 {
+            let ns = cause as NSError
+            if cause is CancellationError || cause is SunshineControlError || ns.domain == NSOSStatusErrorDomain ||
+                ns.userInfo[NSURLErrorFailingURLPeerTrustErrorKey] != nil { return .connectionUnavailable }
+            if let urlError = cause as? URLError, !Self.isNetworkFailure(urlError.code) { return .connectionUnavailable }
+            guard let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error else { return .networkUnavailable }
+            cause = underlying
+        }
+        return .connectionUnavailable
+    }
+
+    private static func isNetworkFailure(_ code: URLError.Code) -> Bool {
+        switch code {
+        case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
+             .notConnectedToInternet, .networkConnectionLost, .timedOut:
+            return true
+        default: return false
+        }
+    }
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        let space = challenge.protectionSpace
+        resolve(challenge.protectionSpace, previousFailures: challenge.previousFailureCount)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        resolve(challenge.protectionSpace, previousFailures: challenge.previousFailureCount)
+    }
+
+    func resolve(_ space: URLProtectionSpace, previousFailures: Int) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        guard previousFailures == 0, let credential = matchingCredential(space) else {
+            lock.withLock { challengeRejected = true }
+            return (.cancelAuthenticationChallenge, nil)
+        }
+        return (.useCredential, credential)
+    }
+
+    private func matchingCredential(_ space: URLProtectionSpace) -> URLCredential? {
         guard let credential, let challengeHost = DesktopDiscovery.normalizedAddress(space.host),
               let expectedHost = DesktopDiscovery.normalizedAddress(host),
               challengeHost.caseInsensitiveCompare(expectedHost) == .orderedSame, space.port == Int(port) else {
-            return (.cancelAuthenticationChallenge, nil)
+            return nil
         }
         switch space.authenticationMethod {
         case NSURLAuthenticationMethodServerTrust:
             guard let trust = space.serverTrust,
                   let leaves = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = leaves.first,
                   SecCertificateCopyData(leaf) as Data == credential.certificate else {
-                return (.cancelAuthenticationChallenge, nil)
+                return nil
             }
-            return (.useCredential, URLCredential(trust: trust))
+            return URLCredential(trust: trust)
         case NSURLAuthenticationMethodClientCertificate:
-            return (.useCredential, URLCredential(identity: credential.identity.value, certificates: nil, persistence: .forSession))
+            return URLCredential(identity: credential.identity.value, certificates: nil, persistence: .forSession)
         default:
-            return (.cancelAuthenticationChallenge, nil)
+            return nil
         }
     }
 
