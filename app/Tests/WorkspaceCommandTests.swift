@@ -674,5 +674,29 @@ extension NativeWorkspaceShellTests {
             #expect(try modes().item(withTitle: "Off")?.state == .on)
         }
     }
+
+    @Test func watchStartsAtTheClickBeforeTheFirstPoll() async throws {
+        var tick: TimeInterval = 1000
+        let center = WatchdogCenter()
+        try await withWorkspace(prepare: { shell in
+            shell.notifications = DesktopNotifications(center: { center })
+            shell.uptime = { tick }
+        }) { window in
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let card = try #require(cards.first)
+            let session = try attachReady(card, to: window)
+            session.damageTimestamp = tick
+            let menu = try #require(card.makeMenu?().item(withTitle: "Watchdog")?.submenu)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Notify on screen change"))
+            center.answer?(true)
+            #expect(session.observations == 1)
+            tick += 0.5
+            session.damageTimestamp = tick
+            for _ in 0..<80 where center.requests.isEmpty { try await Task.sleep(for: .milliseconds(15)) }
+            #expect(center.requests.count == 1 && center.requests.first?.content.body.contains("changed") == true)
+        }
+    }
 }
 #endif

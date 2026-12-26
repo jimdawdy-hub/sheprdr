@@ -559,8 +559,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func armWatch(_ id: String, mode: DesktopWatchdog.Mode) {
-        guard sessions[id]?.status == .ready else { return }
-        presentation[id]?.watchdog.arm(mode, now: uptime())
+        guard let session = sessions[id], session.status == .ready else { return }
+        presentation[id]?.watchdog.arm(mode, now: uptime(), lastDamageTime: session.lastDamageTime,
+                                       visualFingerprint: card(id)?.video?.visualFingerprint())
         if mode != .off { notifications.requestPermission() }
     }
 
