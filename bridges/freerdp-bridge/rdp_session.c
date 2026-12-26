@@ -60,7 +60,6 @@ typedef struct {
     SheprdrRDPSession *owner;
     RdpgfxClientContext *gfx;
     bool gfx_initialized;
-    size_t width, height;
 } SessionContext;
 
 static pthread_once_t register_addins_once = PTHREAD_ONCE_INIT;
@@ -165,10 +164,21 @@ static BOOL end_paint(rdpContext *context) {
                                        (size_t)gdi->height * gdi->stride, gdi->stride, &rect, 1);
 }
 
+static bool valid_desktop_size(UINT32 width, UINT32 height) {
+    return width > 0 && width <= 8192 && height > 0 && height <= 8192;
+}
+
 static BOOL desktop_resize(rdpContext *context) {
-    const SessionContext *session = (const SessionContext *)context;
-    return freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopWidth) == session->width &&
-        freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopHeight) == session->height;
+    SheprdrRDPSession *owner = ((SessionContext *)context)->owner;
+    // gdi_resize finishes any open paint against the old buffer. Keep the
+    // recursive update lock through the frame-store swap so paints cannot race it.
+    rdp_update_lock(context->update);
+    const UINT32 width = freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopWidth);
+    const UINT32 height = freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopHeight);
+    const bool resized = valid_desktop_size(width, height) && gdi_resize(context->gdi, width, height) &&
+        sheprdr_frame_store_resize(owner->frames, owner->generation, width, height);
+    rdp_update_unlock(context->update);
+    return resized;
 }
 
 static bool initialize_graphics_pipeline(SessionContext *context) {
@@ -212,12 +222,11 @@ static BOOL pre_connect(freerdp *instance) {
 static BOOL post_connect(freerdp *instance) {
     SessionContext *context = (SessionContext *)instance->context;
     SheprdrRDPSession *owner = context->owner;
-    if (!gdi_init(instance, PIXEL_FORMAT_BGRX32)) return FALSE;
-    rdpGdi *gdi = context->base.gdi;
-    if (gdi->width <= 0 || gdi->height <= 0) return FALSE;
-    context->width = (size_t)gdi->width;
-    context->height = (size_t)gdi->height;
-    if (!sheprdr_frame_store_begin(owner->frames, owner->generation, context->width, context->height) ||
+    const rdpSettings *settings = context->base.settings;
+    const UINT32 width = freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth);
+    const UINT32 height = freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight);
+    if (!valid_desktop_size(width, height) || !gdi_init(instance, PIXEL_FORMAT_BGRX32)) return FALSE;
+    if (!sheprdr_frame_store_begin(owner->frames, owner->generation, width, height) ||
         !initialize_graphics_pipeline(context)) {
         return FALSE;
     }
@@ -343,7 +352,7 @@ static void *transport_worker(void *value) {
 SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options) {
     if (options == NULL || options->host == NULL || options->host[0] == '\0' ||
         options->port == 0 || options->generation == 0 ||
-        options->width == 0 || options->width > 8192 || options->height == 0 || options->height > 8192 ||
+        !valid_desktop_size(options->width, options->height) ||
         pthread_once(&register_addins_once, register_addins) != 0 || !registered_addins) {
         return NULL;
     }
