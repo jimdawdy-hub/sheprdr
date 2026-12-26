@@ -584,14 +584,19 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let connection = RDPDesktopSession(
             tile: tile, generation: generation, username: credentials.username, password: credentials.password
         )
-        if connection != nil {
-            connectionProfiles[tile.id] = tile
+        if let connection {
+            attach(connection, profile: tile)
             card.showConnecting()
         } else {
+            sessions[tile.id] = nil
             card.status.stringValue = "Unable to start connection."
             card.status.toolTip = card.status.stringValue
         }
-        sessions[tile.id] = connection
+    }
+
+    func attach(_ session: any NativeDesktopSession, profile: WorkspaceConfig.Tile) {
+        connectionProfiles[profile.id] = profile
+        sessions[profile.id] = session
     }
 
     @objc private func trustDesktop(_ sender: NSButton) {
@@ -717,7 +722,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let desktop = MoonlightDesktopSession(tile: tile, prepared: prepared, generation: generation) else {
                     throw SunshineControlError.connectionUnavailable
                 }
-                self?.sessions[tile.id] = desktop
+                self?.attach(desktop, profile: tile)
                 self?.connecting[tile.id] = nil
             } catch {
                 guard !Task.isCancelled else { return }
