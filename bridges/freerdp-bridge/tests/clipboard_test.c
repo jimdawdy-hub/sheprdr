@@ -111,6 +111,36 @@ static void stale_responses(RDPPasteboard *board, CliprdrClientContext *channel)
     assert(rdp_clipboard_result(board) == SHEPRDR_PASTE_ACCEPTED);
 }
 
+static void guest_copy_beats_background_sync(RDPPasteboard *board, CliprdrClientContext *channel) {
+    CLIPRDR_FORMAT text = {.formatId = CF_UNICODETEXT};
+    const CLIPRDR_FORMAT_LIST list = {.formats = &text, .numFormats = 1};
+    const CLIPRDR_FORMAT_DATA_RESPONSE response = {
+        .common = {.msgFlags = CB_RESPONSE_OK, .dataLen = sizeof(expected)},
+        .requestedFormatData = expected
+    };
+    const unsigned before = offers;
+    assert(channel->ServerFormatList(channel, &list) == 0);
+    assert(!rdp_clipboard_sync_text(board, expected, sizeof(expected)));
+    // A newer copy queues behind the first untagged reply.
+    assert(channel->ServerFormatList(channel, &list) == 0);
+    assert(!rdp_clipboard_sync_text(board, expected, sizeof(expected)));
+    assert(channel->ServerFormatDataResponse(channel, &response) == 0);
+    assert(channel->ServerFormatDataResponse(channel, &response) == 0);
+    offers_image = true;
+    assert(!rdp_clipboard_offer_image(board, png, sizeof(png), dib, sizeof(dib), false));
+    offers_image = false;
+    assert(offers == before);
+    UINT32 format;
+    size_t size;
+    BYTE *value = rdp_clipboard_take(board, &format, &size);
+    assert(value && format == CF_UNICODETEXT && size == sizeof(expected));
+    assert(memcmp(value, expected, size) == 0);
+    free(value);
+    assert(rdp_clipboard_sync_text(board, expected, sizeof(expected)));
+    const CLIPRDR_FORMAT_LIST_RESPONSE ack = {.common.msgFlags = CB_RESPONSE_OK};
+    assert(channel->ServerFormatListResponse(channel, &ack) == 0);
+}
+
 static void malformed_text(RDPPasteboard *board, CliprdrClientContext *channel) {
     const BYTE bad[][8] = {
         {'A', 0, 0, 0, 'B', 0, 0, 0}, // interior null
@@ -340,6 +370,7 @@ int main(void) {
     assert(rdp_clipboard_result(&board) == SHEPRDR_PASTE_FAILED && offers == 3 && replies == 4);
     receive_text(&board, &channel);
     stale_responses(&board, &channel);
+    guest_copy_beats_background_sync(&board, &channel);
     malformed_text(&board, &channel);
     remote_images(&board, &channel);
     malformed_images(&board, &channel);

@@ -205,11 +205,18 @@ final class RDPClipboardController {
             process(packet, from: nil, active: active)
             return
         }
-        for peer in active {
+        _ = receiveCopies(from: active)
+    }
+
+    private func receiveCopies(from active: [Peer]) -> Bool {
+        var received = false
+        for peer in active where peer.active && peer.live {
             guard let packet = peer.session.takeClipboard() else { continue }
+            received = true
             process(packet, from: peer, active: active)
-            if converting { return }
+            if converting { break }
         }
+        return received
     }
 
     private func process(_ packet: RDPClipboardPacket, from source: Peer?, active: [Peer]) {
@@ -231,6 +238,12 @@ final class RDPClipboardController {
                 guard let self else { return }
                 self.converting = false
                 guard self.revision == token, self.board.changeCount == self.change else { return }
+                // A guest can copy while the image is encoding. Consume that newer
+                // announcement before an older automatic offer can supersede it.
+                if self.receiveCopies(from: active) {
+                    if !self.converting { self.flush(active) }
+                    return
+                }
                 guard let (value, fingerprint, tiff) = result else {
                     if let source { self.report(source.target.id, "invalid_clipboard_data") }
                     return

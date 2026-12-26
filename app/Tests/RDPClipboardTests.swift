@@ -122,6 +122,24 @@ struct RDPClipboardTests {
         #expect(!replacement.active && replacement.offered.isEmpty)
     }
 
+    @Test func newerGuestCopySupersedesMacImageDuringConversion() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let peer = Peer("one")
+        controller.update(sessions: ["one": peer], focus: peer.target, config: focused)
+        board.clearContents()
+        let png = try RDPClipboardImage(dib: dib).png
+        #expect(board.setData(png, forType: .png))
+        controller.poll()
+        peer.next = .unicode(try GuestPasteText("newer", limit: 64).rdpData)
+        for _ in 0..<150 where peer.next != nil && peer.offered.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(peer.offered.isEmpty)
+        #expect(board.string(forType: .string) == "newer")
+    }
+
     @Test func imageSyncOffersBothMacTypesAndDropsWorkOnFocusChange() async throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

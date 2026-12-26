@@ -246,12 +246,16 @@ void rdp_clipboard_detach(RDPPasteboard *board) {
 static bool offer(RDPPasteboard *board, const BYTE *data, size_t size, const BYTE *png, size_t png_size, bool paste) {
     pthread_mutex_lock(&board->lock);
     bool offered = false;
+    // A guest announcement may race the Mac's final poll. Only an explicit paste
+    // or push may supersede unread or in-flight clipboard data under this lock.
+    const bool incoming = board->received || board->next_format ||
+                          (board->requested_format && !board->discard_response);
     // A paste can reuse a sync already in flight. The guest may even have cached the data.
     if (paste && board->sync_offer && size == board->size && png_size == board->png_size &&
         !memcmp(board->data, data, size) && (!png || !memcmp(board->png, png, png_size))) {
         board->sync_offer = false;
         offered = true;
-    } else if ((paste || board->active) && board->ready && board->channel && !board->awaiting_ack) {
+    } else if ((paste || (board->active && !incoming)) && board->ready && board->channel && !board->awaiting_ack) {
         discard(board);
         board->data = malloc(size);
         if (png) board->png = malloc(png_size);
