@@ -39,7 +39,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/certificate_peer.py" $<TARGET_FILE:sheprdr_rdp_test> "${OPENSSL_TOOL}")
     set_tests_properties(sheprdr_rdp_certificate_test PROPERTIES TIMEOUT 20)
 
-    foreach(suite IN ITEMS resize connection)
+    foreach(suite IN ITEMS resize connection audio)
         set(target sheprdr_rdp_${suite}_test)
         add_executable(${target} tests/${suite}_test.c)
         target_include_directories(${target} BEFORE PRIVATE $<TARGET_PROPERTY:sheprdr_rdp,INCLUDE_DIRECTORIES>)

@@ -10,6 +10,13 @@ extern "C" {
 typedef struct SheprdrRDPSession SheprdrRDPSession;
 
 typedef struct {
+    // Interleaved signed PCM16, borrowed for this callback only. A NULL sample
+    // pointer signals transport exit. Keep context alive until destroy returns.
+    void (*receive)(void *context, const int16_t *samples, size_t count, uint32_t rate, uint16_t channels);
+    void *context;
+} SheprdrRDPAudio;
+
+typedef struct {
     const char *host;
     uint16_t port;
     uint16_t width;
@@ -19,6 +26,7 @@ typedef struct {
     const char *password;
     const char *certificate_sha256;
     bool dynamic_resolution;
+    SheprdrRDPAudio audio;
 } SheprdrRDPOptions;
 
 typedef enum {

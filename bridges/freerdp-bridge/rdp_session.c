@@ -8,6 +8,7 @@
 #include <freerdp/client/channels.h>
 #include <freerdp/client/cmdline.h>
 #include <freerdp/client/disp.h>
+#include <freerdp/client/rdpsnd.h>
 #include <freerdp/codec/color.h>
 #include <freerdp/error.h>
 #include <freerdp/gdi/gdi.h>
@@ -22,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <winpr/cast.h>
 #include <winpr/synch.h>
 #include <winpr/sysinfo.h>
 
@@ -59,6 +61,7 @@ struct SheprdrRDPSession {
     pthread_mutex_t input_lock;
     DisplayControl display; // Protected by input_lock, shared with the channel callbacks.
     RDPPasteboard clipboard;
+    SheprdrRDPAudio audio;
     HANDLE wake;
     size_t dequeue_index, input_count;
     InputEvent input[input_capacity];
@@ -78,9 +81,83 @@ typedef struct {
 static pthread_once_t register_addins_once = PTHREAD_ONCE_INIT;
 static bool registered_addins;
 
+typedef struct {
+    rdpsndDevicePlugin device;
+    UINT32 volume;
+} AudioDevice;
+
+static BOOL audio_supported(rdpsndDevicePlugin *device, const AUDIO_FORMAT *format) {
+    (void)device;
+    return format && format->wFormatTag == WAVE_FORMAT_PCM &&
+        format->wBitsPerSample >= 8 && format->wBitsPerSample <= 32 && format->wBitsPerSample % 8 == 0 &&
+        (format->nChannels == 1 || format->nChannels == 2) &&
+        format->nBlockAlign == format->nChannels * (format->wBitsPerSample / 8) &&
+        format->nSamplesPerSec >= 8000 && format->nSamplesPerSec <= 96000;
+}
+
+static BOOL audio_open(rdpsndDevicePlugin *device, const AUDIO_FORMAT *format, UINT32 latency) {
+    (void)device;
+    (void)format;
+    (void)latency;
+    return TRUE; // No hardware to open. Drop unsupported packets without ending the desktop.
+}
+
+static UINT32 audio_volume(rdpsndDevicePlugin *device) { return ((AudioDevice *)device)->volume; }
+
+static BOOL audio_set_volume(rdpsndDevicePlugin *device, UINT32 volume) {
+    ((AudioDevice *)device)->volume = volume;
+    return TRUE;
+}
+
+static UINT audio_play(rdpsndDevicePlugin *device, const AUDIO_FORMAT *format, const BYTE *data, size_t size) {
+    if (!audio_supported(device, format) || !data || size % format->nBlockAlign != 0) return 0;
+    const SessionContext *context = (const SessionContext *)freerdp_rdpsnd_get_context(device->rdpsnd);
+    const SheprdrRDPSession *session = context->owner;
+    if (!session->audio.receive || atomic_load(&session->stopping) ||
+        atomic_load(&session->phase) != SHEPRDR_RDP_READY) return 0;
+    const UINT32 volume = audio_volume(device);
+    const int gain[] = {volume & 0xffff, volume >> 16};
+    const size_t step = format->wBitsPerSample / 8;
+    size_t remaining = size / step;
+    while (remaining) {
+        int16_t pcm[1024];
+        const size_t count = remaining < ARRAYSIZE(pcm) ? remaining : ARRAYSIZE(pcm);
+        for (size_t i = 0; i < count; ++i, data += step) {
+            // WAVE PCM is unsigned at 8 bits. Wider samples are signed, little-endian.
+            const int value = step == 1 ? (data[0] - 128) * 256
+                : (int16_t)(data[step - 2] | (data[step - 1] << 8));
+            pcm[i] = (int16_t)(value * gain[i % format->nChannels] / UINT16_MAX);
+        }
+        session->audio.receive(session->audio.context, pcm, count, format->nSamplesPerSec, format->nChannels);
+        remaining -= count;
+    }
+    return 0;
+}
+
+static void audio_free(rdpsndDevicePlugin *device) { free(device); }
+
+static UINT VCAPITYPE audio_entry(PFREERDP_RDPSND_DEVICE_ENTRY_POINTS entry) {
+    AudioDevice *audio = calloc(1, sizeof(*audio));
+    if (!audio) return CHANNEL_RC_NO_MEMORY;
+    audio->volume = UINT32_MAX;
+    audio->device.FormatSupported = audio_supported;
+    audio->device.Open = audio_open;
+    audio->device.GetVolume = audio_volume;
+    audio->device.SetVolume = audio_set_volume;
+    audio->device.PlayEx = audio_play;
+    audio->device.Free = audio_free;
+    entry->pRegisterRdpsndDevice(entry->rdpsnd, &audio->device);
+    return CHANNEL_RC_OK;
+}
+
+static PVIRTUALCHANNELENTRY load_addin(LPCSTR name, LPCSTR subsystem, LPCSTR type, DWORD flags) {
+    if (subsystem && !strcmp(name, RDPSND_CHANNEL_NAME) && !strcmp(subsystem, "sheprdr"))
+        return WINPR_FUNC_PTR_CAST(&audio_entry, PVIRTUALCHANNELENTRY);
+    return freerdp_channels_load_static_addin_entry(name, subsystem, type, flags);
+}
+
 static void register_addins(void) {
-    registered_addins =
-        freerdp_register_addin_provider(freerdp_channels_load_static_addin_entry, 0) == CHANNEL_RC_OK;
+    registered_addins = freerdp_register_addin_provider(load_addin, 0) == CHANNEL_RC_OK;
 }
 
 static int hex_value(unsigned char character) {
@@ -319,6 +396,7 @@ static bool configure_account(rdpSettings *settings, const char *account) {
 
 static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
     rdpSettings *settings = instance->context->settings;
+    const char *const audio[] = {RDPSND_CHANNEL_NAME, "sys:sheprdr", "format:1"};
     return freerdp_settings_set_string(settings, FreeRDP_ServerHostname, options->host) &&
         freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, options->port) &&
         freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, options->width) &&
@@ -331,6 +409,12 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
         freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, FALSE) &&
         freerdp_settings_set_bool(settings, FreeRDP_ExternalCertificateManagement,
                                   options->certificate_sha256 != NULL) &&
+        freerdp_settings_set_bool(settings, FreeRDP_AudioCapture, FALSE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_RemoteConsoleAudio, FALSE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, options->audio.receive != NULL) &&
+        (!options->audio.receive ||
+         (freerdp_client_add_static_channel(settings, ARRAYSIZE(audio), audio) &&
+          freerdp_client_add_dynamic_channel(settings, ARRAYSIZE(audio), audio))) &&
         freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE) &&
         freerdp_settings_set_uint32(settings, FreeRDP_ClipboardFeatureMask,
                                     CLIPRDR_FLAG_LOCAL_TO_REMOTE | CLIPRDR_FLAG_REMOTE_TO_LOCAL) &&
@@ -466,6 +550,7 @@ static void *transport_worker(void *value) {
     sheprdr_frame_store_end(session->frames, session->generation);
     atomic_store(&session->phase, atomic_load(&session->stopping) ? SHEPRDR_RDP_STOPPED : SHEPRDR_RDP_FAILED);
     if (connected) freerdp_disconnect(session->instance);
+    if (session->audio.receive) session->audio.receive(session->audio.context, NULL, 0, 0, 0);
     return NULL;
 }
 
@@ -483,6 +568,7 @@ SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options) {
     atomic_init(&session->protocol_error, 0);
     session->generation = options->generation;
     session->dynamic_resolution = options->dynamic_resolution;
+    session->audio = options->audio;
     session->has_pin = options->certificate_sha256 != NULL;
     if ((session->has_pin && !parse_pin(options->certificate_sha256, session->pin)) ||
         pthread_mutex_init(&session->input_lock, NULL) != 0) {

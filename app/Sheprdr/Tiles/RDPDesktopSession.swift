@@ -3,21 +3,39 @@ import CoreGraphics
 import CSheprdrRDP
 import Foundation
 
+extension DesktopAudio {
+    var rdpReceiver: SheprdrRDPAudio {
+        SheprdrRDPAudio(receive: { context, samples, count, rate, channels in
+            guard let context else { return }
+            let audio = Unmanaged<DesktopAudio>.fromOpaque(context).takeUnretainedValue()
+            guard let samples else { return audio.setEnabled(false) }
+            audio.append(UnsafeBufferPointer(start: samples, count: count),
+                         sampleRate: Int(rate), channels: Int(channels))
+        }, context: Unmanaged.passUnretained(self).toOpaque())
+    }
+}
+
 @MainActor
 final class RDPDesktopSession: RDPClipboardSession {
     private struct Release: @unchecked Sendable {
         let handle: OpaquePointer
+        let audio: DesktopAudio
     }
 
     private final class Handle {
         let pointer: OpaquePointer
+        let audio: DesktopAudio
 
-        init(_ pointer: OpaquePointer) { self.pointer = pointer }
+        init(_ pointer: OpaquePointer, audio: DesktopAudio) {
+            self.pointer = pointer
+            self.audio = audio
+        }
 
         deinit {
-            let release = Release(handle: pointer)
+            audio.setEnabled(false)
+            let release = Release(handle: pointer, audio: audio)
             DispatchQueue.global(qos: .userInitiated).async {
-                sheprdr_rdp_destroy(release.handle)
+                withExtendedLifetime(release.audio) { sheprdr_rdp_destroy(release.handle) }
             }
         }
     }
@@ -35,6 +53,7 @@ final class RDPDesktopSession: RDPClipboardSession {
               let width = tile.width, let height = tile.height,
               let wirePort = UInt16(exactly: port), let wireWidth = UInt16(exactly: width),
               let wireHeight = UInt16(exactly: height) else { return nil }
+        let audio = DesktopAudio()
         let pointer = host.withCString { hostname in
             withOptionalCString(username) { username in
                 withOptionalCString(password) { password in
@@ -42,7 +61,8 @@ final class RDPDesktopSession: RDPClipboardSession {
                         var options = SheprdrRDPOptions(
                             host: hostname, port: wirePort, width: wireWidth, height: wireHeight,
                             generation: generation, username: username, password: password,
-                            certificate_sha256: fingerprint, dynamic_resolution: dynamicResolution
+                            certificate_sha256: fingerprint, dynamic_resolution: dynamicResolution,
+                            audio: audio.rdpReceiver
                         )
                         return sheprdr_rdp_start(&options)
                     }
@@ -52,7 +72,7 @@ final class RDPDesktopSession: RDPClipboardSession {
         guard let pointer else { return nil }
         self.target = DesktopInputTarget(id: tile.id, generation: generation, transport: .rdp)
         self.display = RDPDisplay(generation: generation, dynamicResolution: dynamicResolution)
-        self.handle = Handle(pointer)
+        self.handle = Handle(pointer, audio: audio)
         if tile.certificateSHA256 == nil { loginForTrustRetry = (username, password) }
     }
 
@@ -301,7 +321,10 @@ final class RDPDesktopSession: RDPClipboardSession {
         _ = sheprdr_rdp_sync_keys(pointer, capsLock ? 4 : 0)
     }
 
+    func setAudioEnabled(_ enabled: Bool) { handle?.audio.setEnabled(enabled) }
+
     func disconnect() {
+        setAudioEnabled(false)
         setClipboardActive(false)
         loginForTrustRetry = nil
         handle = nil
