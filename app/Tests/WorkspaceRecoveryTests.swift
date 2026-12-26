@@ -195,6 +195,40 @@ extension NativeWorkspaceShellTests {
         }
     }
 
+    @Test func aSunshineRetryLeavesNoStaleCancelActionWhileAnotherStreamIsPreparing() async throws {
+        try await withWorkspace(configure: { file in
+            try WorkspaceSettingsStore(url: file).save(profile: WorkspaceProfile(host: "second.invalid", kind: .moonlight))
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .filter { $0.tile.kind == .moonlight })
+            try #require(cards.count == 2)
+            let first = cards[0], second = cards[1]
+            var attempts = 0
+            shell.startMoonlight(first) {
+                attempts += 1
+                throw attempts == 1 ? SunshineControlError.networkUnavailable : SunshineControlError.connectionUnavailable
+            }
+            for _ in 0..<80 where !first.status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(15)) }
+            try #require(first.status.stringValue.contains("2s") && first.primary.title == "Cancel")
+
+            var preparing = false
+            shell.startMoonlight(second) {
+                preparing = true
+                defer { preparing = false }
+                try await Task.sleep(for: .seconds(8))
+                throw SunshineControlError.connectionUnavailable
+            }
+            for _ in 0..<80 where !preparing { try await Task.sleep(for: .milliseconds(15)) }
+            try #require(preparing)
+            try await Task.sleep(for: .milliseconds(2400))
+            #expect(["Connect", "Reconnect"].contains(first.primary.title))
+            #expect(preparing && second.primary.title == "Cancel")
+        }
+    }
+
     @Test func automaticSunshineRetryCannotIssueANewPairingPIN() async throws {
         try await withWorkspace { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
