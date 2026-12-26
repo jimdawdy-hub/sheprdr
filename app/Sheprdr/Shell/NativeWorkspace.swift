@@ -20,6 +20,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let empty = NSTextField(labelWithString: "Add a VM to open a desktop.")
     private var removed = Set<String>()
     private var connectionProfiles: [String: WorkspaceConfig.Tile] = [:]
+    var hostOperations = HostOperations()
+    private var hostActions: [String: TileHostActions] = [:]
     private var minimizeAfterFullscreen = false
     private var restoreFullscreen = false
     private lazy var settings = WorkspaceSettingsController(store: store) { [weak self] config in
@@ -317,6 +319,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 button.identifier = NSUserInterfaceItemIdentifier(tile.id)
             }
             card.video?.onPointer = { [weak self] event in self?.point(at: tile.id, event: event) }
+            card.onEditProfile = { [weak self] in self?.editProfile(tile.id) }
+            if hostActions[tile.id] == nil {
+                hostActions[tile.id] = TileHostActions(card: card, operations: hostOperations)
+            }
             card.onSelectThumbnail = { [weak self] in self?.select(tile.id) }
             card.makeMenu = { [weak self] in self?.tileMenu(tile.id) ?? NSMenu() }
             return card
@@ -583,6 +589,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             do { applySettings(try store.assign(agent: agent, to: target)) }
             catch { NSAlert(error: error).runModal() }
         }) { menu.addItem(assign) }
+        hostActions[id]?.append(to: menu)
         menu.addItem(.separator())
         item("Disconnect", #selector(disconnectTile(_:)))
         item("Remove", #selector(removeTile(_:)))
@@ -1312,6 +1319,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard var display = presentation[id] else { continue }
                 let visible = card.video?.isVisibleForPresentation == true
                 updateAudio(card, visible: visible)
+                hostActions[id]?.update(profile: connectionProfiles[id] ?? card.tile,
+                                        target: session.target, visible: visible, now: now)
                 let present = display.shouldPresent(revision: session.frameRevision,
                     visible: visible, thumbnail: card.isThumbnail,
                     streaming: session.target.transport == .moonlight, now: now)

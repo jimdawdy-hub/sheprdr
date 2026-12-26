@@ -256,5 +256,41 @@ extension NativeWorkspaceShellTests {
         actions.stop()
         #expect(card.onFiles == nil)
     }
+
+    @Test func workspaceHostActionsReflectOnlyTheConfiguredProfileAndLinkAnUnconfiguredDrop() async throws {
+        let fixture = try HostActionFixture("exit 1")
+        defer { fixture.remove() }
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.sshTarget = "guest@synthetic"
+            profile.wakeMAC = "02:00:00:00:00:01"
+            try store.save(profile: profile)
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let configured = try #require(cards.first { $0.tile.sshTarget != nil })
+            let other = try #require(cards.first { $0.tile.kind == .moonlight })
+            let offline = try #require(configured.makeMenu?())
+            let plain = try #require(other.makeMenu?())
+            for title in ["Open SSH in Terminal", "Restart Remote Desktop Service…", "Wake-on-LAN"] {
+                #expect(offline.item(withTitle: title) != nil)
+                #expect(plain.item(withTitle: title) == nil)
+            }
+            try attachReady(other, to: window, transport: .moonlight)
+            shell.frames?.fire()
+            other.onFiles?([fixture.executable])
+            other.layoutSubtreeIfNeeded()
+            let hint = try #require(buttons("Add an SSH target to send files", in: window).first)
+            #expect(hint.isEnabled && !hint.isHidden)
+            hint.performClick(nil)
+            let editor = try #require(NSApp.windows.first { $0.isVisible && $0.title == "VM Setup" })
+            defer { editor.close() }
+            let address = try #require(editor.contentView?.setupViews.first { $0.identifier?.rawValue == "vm.address" } as? NSTextField)
+            #expect(address.stringValue == other.tile.host)
+        }
+    }
 }
 #endif
