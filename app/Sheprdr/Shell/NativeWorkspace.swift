@@ -1083,7 +1083,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard tile.autoReconnect ?? config.window.autoReconnect ?? true,
               let original = recovery[tile.id]?.profile else { return false }
         return original.hasSameRDPLogin(as: tile) ||
-            (tile.kind == .moonlight && original.kind == .moonlight && original.host == tile.host && original.app == tile.app)
+            (tile.kind == .moonlight && original.kind == .moonlight && original.host == tile.host &&
+             original.app == tile.app && original.width == tile.width && original.height == tile.height && original.fps == tile.fps)
     }
 
     @objc private func trustDesktop(_ sender: NSButton) {

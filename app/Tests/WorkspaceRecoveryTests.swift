@@ -556,5 +556,37 @@ extension NativeWorkspaceShellTests {
             #expect(stopped)
         }
     }
+
+    @Test(arguments: ["fps", "width", "height"])
+    func sunshineRetryRetiresThePreviousStreamMode(_ field: String) async throws {
+        var url: URL?
+        try await withWorkspace(configure: { url = $0 }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.kind == .moonlight })
+            let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            var attempts = 0
+            shell.startMoonlight(card) {
+                attempts += 1
+                throw SunshineControlError.networkUnavailable
+            }
+            for _ in 0..<70 where !card.status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(15)) }
+            try #require(card.status.stringValue.contains("2s"))
+            var profile = WorkspaceProfile(tile: card.tile)
+            switch field {
+            case "fps": profile.fps = profile.fps == 30 ? 60 : 30
+            case "width": profile.width += 16
+            default: profile.height += 16
+            }
+            try WorkspaceSettingsStore(url: #require(url)).save(profile: profile)
+            view.performActionForItem(at: view.indexOfItem(withTitle: "Use ⌘1–9 to Focus Desktops"))
+            #expect(WorkspaceProfile(tile: card.tile).fields[field] == profile.fields[field])
+            #expect(card.primary.title == "Connect")
+            try await Task.sleep(for: .milliseconds(2200))
+            #expect(attempts == 1)
+        }
+    }
 }
 #endif
