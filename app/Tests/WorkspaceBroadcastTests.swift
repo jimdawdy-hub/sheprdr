@@ -95,7 +95,7 @@ extension NativeWorkspaceShellTests {
         }
     }
 
-    @Test(arguments: ["window", "app", "sleep", "minimize", "disconnect", "replace", "zoom", "focus", "hidden", "failed"])
+    @Test(arguments: ["window", "app", "sleep", "minimize", "disconnect", "replace", "zoom", "focus", "hidden", "scrolled", "failed"])
     func broadcastStopsAndReleasesEveryMarkedTileWhenItsScopeEnds(_ reason: String) async throws {
         try await withWorkspace { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
@@ -120,6 +120,10 @@ extension NativeWorkspaceShellTests {
             case "hidden":
                 cards[2].isHidden = true
                 shell.frames?.fire()
+            case "scrolled":
+                let clip = try #require(cards[2].enclosingScrollView?.contentView)
+                cards[2].setFrameOrigin(NSPoint(x: 0, y: clip.bounds.maxY + 10))
+                NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip)
             default:
                 peers[2].status = .failed("Lost connection")
                 _ = try pressKey(1, "s", in: window)

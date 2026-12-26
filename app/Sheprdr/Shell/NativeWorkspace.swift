@@ -927,6 +927,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func gridScrolled() {
+        guard broadcastIsCurrent else { clearInput(); return }
         guard let target = router.target, let video = card(target.id)?.video, video.window === window,
               video.visibleRect.intersection(video.bounds).isEmpty else { return }
         clearInput()
