@@ -33,6 +33,10 @@ struct HostOperations: Sendable {
     var terminal = URL(fileURLWithPath: "/usr/bin/open")
     var sendWake: @Sendable (Data) throws -> Void = { try broadcast($0) }
 
+    private let lifetime = HostCommand.Lifetime()
+
+    func stop() { lifetime.stop() }
+
     private static let batchOptions = [
         "BatchMode=yes", "StrictHostKeyChecking=yes", "ControlMaster=no", "ControlPath=none",
         "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no",
@@ -42,7 +46,7 @@ struct HostOperations: Sendable {
     private func runSSH(target: String, command: String, timeout: Duration) async throws -> Data {
         guard WorkspaceConfig.isSSHTarget(target) else { throw HostOperationError.invalidTarget }
         let arguments = ["-T", "-n"] + Self.batchOptions + ["--", target, command]
-        return try await HostCommand.run(ssh, arguments: arguments, timeout: timeout)
+        return try await HostCommand.run(ssh, arguments: arguments, timeout: timeout, lifetime: lifetime)
     }
 
     func restart(_ service: HostService, target: String) async throws {
@@ -72,7 +76,8 @@ struct HostOperations: Sendable {
             try handle.write(contentsOf: Data(script.utf8))
             try handle.close()
             let deadline = ContinuousClock.now + .seconds(10)
-            try await HostCommand.run(terminal, arguments: ["-b", "com.apple.Terminal", path], timeout: .seconds(10))
+            try await HostCommand.run(terminal, arguments: ["-b", "com.apple.Terminal", path],
+                                      timeout: .seconds(10), lifetime: lifetime)
             // Launch Services can return before Terminal has opened the command.
             while FileManager.default.fileExists(atPath: path) {
                 guard ContinuousClock.now < deadline else { throw HostOperationError.terminalFailed }
@@ -110,7 +115,7 @@ struct HostOperations: Sendable {
         for (index, file) in files.enumerated() {
             let arguments = ["-q", "-B"] + Self.batchOptions + ["--", file.path, destination]
             do {
-                try await HostCommand.run(scp, arguments: arguments, timeout: .seconds(1800))
+                try await HostCommand.run(scp, arguments: arguments, timeout: .seconds(1800), lifetime: lifetime)
             } catch HostOperationError.commandFailed {
                 throw HostOperationError.uploadFailed
             }

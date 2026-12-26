@@ -79,6 +79,38 @@ func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool
     for pid in pids { #expect(kill(pid, 0) == -1 && errno == ESRCH) }
 }
 
+@Test func hostOperationsStopReapsAnActiveUploadBeforeReturningAndClosesCopies() async throws {
+    let fixture = try HostFixture("""
+    [ ! -f "$0.record" ] || { echo unexpected >> "$0.record"; exit 1; }
+    trap '' TERM
+    /bin/sleep 20 &
+    echo "$$ $!" > "$0.pids"
+    /bin/mv "$0.pids" "$0.record"
+    wait
+    """)
+    defer { fixture.remove() }
+    let operations = HostOperations(ssh: fixture.executable, scp: fixture.executable)
+    let copy = operations
+    let upload = Task {
+        try await copy.upload(files: [fixture.executable], to: "test") { _, _ in Issue.record("Unexpected progress") }
+    }
+    defer { upload.cancel() }
+    for _ in 0..<200 where !FileManager.default.fileExists(atPath: fixture.record.path) {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let record = try String(contentsOf: fixture.record, encoding: .utf8)
+    let pids = record.split(whereSeparator: \.isWhitespace).compactMap { Int32($0) }
+    try #require(pids.count == 2 && pids.allSatisfy { $0 > 1 && getpgid($0) == pids[0] })
+    defer { for pid in pids where getpgid(pid) == pids[0] { kill(pid, SIGKILL) } }
+
+    operations.stop()
+    for pid in pids { #expect(kill(pid, 0) == -1 && errno == ESRCH) }
+    copy.stop()
+    await #expect(throws: CancellationError.self) { try await upload.value }
+    await #expect(throws: CancellationError.self) { try await copy.restart(.xrdp, target: "test") }
+    #expect(try String(contentsOf: fixture.record, encoding: .utf8) == record)
+}
+
 @Test func hostOperationsRestartsOnlyTheSelectedServiceUsingTrustedBatchSSH() async throws {
     let fixture = try HostFixture(#"printf '%s\n' "$@" > "$0.record""#)
     defer { fixture.remove() }

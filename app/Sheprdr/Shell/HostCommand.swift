@@ -2,8 +2,63 @@ import Darwin
 import Foundation
 
 enum HostCommand {
+    // Each workspace shares one lifetime across its value copies. Spawn, status checks and
+    // reaping share the lock so stop cannot miss a new child or signal a reused group ID.
+    final class Lifetime: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+        private var children = Set<pid_t>()
+
+        func whileRunning<T>(_ work: () throws -> T) throws -> T {
+            try lock.withLock {
+                guard !stopped else { throw CancellationError() }
+                try Task.checkCancellation()
+                return try work()
+            }
+        }
+
+        fileprivate func launch(_ spawn: (inout pid_t) -> Int32) throws -> pid_t {
+            try whileRunning {
+                var pid: pid_t = 0
+                guard spawn(&pid) == 0, pid > 1 else { throw HostOperationError.commandFailed }
+                children.insert(pid)
+                return pid
+            }
+        }
+
+        fileprivate func finish(_ pid: pid_t) {
+            lock.withLock {
+                if children.remove(pid) != nil { reap(pid) }
+            }
+        }
+
+        func stop() {
+            lock.withLock {
+                stopped = true
+                for pid in children { reap(pid) }
+                children.removeAll()
+            }
+        }
+
+        private func reap(_ pid: pid_t) {
+            // The waitable leader pins this group even if its wrapper exited before SSH.
+            guard (try? status(pid)) != nil else { return }
+            kill(-pid, SIGKILL)
+            while waitpid(pid, nil, 0) < 0 && errno == EINTR {}
+        }
+    }
+
+    private static func status(_ pid: pid_t) throws -> siginfo_t {
+        var info = siginfo_t()
+        while waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) < 0 {
+            if errno != EINTR { throw HostOperationError.commandFailed }
+        }
+        return info
+    }
+
     @discardableResult
-    static func run(_ executable: URL, arguments: [String], timeout: Duration) async throws -> Data {
+    static func run(_ executable: URL, arguments: [String], timeout: Duration,
+                    lifetime: Lifetime = Lifetime()) async throws -> Data {
         try Task.checkCancellation()
         let deadline = ContinuousClock.now + timeout
         let pipe = Pipe()
@@ -37,26 +92,16 @@ enum HostCommand {
         guard !argv.contains(nil), !envp.contains(nil) else { throw HostOperationError.commandFailed }
         argv.append(nil)
         envp.append(nil)
-        var pid: pid_t = 0
-        guard posix_spawn(&pid, executable.path, &actions, &attributes, &argv, &envp) == 0,
-              pid > 1 else { throw HostOperationError.commandFailed }
-
-        // Keep the leader waitable until cleanup so a wrapper cannot orphan its SSH child or lose its group ID.
-        defer {
-            kill(-pid, SIGKILL)
-            while waitpid(pid, nil, 0) < 0 && errno == EINTR {}
+        let pid = try lifetime.launch {
+            posix_spawn(&$0, executable.path, &actions, &attributes, &argv, &envp)
         }
+        defer { lifetime.finish(pid) }
         try? writer.close()
         var output = Data()
         var buffer = [UInt8](repeating: 0, count: 8192)
         while true {
-            try Task.checkCancellation()
+            let status = try lifetime.whileRunning { try Self.status(pid) }
             guard ContinuousClock.now < deadline else { throw HostOperationError.timedOut }
-            var status = siginfo_t()
-            if waitid(P_PID, id_t(pid), &status, WEXITED | WNOHANG | WNOWAIT) < 0 {
-                if errno == EINTR { continue }
-                throw HostOperationError.commandFailed
-            }
             let count = buffer.withUnsafeMutableBytes { read(reader.fileDescriptor, $0.baseAddress, $0.count) }
             if count > 0 {
                 guard output.count + count <= buffer.count else { throw HostOperationError.commandFailed }
