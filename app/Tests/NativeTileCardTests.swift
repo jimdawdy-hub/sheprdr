@@ -195,4 +195,47 @@ private func testCard(kind: WorkspaceConfig.Kind = .rdp, ssh: Bool = false) thro
     #expect(!title.isEditable)
     #expect(title.stringValue == card.tile.label)
 }
+
+@MainActor
+private final class TileDrop: NSObject, NSDraggingInfo {
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    var draggingSource: Any?
+    var draggingDestinationWindow: NSWindow?
+    let draggingSourceOperationMask: NSDragOperation = .move
+    let draggingLocation = NSPoint.zero
+    let draggedImageLocation = NSPoint.zero
+    nonisolated var draggedImage: NSImage? { nil }
+    let draggingSequenceNumber = 1
+    var draggingFormation: NSDraggingFormation = .none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight = .none
+    func resetSpringLoading() {}
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?,
+        classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+        using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+}
+
+@Test @MainActor func tileCardReordersOnlyFromAnotherLocalCardWithMatchingIdentifier() throws {
+    let target = try testCard()
+    let source = try testCard(kind: .moonlight)
+    let drop = TileDrop()
+    defer { drop.draggingPasteboard.releaseGlobally() }
+    var moved: [String] = []
+    target.onReorder = { moved.append($0) }
+    let type = try #require(target.registeredDraggedTypes.first { $0.rawValue.hasSuffix(".tile-id") })
+    drop.draggingPasteboard.setString(source.tile.id, forType: type)
+    #expect(target.draggingEntered(drop).isEmpty)
+    #expect(!target.performDragOperation(drop))
+    drop.draggingSource = target
+    #expect(!target.performDragOperation(drop))
+    drop.draggingSource = source
+    #expect(target.draggingEntered(drop) == .move)
+    #expect(target.performDragOperation(drop))
+    drop.draggingPasteboard.clearContents()
+    drop.draggingPasteboard.setString("different", forType: type)
+    #expect(!target.performDragOperation(drop))
+    #expect(moved == [source.tile.id])
+}
 #endif

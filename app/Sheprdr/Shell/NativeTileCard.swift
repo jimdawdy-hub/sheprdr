@@ -17,6 +17,9 @@ final class NativeTileCard: NSView {
     private let moreButton = icon("ellipsis", "More")
     var makeMenu: (() -> NSMenu)?
     var onRename: ((String) -> Void)?
+    var onReorder: ((String) -> Void)?
+    private static let tileIDType = NSPasteboard.PasteboardType("org.sheprdr.tile-id")
+    private var dragStart: NSPoint?
     private let dot = NSView()
     private let heading = NSTextField(labelWithString: "")
     private let transport = pill()
@@ -152,6 +155,7 @@ final class NativeTileCard: NSView {
                      pasteError, pending, doctorButton, focusButton, primary, removeButton, notice, trustButton] {
             addSubview(item)
         }
+        registerForDraggedTypes([Self.tileIDType])
         updateProfile(tile, pendingReconnect: false)
     }
 
@@ -167,12 +171,54 @@ final class NativeTileCard: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        dragStart = nil
+        if event.clickCount == 1, point.y < (video?.frame.minY ?? 0), onReorder != nil,
+           !event.modifierFlags.contains(.control), !heading.isEditable {
+            dragStart = point
+            return
+        }
         guard event.clickCount == 2, heading.frame.contains(point), onRename != nil else {
             super.mouseDown(with: event)
             return
         }
         heading.isEditable = true
         heading.selectText(nil)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = dragStart else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard hypot(point.x - start.x, point.y - start.y) >= 4,
+              let image = NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: tile.label) else { return }
+        dragStart = nil
+        let item = NSPasteboardItem()
+        item.setString(tile.id, forType: Self.tileIDType)
+        let drag = NSDraggingItem(pasteboardWriter: item)
+        drag.setDraggingFrame(NSRect(x: point.x - 16, y: point.y - 12, width: 32, height: 24), contents: image)
+        beginDraggingSession(with: [drag], event: event, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragStart != nil else { return }
+        dragStart = nil
+        if focusButton.isEnabled { focusButton.performClick(nil) }
+    }
+
+    private func sourceID(_ sender: any NSDraggingInfo) -> String? {
+        guard onReorder != nil, let source = sender.draggingSource as? NativeTileCard,
+              source.tile.id != tile.id, sender.draggingSourceOperationMask.contains(.move),
+              sender.draggingPasteboard.string(forType: Self.tileIDType) == source.tile.id else { return nil }
+        return source.tile.id
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        sourceID(sender) == nil ? [] : .move
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let id = sourceID(sender), let onReorder else { return false }
+        onReorder(id)
+        return true
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -382,6 +428,12 @@ final class NativeTileCard: NSView {
         }
         sendClipboard.isEnabled = hasLiveDesktop && clipboardConnected
         sendClipboard.contentTintColor = clipboardConnected ? .controlAccentColor : .secondaryLabelColor
+    }
+}
+
+extension NativeTileCard: NSDraggingSource {
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? .move : []
     }
 }
 
