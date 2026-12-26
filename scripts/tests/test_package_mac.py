@@ -6,10 +6,20 @@ import subprocess
 import sys
 import unittest
 
-bundle = Path(__file__).resolve().parents[2] / "app" / ".build" / "Sheprdr.app"
+root = Path(__file__).resolve().parents[2]
+bundle = root / "app" / ".build" / "Sheprdr.app"
+product = root / "app" / ".build" / "release" / "SheprdrCompanion"
+sdk = root / "vendor" / "xcframeworks"
 
 
 class ReleaseBundleTests(unittest.TestCase):
+    def test_swift_product_linked_after_the_native_archives(self):
+        # Re-signing the bundle updates its timestamp even when SwiftPM reused a stale executable.
+        for name in ("rdp", "moonlight"):
+            archive = sdk / f"Sheprdr-{name}.xcframework/macos-x86_64/libsheprdr_{name}_xc.a"
+            self.assertGreaterEqual(product.stat().st_mtime_ns, archive.stat().st_mtime_ns,
+                                    f"SwiftPM did not relink {product.name} with {archive.name}")
+
     def test_application_license_is_included(self):
         source = Path(__file__).resolve().parents[2] / "LICENSE"
         notice = bundle / "Contents/Resources/Licenses/Sheprdr.txt"
@@ -59,4 +69,7 @@ class MoonlightBundleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     bundle = Path(sys.argv.pop(1))
+    if sys.argv[1:2] == ["--linked"]:
+        product, sdk = map(Path, sys.argv[2:4])
+        del sys.argv[1:4]
     unittest.main()

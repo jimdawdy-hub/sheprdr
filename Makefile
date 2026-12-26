@@ -57,9 +57,27 @@ native-sdk: test-native-rdp test-native-moonlight
 native-xcframeworks: native-sdk
 	$(PYTHON) scripts/package-mac.py --prefix "$(RDP_PREFIX)" xcframeworks "$(XCFRAMEWORK_DIR)"
 
+# SwiftPM tracks the pkg-config flags but misses changes to the static archives.
+# Relink the generated products while retaining the compiled Swift objects.
+# Only forward output location options to swift build. Test filters belong to swift test.
+define prepare-native-link
+set --; take_value=; \
+for arg in $(SWIFT_FLAGS); do \
+	if [ -n "$$take_value" ]; then set -- "$$@" "$$arg"; take_value=; continue; fi; \
+	case "$$arg" in \
+		--scratch-path|--build-path|--triple|--arch|--configuration|-c) set -- "$$@" "$$arg"; take_value=1 ;; \
+		--scratch-path=*|--build-path=*|--triple=*|--arch=*|--configuration=*) set -- "$$@" "$$arg" ;; \
+	esac; \
+done; \
+bin_dir=$$($(SWIFT) build --package-path app -c $(1) --show-bin-path "$$@") && \
+	test -n "$$bin_dir" && rm -f "$$bin_dir/SheprdrCompanion"
+endef
+
 test-native: native-xcframeworks test-native-frame
 	@$(call with-openssl,export SHEPRDR_NATIVE_SDK=1; \
 		export PKG_CONFIG_PATH="$(XCFRAMEWORK_DIR)/pkgconfig:$(RDP_PREFIX)/lib/pkgconfig$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}"; \
+		$(call prepare-native-link,debug) && \
+		rm -f "$$bin_dir/SheprdrPackageTests.xctest/Contents/MacOS/SheprdrPackageTests" && \
 		$(SWIFT) test --package-path app --disable-xctest -Xlinker -rpath -Xlinker "$(RDP_PREFIX)/lib" $(SWIFT_FLAGS))
 
 package-mac: native-xcframeworks
@@ -68,12 +86,12 @@ package-mac: native-xcframeworks
 		$(GO) build -trimpath -o bin/cliphub-mac ./cmd/cliphub-mac
 	@$(call with-openssl,export SHEPRDR_NATIVE_SDK=1; \
 		export PKG_CONFIG_PATH="$(XCFRAMEWORK_DIR)/pkgconfig:$(RDP_PREFIX)/lib/pkgconfig$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}"; \
+		$(call prepare-native-link,release) && \
 		$(SWIFT) build --package-path app -c release --product SheprdrCompanion \
 			-Xlinker -headerpad_max_install_names $(SWIFT_FLAGS) && \
-		bin_dir=$$($(SWIFT) build --package-path app -c release --show-bin-path $(SWIFT_FLAGS)) && \
 		$(PYTHON) scripts/package-mac.py --prefix "$(RDP_PREFIX)" bundle "$(MAC_APP)" \
-			"$$bin_dir/SheprdrCompanion" "$(CURDIR)/cliphub/bin/cliphub-mac" "$(CURDIR)/app/.build/checkouts/TOMLDecoder")
-	$(PYTHON) scripts/tests/test_package_mac.py "$(MAC_APP)"
+			"$$bin_dir/SheprdrCompanion" "$(CURDIR)/cliphub/bin/cliphub-mac" "$(CURDIR)/app/.build/checkouts/TOMLDecoder" && \
+		$(PYTHON) scripts/tests/test_package_mac.py "$(MAC_APP)" --linked "$$bin_dir/SheprdrCompanion" "$(XCFRAMEWORK_DIR)")
 
 package-linux:
 	mkdir -p "$$(dirname "$(LINUX_HELPER)")"
