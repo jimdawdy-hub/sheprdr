@@ -90,6 +90,13 @@ final class WorkspaceSettingsStore {
         }
     }
 
+    func saveAutoReconnect(_ enabled: Bool) throws -> WorkspaceConfig {
+        try write { source in
+            let before = config.window.autoReconnect.map { ["auto_reconnect": String($0)] } ?? [:]
+            return try SettingsTOML.update(source, section: .window, before: before, after: ["auto_reconnect": String(enabled)])
+        }
+    }
+
     @discardableResult
     func saveCotal(enabled: Bool, executable: String, space: String) throws -> WorkspaceConfig {
         try write { source in

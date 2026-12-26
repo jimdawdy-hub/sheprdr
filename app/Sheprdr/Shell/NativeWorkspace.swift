@@ -394,6 +394,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } catch { NSAlert(error: error).runModal() }
     }
 
+    @objc private func toggleReconnect() {
+        do { applySettings(try store.saveAutoReconnect(config.window.autoReconnect == false)) }
+        catch { NSAlert(error: error).runModal() }
+    }
+
     @objc private func toggleOffline() {
         offlineCollapsed.toggle()
         layoutGrid()
@@ -1204,6 +1209,9 @@ extension NativeWorkspace {
                                   keyEquivalent: available("p", ["ctrl", "cmd"]))
         popOut.target = self
         popOut.keyEquivalentModifierMask = [.control, .command]
+        let auto = view.addItem(withTitle: "Auto-Reconnect", action: #selector(toggleReconnect), keyEquivalent: "")
+        auto.target = self
+        auto.state = config.window.autoReconnect == false ? .off : .on
         view.addItem(.separator())
         let numbers = view.addItem(withTitle: Self.numberPreference, action: #selector(toggleNumbers), keyEquivalent: "")
         numbers.target = self
