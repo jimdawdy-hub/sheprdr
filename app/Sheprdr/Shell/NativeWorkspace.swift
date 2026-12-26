@@ -32,6 +32,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var connecting: [String: Task<Void, Never>] = [:]
     private var selected: String?
     private var zoomed: String?
+    private var splitPins: [String] = []
     private var generation: UInt64 = 0
     private var window: NSWindow?
     private var detached: [String: NSWindow] = [:]
@@ -258,6 +259,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             card.video?.onPointer = { [weak self] event in self?.point(at: tile.id, event: event) }
             card.onSelectThumbnail = { [weak self] in self?.select(tile.id) }
+            card.makeMenu = { [weak self] in self?.tileMenu(tile.id) ?? NSMenu() }
             return card
         }
         layoutGrid()
@@ -426,13 +428,36 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let active = visible.remove(at: index)
             visible.insert(active, at: 0)
         }
-        if layoutMode == .split { visible = Array(visible.prefix(2)) }
+        if layoutMode == .split {
+            let pinned = splitPins.compactMap { id in visible.first { $0.tile.id == id } }
+            visible = Array((pinned + visible.filter { !splitPins.contains($0.tile.id) }).prefix(2))
+        }
         grid.show(visible, mode: layoutMode)
+        if let target = router.target, card(target.id)?.window == nil { clearInput() }
         empty.stringValue = cards.isEmpty ? "Add a VM to open a desktop." : "Use Add Back to restore a desktop."
         empty.isHidden = !visible.isEmpty
     }
 
     private func card(_ id: String) -> NativeTileCard? { cards.first { $0.tile.id == id } }
+
+    private func tileMenu(_ id: String) -> NSMenu {
+        let menu = NSMenu()
+        let title = splitPins.contains(id) ? "Unpin from Split" : "Pin for Split"
+        let pin = menu.addItem(withTitle: title, action: #selector(toggleSplitPin(_:)), keyEquivalent: "")
+        pin.target = self
+        pin.representedObject = id
+        return menu
+    }
+
+    @objc private func toggleSplitPin(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        if splitPins.contains(id) {
+            splitPins.removeAll { $0 == id }
+        } else {
+            splitPins = Array((splitPins + [id]).suffix(2))
+        }
+        layoutGrid()
+    }
 
     private func arrange(order: [String], hidden: Set<String>) {
         do { applySettings(try store.saveArrangement(order: order, hidden: order.filter(hidden.contains))) }
@@ -699,6 +724,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func select(_ id: String) {
         guard let card = card(id) else { return }
+        if layoutMode == .split, detached[id] == nil, splitPins.count == 2, !splitPins.contains(id) {
+            splitPins[1] = id
+        }
         selected = id
         if zoomed != nil && detached[id] == nil { zoomed = id }
         if layoutMode != .grid || zoomed != nil { layoutGrid() }

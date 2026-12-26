@@ -1,0 +1,45 @@
+#if canImport(CSheprdrRDP)
+import AppKit
+import Testing
+@testable import SheprdrCompanion
+
+extension NativeWorkspaceShellTests {
+    private func perform(_ title: String, on card: NativeTileCard) throws {
+        let menu = try #require(card.makeMenu?())
+        let item = try #require(menu.item(withTitle: title))
+        menu.performActionForItem(at: menu.index(of: item))
+    }
+
+    @Test func splitComparisonKeepsThePinnedPairInPlaceAndReleasesHiddenFocus() async throws {
+        try await withWorkspace { window in
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            for card in cards { try attachReady(card, to: window) }
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            cards[0].focusButton.performClick(nil)
+            try perform("Pin for Split", on: cards[2])
+            try perform("Pin for Split", on: cards[1])
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "2-Up Split"))
+            root.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            #expect(cards[0].window == nil && root.focusedGuest?() == nil)
+            #expect(cards[2].frame.minX == 0 && cards[1].frame.minX > 0)
+            cards[1].focusButton.performClick(nil)
+            grid.layoutSubtreeIfNeeded()
+            #expect(cards[2].frame.minX == 0 && cards[1].frame.minX > 0)
+            #expect(root.focusedGuest?()?.id == cards[1].tile.id)
+            try perform("Unpin from Split", on: cards[1])
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 1"))
+            #expect(cards[2].window === window && cards[0].window === window && cards[1].window == nil)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Grid"))
+            try perform("Pin for Split", on: cards[1])
+            try perform("Pin for Split", on: cards[0])
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "2-Up Split"))
+            #expect(cards[2].window == nil && cards[1].window === window && cards[0].window === window)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 3"))
+            #expect(cards[2].window === window && root.focusedGuest?()?.id == cards[2].tile.id)
+        }
+    }
+}
+#endif
