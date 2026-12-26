@@ -92,6 +92,8 @@ final class WorkspaceSettingsStore {
 
     func saveAutoReconnect(_ enabled: Bool) throws -> WorkspaceConfig {
         try write { source in
+            let current = try WorkspaceConfig.load(Data(source.utf8)).window
+            guard current.autoReconnect == config.window.autoReconnect else { throw WorkspaceEditError.changed("Auto-reconnect") }
             let before = config.window.autoReconnect.map { ["auto_reconnect": String($0)] } ?? [:]
             return try SettingsTOML.update(source, section: .window, before: before, after: ["auto_reconnect": String(enabled)])
         }

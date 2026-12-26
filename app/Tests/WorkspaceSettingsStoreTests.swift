@@ -3,6 +3,16 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsStoreTests {
+    @Test func reconnectToggleRejectsAnExternalChangeUnderTheFileLock() throws {
+        try withConfig { url in
+            let stale = try WorkspaceSettingsStore(url: url)
+            _ = try WorkspaceSettingsStore(url: url).saveAutoReconnect(true)
+            let current = try Data(contentsOf: url)
+            #expect(throws: WorkspaceEditError.self) { try stale.saveAutoReconnect(false) }
+            #expect(try Data(contentsOf: url) == current)
+        }
+    }
+
     @Test func profilesKeepRecoveryAndResolutionChoicesWithoutRewritingDefaults() throws {
         try withConfig { url in
             let store = try WorkspaceSettingsStore(url: url)
