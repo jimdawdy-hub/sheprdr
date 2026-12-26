@@ -100,3 +100,74 @@ func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool
         }
     }
 }
+
+@MainActor
+@Test func hostOperationsUploadsLiteralFilesInOrderAndReportsCompletedCounts() async throws {
+    let fixture = try HostFixture(#"printf '%s\n' "$@" >> "$0.record""#)
+    defer { fixture.remove() }
+    let files = ["-a b;$(echo test).txt", "Résumé '24.txt"].map { fixture.directory.appendingPathComponent($0) }
+    for file in files { try Data("test".utf8).write(to: file) }
+    let operations = HostOperations(scp: fixture.executable)
+    var completed: [Int] = []
+    try await operations.upload(files: files, to: "user@test") { done, total in
+        #expect(total == files.count)
+        completed.append(done)
+    }
+    #expect(completed == [1, 2])
+    let saved = try String(contentsOf: fixture.record, encoding: .utf8)
+    let arguments = saved.split(separator: "\n").map(String.init)
+    let records = arguments.split(separator: "--")
+    try #require(records.count == 3)
+    #expect(records[0].contains("StrictHostKeyChecking=yes"))
+    #expect(records[0].contains("BatchMode=yes"))
+    #expect(!arguments.contains("-O"))
+    #expect(Array(records[1].prefix(2)) == [files[0].path, "user@test:~/Downloads/"])
+    #expect(Array(records[2]) == [files[1].path, "user@test:~/Downloads/"])
+    try await operations.upload(files: [files[0]], to: "test", directory: "/srv/drop/") { _, _ in }
+    let custom = try String(contentsOf: fixture.record, encoding: .utf8)
+    #expect(custom.hasSuffix("test:/srv/drop/\n"))
+}
+
+@Test func hostOperationsRejectsInvalidUploadsBeforeSendingAnyFiles() async throws {
+    let fixture = try HostFixture(#"echo attempted > "$0.record""#)
+    defer { fixture.remove() }
+    let link = fixture.directory.appendingPathComponent("link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fixture.executable)
+    let remote = try #require(URL(string: "https://example.invalid/upload"))
+    let operations = HostOperations(scp: fixture.executable)
+    for files in [[], [fixture.executable, fixture.directory], [link], [remote], [fixture.record]] {
+        await #expect(throws: HostOperationError.self) {
+            try await operations.upload(files: files, to: "test") { _, _ in }
+        }
+    }
+    await #expect(throws: HostOperationError.invalidDirectory) {
+        try await operations.upload(files: [fixture.executable], to: "test", directory: "~/../other") { _, _ in }
+    }
+    await #expect(throws: HostOperationError.invalidTarget) {
+        try await operations.upload(files: [fixture.executable], to: "test:other") { _, _ in }
+    }
+    #expect(!FileManager.default.fileExists(atPath: fixture.record.path))
+}
+
+@MainActor
+@Test func hostOperationsStopsAtFailedUploadWithoutRevealingProcessOutput() async throws {
+    let fixture = try HostFixture("""
+    echo attempt >> "$0.record"
+    [ "$(/usr/bin/wc -l < "$0.record")" -eq 1 ] && exit 0
+    echo 'private synthetic output'
+    echo 'private synthetic error' >&2
+    exit 1
+    """)
+    defer { fixture.remove() }
+    let operations = HostOperations(scp: fixture.executable)
+    var completed: [Int] = []
+    do {
+        try await operations.upload(files: Array(repeating: fixture.executable, count: 3), to: "test") { done, _ in completed.append(done) }
+        Issue.record("The second upload failed")
+    } catch {
+        #expect(error.localizedDescription.lowercased().contains("upload"))
+        #expect(!error.localizedDescription.contains("private"))
+    }
+    #expect(completed == [1])
+    #expect(try String(contentsOf: fixture.record, encoding: .utf8) == "attempt\nattempt\n")
+}

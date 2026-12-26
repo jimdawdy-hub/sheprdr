@@ -3,6 +3,9 @@ import Foundation
 
 enum HostOperationError: String, LocalizedError {
     case invalidTarget = "Enter an SSH alias or user@host destination."
+    case invalidDirectory = "Choose an upload folder such as ~/Downloads or /srv/drop."
+    case invalidFiles = "Choose readable local files. Folders and symbolic links can’t be uploaded."
+    case uploadFailed = "Upload failed. Check SSH trust, sign-in and write access to the destination folder."
     case commandFailed = "The host command failed. Check SSH access and host trust."
     case timedOut = "The host command timed out."
     case invalidMAC = "Enter a valid Wake-on-LAN MAC address."
@@ -24,6 +27,7 @@ enum HostService: Sendable {
 
 struct HostOperations: Sendable {
     var ssh = URL(fileURLWithPath: "/usr/bin/ssh")
+    var scp = URL(fileURLWithPath: "/usr/bin/scp")
     var sendWake: @Sendable (Data) throws -> Void = { try broadcast($0) }
 
     private static let batchOptions = [
@@ -43,6 +47,33 @@ struct HostOperations: Sendable {
               value.range(of: #"\A~?/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+/?\z"#,
                           options: .regularExpression) != nil else { return false }
         return !value.split(separator: "/").contains { $0 == "." || $0 == ".." }
+    }
+
+    func upload(files: [URL], to target: String, directory: String = "~/Downloads",
+                progress: @MainActor (Int, Int) -> Void) async throws {
+        guard WorkspaceConfig.isSSHTarget(target) else { throw HostOperationError.invalidTarget }
+        guard Self.isUploadDirectory(directory) else { throw HostOperationError.invalidDirectory }
+        guard !files.isEmpty else { throw HostOperationError.invalidFiles }
+        for file in files {
+            try Task.checkCancellation()
+            let path = file.path
+            var info = stat()
+            guard file.isFileURL, file.host?.isEmpty != false || file.host == "localhost",
+                  path.hasPrefix("/"), path.rangeOfCharacter(from: .controlCharacters) == nil,
+                  lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  FileManager.default.isReadableFile(atPath: path) else { throw HostOperationError.invalidFiles }
+        }
+        let destination = target + ":" + directory + (directory.hasSuffix("/") ? "" : "/")
+        for (index, file) in files.enumerated() {
+            let arguments = ["-q", "-B"] + Self.batchOptions + ["--", file.path, destination]
+            do {
+                try await HostCommand.run(scp, arguments: arguments, timeout: .seconds(1800))
+            } catch HostOperationError.commandFailed {
+                throw HostOperationError.uploadFailed
+            }
+            try Task.checkCancellation()
+            await progress(index + 1, files.count)
+        }
     }
 
     static func isWakeMAC(_ value: String) -> Bool { macBytes(value) != nil }
