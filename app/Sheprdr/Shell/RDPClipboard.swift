@@ -59,12 +59,18 @@ protocol RDPClipboardSession: NativeDesktopSession {
 
 @MainActor
 final class RDPClipboardController {
+    // A matching payload is only an echo while its Mac pasteboard revision is current.
+    private struct Copy: Equatable {
+        let change: Int
+        let fingerprint: Int
+    }
+
     @MainActor private final class Peer {
         let session: any RDPClipboardSession
         let target: DesktopInputTarget
         var active = false
-        var last: Int?
-        var pending: (content: RDPClipboardContent, fingerprint: Int)?
+        var last: Copy?
+        var pending: (content: RDPClipboardContent, copy: Copy)?
 
         init(_ session: any RDPClipboardSession) {
             self.session = session
@@ -173,13 +179,14 @@ final class RDPClipboardController {
 
     func sendCurrent(to id: String) throws {
         guard let peer = peers[id], peer.live, peer.session.canOfferClipboard else { throw GuestPasteError.unavailable }
+        let currentChange = board.changeCount
         let content = try local(limit: limit, images: true).decode(limit: limit)
         guard peer.session.offerClipboard(content, manual: true) else {
             report(id, "send_failed")
             throw GuestPasteError.unavailable
         }
         peer.pending = nil
-        peer.last = content.fingerprint
+        peer.last = Copy(change: currentChange, fingerprint: content.fingerprint)
         report(id, "sent")
     }
 
@@ -237,7 +244,7 @@ final class RDPClipboardController {
     private func publish(_ content: RDPClipboardContent, fingerprint: Int, tiff: Data?, from source: Peer?, active: [Peer]) {
         guard board.changeCount == change else { return }
         if let source {
-            guard source.live, source.last != fingerprint else { return }
+            guard source.live, source.last != Copy(change: change, fingerprint: fingerprint) else { return }
             let item = NSPasteboardItem()
             switch content {
             case let .text(text):
@@ -249,11 +256,12 @@ final class RDPClipboardController {
             board.clearContents()
             guard board.writeObjects([item]) else { return }
             change = board.changeCount
-            source.pending = nil
-            source.last = fingerprint
         }
+        let copy = Copy(change: change, fingerprint: fingerprint)
+        source?.pending = nil
+        source?.last = copy
         for peer in active where peer !== source {
-            peer.pending = peer.last == fingerprint ? nil : (content, fingerprint)
+            peer.pending = peer.last == copy ? nil : (content, copy)
         }
     }
 
@@ -263,7 +271,7 @@ final class RDPClipboardController {
             guard let pending = peer.pending, peer.live, peer.session.canOfferClipboard else { continue }
             peer.pending = nil
             if peer.session.offerClipboard(pending.content, manual: false) {
-                peer.last = pending.fingerprint
+                peer.last = pending.copy
             } else {
                 report(peer.target.id, "send_failed")
             }

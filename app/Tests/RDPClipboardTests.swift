@@ -218,6 +218,52 @@ struct RDPClipboardTests {
         #expect(session.texts == ["safe"])
     }
 
+    @Test func repeatedGuestCopyReplacesAnInterveningPrivateOrFileItem() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let peer = Peer("one")
+        controller.update(sessions: ["one": peer], focus: peer.target, config: focused)
+        let packet = RDPClipboardPacket.unicode(try GuestPasteText("A", limit: 64).rdpData)
+        peer.next = packet
+        controller.poll()
+        #expect(board.string(forType: .string) == "A")
+        for type in [NSPasteboard.PasteboardType.fileURL, .init("org.nspasteboard.ConcealedType")] {
+            board.clearContents()
+            let item = NSPasteboardItem()
+            #expect(item.setString("file:///test/fixture", forType: type))
+            #expect(item.setString("private", forType: .string))
+            #expect(board.writeObjects([item]))
+            controller.poll()
+            #expect(peer.offered.isEmpty)
+            peer.next = packet
+            controller.poll()
+            #expect(board.string(forType: .string) == "A")
+            let revision = board.changeCount
+            peer.next = packet
+            controller.poll()
+            #expect(board.changeCount == revision)
+        }
+    }
+
+    @Test func newMacCopyReadvertisesIdenticalTextAfterUnsupportedGuestFormat() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = RDPClipboardController(pasteboard: board)
+        let peer = Peer("one")
+        controller.update(sessions: ["one": peer], focus: peer.target, config: focused)
+        copy("A", to: board)
+        controller.poll()
+        #expect(peer.texts == ["A"])
+        // CLIPRDR relinquishes the previous offer on unsupported formats without a Swift packet.
+        peer.next = nil
+        controller.poll()
+        copy("A", to: board)
+        controller.poll()
+        controller.poll()
+        #expect(peer.texts == ["A", "A"])
+    }
+
     @Test func explicitPushCanTargetUnfocusedPeersWhileBackgroundSyncWaitsForACK() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
