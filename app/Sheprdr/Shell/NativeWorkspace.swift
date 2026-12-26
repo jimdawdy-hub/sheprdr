@@ -955,7 +955,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if event.type == .keyDown, event.modifierFlags.contains(.command),
            let key = event.charactersIgnoringModifiers?.lowercased(), !key.isEmpty {
             let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
-            if (modifiers == .command && (key == "," || key == available("q"))) ||
+            if modifiers == .command && key == available("q") {
+                releaseInput()
+                return false
+            }
+            if (modifiers == .command && key == ",") ||
                (modifiers == [.control, .command] && key == available("f", ["ctrl", "cmd"])) {
                 clearInput()
                 return false

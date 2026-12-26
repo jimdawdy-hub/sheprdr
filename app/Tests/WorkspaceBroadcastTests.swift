@@ -402,7 +402,8 @@ extension NativeWorkspaceShellTests {
         }
     }
 
-    @Test func quittingDuringBroadcastNeverRestartsClipboardSharing() async throws {
+    @Test(arguments: [false, true])
+    func quittingDuringBroadcastNeverRestartsClipboardSharing(shortcut: Bool) async throws {
         let peer = RDPClipboardTests.Peer("vm104")
         try await withWorkspace(configure: { file in
             try WorkspaceSettingsStore(url: file).save(clipboardMode: "shared")
@@ -416,6 +417,10 @@ extension NativeWorkspaceShellTests {
             try #require(peer.active)
             try await chooseBroadcast(cards.filter { $0.tile.id != peer.target.id }, in: window)
             try #require(!peer.active && peer.activations == 1)
+            if shortcut {
+                #expect(try !pressKey(0x0c, "q", in: window, flags: .command))
+                #expect(!peer.active && peer.activations == 1)
+            }
             shell.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
             #expect(!peer.active && peer.activations == 1)
         }
