@@ -246,16 +246,26 @@ cleanup:
     return NULL;
 }
 
-void sheprdr_moonlight_stop(SheprdrMoonlightSession *stream) {
-    if (!stream || stream->fd < 0) return;
+void sheprdr_moonlight_begin_stop(SheprdrMoonlightSession *stream) {
+    if (!stream) return;
     pthread_mutex_lock(&stream->lock);
-    // The input router enqueues key/button releases immediately before
-    // disconnect. Give only those events a short grace period off AppKit.
-    struct timespec deadline;
-    if (ready(stream) && clock_gettime(CLOCK_REALTIME, &deadline) == 0) {
+    if (ready(stream)) {
         stream->draining = true;
         stream->status.phase = SHEPRDR_MOONLIGHT_STOPPED;
         pthread_cond_signal(&stream->pending);
+    } else if (stream->status.phase == SHEPRDR_MOONLIGHT_CONNECTING) {
+        finish(stream, SHEPRDR_MOONLIGHT_STOPPED, 0);
+    }
+    pthread_mutex_unlock(&stream->lock);
+}
+
+void sheprdr_moonlight_stop(SheprdrMoonlightSession *stream) {
+    if (!stream || stream->fd < 0) return;
+    sheprdr_moonlight_begin_stop(stream);
+    pthread_mutex_lock(&stream->lock);
+    // Give the helper a short grace period to consume releases off AppKit.
+    struct timespec deadline;
+    if (stream->draining && !stream->closing && clock_gettime(CLOCK_REALTIME, &deadline) == 0) {
         deadline.tv_nsec += 150000000;
         if (deadline.tv_nsec >= 1000000000) {
             deadline.tv_sec++;

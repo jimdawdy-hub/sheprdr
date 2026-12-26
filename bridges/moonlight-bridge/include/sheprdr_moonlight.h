@@ -43,6 +43,9 @@ const char *sheprdr_moonlight_launch_parameters(void);
 // Copies options and spawns an isolated helper for this stream. No connection
 // state, input queue or codec instance is shared with other tiles.
 SheprdrMoonlightSession *sheprdr_moonlight_start(const SheprdrMoonlightOptions *options);
+// Stop accepting input and drain only queued releases. Does not wait for
+// the helper. Call after releasing keys and buttons, before Stop or Destroy.
+void sheprdr_moonlight_begin_stop(SheprdrMoonlightSession *session);
 // Stop joins the transport worker. Call it off the AppKit thread and
 // serialize it with Destroy.
 void sheprdr_moonlight_stop(SheprdrMoonlightSession *session);

@@ -22,15 +22,16 @@ static void frame(SheprdrMoonlightSession *stream, int peer, uint32_t sequence, 
 }
 
 static SheprdrMoonlightSession *disconnecting;
-static _Atomic bool key_down;
-static bool key_up;
+static bool capture_pending;
+static _Atomic bool key_down, resume_writer, received_releases;
 static const struct timespec delay = {.tv_nsec = 1000000};
 
 static bool hold_after_key_down(int fd, MlHeader header, const void *body) {
     bool sent = ml_send(fd, header, body);
     if (sent && header.kind == ML_KEY && (header.flags & 0x100)) {
         key_down = true;
-        while (sheprdr_moonlight_status(disconnecting).phase == SHEPRDR_MOONLIGHT_READY) nanosleep(&delay, NULL);
+        while (capture_pending ? !resume_writer : sheprdr_moonlight_status(disconnecting).phase == SHEPRDR_MOONLIGHT_READY)
+            nanosleep(&delay, NULL);
     }
     return sent;
 }
@@ -42,7 +43,10 @@ static void *record_keys(void *context) {
     CHECK(ml_read_header(fd, &header) && header.kind == ML_START);
     CHECK(ml_read_body(fd, &start, sizeof(start)));
     CHECK(ml_read_header(fd, &header) && header.kind == ML_KEY && header.flags == 0x100);
-    key_up = ml_read_header(fd, &header) && header.kind == ML_KEY && header.flags == 0 && header.value == 16;
+    CHECK(ml_read_header(fd, &header) && header.kind == ML_KEY && header.flags == 0 && header.value == 16);
+    CHECK(ml_read_header(fd, &header) && header.kind == ML_BUTTON && header.flags == 0 && header.value == 1);
+    CHECK(!ml_read_header(fd, &header));
+    received_releases = true;
     close(fd);
     pthread_mutex_lock(&disconnecting->lock);
     finish(disconnecting, SHEPRDR_MOONLIGHT_STOPPED, 0);
@@ -50,7 +54,7 @@ static void *record_keys(void *context) {
     return NULL;
 }
 
-static void release_before_disconnect(void) {
+static void release_before_disconnect(bool defer_stop) {
     int pair[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     SheprdrMoonlightSession stream = {
@@ -58,21 +62,33 @@ static void release_before_disconnect(void) {
         .status.phase = SHEPRDR_MOONLIGHT_READY, .fd = pair[0],
     };
     disconnecting = &stream;
+    capture_pending = defer_stop;
+    key_down = resume_writer = received_releases = false;
     CHECK(pthread_create(&stream.reader, NULL, record_keys, &pair[1]) == 0);
     CHECK(pthread_create(&stream.writer, NULL, write_controls, &stream) == 0);
     CHECK(sheprdr_moonlight_key(&stream, 16, true, 0));
     while (!key_down) nanosleep(&delay, NULL);
-    // A pending paste must not reach the guest after disconnect starts.
     CHECK(sheprdr_moonlight_text(&stream, "stale", 5));
+    CHECK(sheprdr_moonlight_key(&stream, 65, true, 0));
     CHECK(sheprdr_moonlight_key(&stream, 16, false, 0));
+    CHECK(sheprdr_moonlight_button(&stream, 1, false));
+    if (capture_pending) {
+        // Swift disconnects while a screenshot still owns the native handle.
+        sheprdr_moonlight_begin_stop(&stream);
+        CHECK(sheprdr_moonlight_status(&stream).phase == SHEPRDR_MOONLIGHT_STOPPED);
+        CHECK(!sheprdr_moonlight_text(&stream, "late", 4));
+        resume_writer = true;
+        while (!received_releases) nanosleep(&delay, NULL);
+    }
     sheprdr_moonlight_stop(&stream);
-    CHECK(key_up);
+    CHECK(received_releases);
     CHECK(pthread_cond_destroy(&stream.pending) == 0);
     CHECK(pthread_mutex_destroy(&stream.lock) == 0);
 }
 
 int main(void) {
-    release_before_disconnect();
+    release_before_disconnect(false);
+    release_before_disconnect(true);
     int pair[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     SheprdrMoonlightSession stream = {

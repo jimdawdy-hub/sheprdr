@@ -285,6 +285,8 @@ final class MoonlightDesktopSession: NativeDesktopSession {
     }
 
     func disconnect() {
+        // A screenshot can retain the handle after disconnect returns.
+        if let handle { sheprdr_moonlight_begin_stop(handle.pointer) }
         setAudioEnabled(false)
         video.cancelCapture()
         handle = nil
