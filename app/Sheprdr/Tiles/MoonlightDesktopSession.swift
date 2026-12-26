@@ -3,6 +3,13 @@ import CSheprdrMoonlight
 import CoreMedia
 import Foundation
 
+extension SheprdrMoonlightStatus {
+    var frameRevision: UInt64 { frame_revision }
+    var lastDamageTime: TimeInterval? {
+        last_damage_ns == 0 ? nil : TimeInterval(last_damage_ns) / 1_000_000_000
+    }
+}
+
 @MainActor
 final class MoonlightDesktopSession: NativeDesktopSession {
     private struct Release: @unchecked Sendable { let pointer: OpaquePointer }
@@ -56,9 +63,15 @@ final class MoonlightDesktopSession: NativeDesktopSession {
         handle = Handle(pointer)
     }
 
+    private var streamStatus: SheprdrMoonlightStatus? {
+        handle.map { sheprdr_moonlight_status($0.pointer) }
+    }
+
+    var frameRevision: UInt64 { streamStatus?.frameRevision ?? 0 }
+    var lastDamageTime: TimeInterval? { streamStatus?.lastDamageTime }
+
     var status: NativeDesktopStatus {
-        guard let pointer = handle?.pointer else { return .disconnected }
-        let status = sheprdr_moonlight_status(pointer)
+        guard let status = streamStatus else { return .disconnected }
         switch status.phase {
         case SHEPRDR_MOONLIGHT_CONNECTING: return .connecting
         case SHEPRDR_MOONLIGHT_READY: return .ready
@@ -68,8 +81,7 @@ final class MoonlightDesktopSession: NativeDesktopSession {
     }
 
     var allowsAutomaticReconnect: Bool {
-        guard let pointer = handle?.pointer else { return false }
-        return Self.isTransient(sheprdr_moonlight_status(pointer))
+        streamStatus.map(Self.isTransient) ?? false
     }
 
     static func isTransient(_ status: SheprdrMoonlightStatus) -> Bool {
