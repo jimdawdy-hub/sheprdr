@@ -192,7 +192,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func applySettings(_ updated: WorkspaceConfig) {
         clearInput()
-        let changedMesh = updated.cotal.executable != config.cotal.executable || updated.cotal.space != config.cotal.space
+        let changedMesh = updated.cotal.enabled != config.cotal.enabled ||
+            updated.cotal.executable != config.cotal.executable || updated.cotal.space != config.cotal.space
         config = updated
         if let zoom = NativeKeyboard.shortcut(from: updated.window.zoomHotkey),
            let mac = NativeKeyboard.shortcut(from: updated.window.macHotkey) {
@@ -200,6 +201,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if changedMesh {
             watch?.stop()
+            watch = nil
             rosterStream = CotalRosterStream(space: updated.cotal.space)
             startRoster()
         }
@@ -676,6 +678,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func startRoster() {
+        guard config.cotal.enabled else { return }
         let observer = CotalWatch(executable: config.cotal.executable, space: config.cotal.space, onOutput: { [weak self] bytes in
             guard let self else { return }
             let previous = rosterStream.roster

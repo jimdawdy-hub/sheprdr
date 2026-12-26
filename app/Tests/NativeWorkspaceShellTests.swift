@@ -95,13 +95,14 @@ struct NativeWorkspaceShellTests {
             #expect(received == [target])
         }
     }
-    private func withWorkspace(_ run: @MainActor (NSWindow) async throws -> Void) async throws {
+    private func withWorkspace(observer: String = "/usr/bin/false",
+                               _ run: @MainActor (NSWindow) async throws -> Void) async throws {
         let app = NSApplication.shared
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("config.example.toml")
         let text = try String(contentsOf: source, encoding: .utf8).components(separatedBy: "\n")
             .filter { !$0.hasPrefix("ssh_target =") }.joined(separator: "\n")
-            .replacingOccurrences(of: "~/.local/bin/cotal", with: "/usr/bin/false")
+            .replacingOccurrences(of: "~/.local/bin/cotal", with: observer)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -115,7 +116,7 @@ struct NativeWorkspaceShellTests {
         shell.applicationDidFinishLaunching(notification)
         #expect(!WorkspaceFirstUse.shouldOpenSetup(at: file.resolvingSymlinksInPath(), hasGuests: false, defaults: defaults))
         defer { shell.applicationWillTerminate(notification) }
-        let window = try #require(app.windows.first { $0.title == "Sheprdr" })
+        let window = try #require(app.windows.first { $0.delegate === shell && $0.title == "Sheprdr" })
         defer { window.orderOut(nil) }
         try await run(window)
     }
@@ -124,6 +125,48 @@ struct NativeWorkspaceShellTests {
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
         guard let root = window.contentView else { return [] }
         return descendants(root).compactMap { $0 as? NSButton }.filter { $0.title == title }
+    }
+
+    @Test func watchFollowsTheIntegrationsToggleWithoutRelaunching() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let exe = directory.appendingPathComponent("test-observer")
+        let log = exe.appendingPathExtension("pid")
+        try "#!/bin/sh\necho $$ >> \"$0.pid\"\nexec /bin/sleep 20\n".write(to: exe, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: exe.path)
+        try await withWorkspace(observer: exe.path) { window in
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(!FileManager.default.fileExists(atPath: log.path))
+            let settings = try #require(buttons("Settings", in: window).first)
+            settings.performClick(nil)
+            let setup = try #require(NSApp.windows.first { $0.title == "VM Setup" && $0.isVisible })
+            defer { setup.close() }
+            @MainActor func find<T: NSView>(_ type: T.Type, _ view: NSView, _ id: String? = nil) -> T? {
+                if let control = view as? T, id == nil || control.identifier?.rawValue == id { return control }
+                return view.subviews.compactMap { find(type, $0, id) }.first
+            }
+            let content = try #require(setup.contentView)
+            let tabs = try #require(find(NSSegmentedControl.self, content))
+            tabs.selectedSegment = 2
+            tabs.sendAction(tabs.action, to: tabs.target)
+            let pane = try #require(setup.contentView)
+            let toggle = try #require(find(NSButton.self, pane, "cotal.enabled"))
+            let save = try #require(find(NSButton.self, pane, "cotal.save"))
+            toggle.performClick(nil)
+            save.performClick(nil)
+            for _ in 0..<100 where !FileManager.default.fileExists(atPath: log.path) {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let pids = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").compactMap { Int32($0) }
+            #expect(pids.count == 1)
+            let pid = try #require(pids.last)
+            #expect(kill(pid, 0) == 0)
+            toggle.performClick(nil)
+            save.performClick(nil)
+            for _ in 0..<100 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(kill(pid, 0) == -1 && errno == ESRCH)
+        }
     }
 
     @Test func rejectedRDPLoginOffersFreshSignIn() async throws {
