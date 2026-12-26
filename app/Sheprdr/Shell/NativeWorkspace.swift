@@ -26,6 +26,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self?.applySettings(config)
     }
     private var router: NativeInputRouter
+    private lazy var palette = CommandPalette()
     private var cards: [NativeTileCard] = []
     private var sessions: [String: any NativeDesktopSession] = [:]
     private var connecting: [String: Task<Void, Never>] = [:]
@@ -299,6 +300,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func changeLayout(_ sender: AnyObject) {
         let index = (sender as? NSMenuItem)?.tag ?? layoutControl.selectedSegment
+        changeLayout(index: index)
+    }
+
+    private func changeLayout(index: Int) {
         guard GuestGridLayout.Mode.allCases.indices.contains(index) else { return }
         layoutMode = GuestGridLayout.Mode.allCases[index]
         layoutControl.selectedSegment = index
@@ -465,6 +470,47 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let selected, let other = detached[selected] { other.zoom(nil); return }
         zoomed = zoomed == nil ? selected ?? cards.first(where: { !removed.contains($0.tile.id) })?.tile.id : nil
         layoutGrid()
+    }
+
+    @objc private func showPalette() {
+        guard let owner = selected.flatMap({ detached[$0] }) ?? window else { return }
+        let original = router.target
+        clearInput()
+        palette.show(commands: paletteCommands(), relativeTo: owner) { [weak self] _ in
+            guard let self, let original, sessions[original.id]?.target == original else { return }
+            select(original.id)
+        }
+    }
+
+    private func paletteCommands() -> [PaletteCommand] {
+        var commands: [PaletteCommand] = []
+        func add(_ title: String, _ detail: String, _ run: @escaping @MainActor (NativeWorkspace) -> Void) {
+            commands.append(PaletteCommand(title: title, detail: detail) { [weak self] in
+                if let self { run(self) }
+            })
+        }
+        for card in cards {
+            let tile = card.tile
+            add(tile.label, tile.host ?? tile.id) { $0.selectCard(card.primary) }
+        }
+        for (index, mode) in GuestGridLayout.Mode.allCases.enumerated() {
+            add(mode.rawValue, "Layout") { $0.changeLayout(index: index) }
+        }
+        add("Zoom", "Layout") { $0.toggleZoom() }
+        add("Pop Out / Snap Back", "Layout") { $0.popOutSelection() }
+        add("Reconnect All", "Desktops") { $0.reconnectAll() }
+        add("Disconnect All", "Desktops") { $0.disconnectAll() }
+        add("Open Settings", "⌘,") { $0.showSettings() }
+        return commands
+    }
+
+    private func disconnectAll() {
+        for id in Array(sessions.keys) { disconnect(id) }
+    }
+
+    private func reconnectAll() {
+        disconnectAll()
+        for card in cards where !removed.contains(card.tile.id) { connectCard(card.primary) }
     }
 
     @objc private func showSettings() {
@@ -966,6 +1012,7 @@ extension NativeWorkspace {
             edit.addItem(withTitle: label, action: Selector(action), keyEquivalent: key)
         }
         let view = submenu("View")
+        view.addItem(withTitle: "Command Palette…", action: #selector(showPalette), keyEquivalent: "k").target = self
         for (index, mode) in GuestGridLayout.Mode.allCases.enumerated() {
             let item = view.addItem(withTitle: mode.rawValue, action: #selector(changeLayout(_:)), keyEquivalent: "")
             item.tag = index

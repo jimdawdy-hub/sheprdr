@@ -1,0 +1,120 @@
+#if canImport(CSheprdrRDP)
+import AppKit
+import Testing
+@testable import SheprdrCompanion
+
+extension NativeWorkspaceShellTests {
+    private func palette(in menu: NSMenu) throws -> CommandPalette {
+        let item = try #require(menu.item(withTitle: "Command Palette…"))
+        #expect(item.keyEquivalent == "k" && item.keyEquivalentModifierMask == .command)
+        menu.performActionForItem(at: menu.index(of: item))
+        return try #require(NSApp.windows.compactMap { $0 as? CommandPalette }.first { $0.isVisible })
+    }
+
+    private func runCommand(_ command: String, from menu: NSMenu) throws {
+        let panel = try palette(in: menu)
+        let editor = try #require(panel.firstResponder as? NSTextView)
+        editor.string = command
+        editor.didChangeText()
+        let enter = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        panel.sendEvent(enter)
+        #expect(!panel.isVisible)
+        panel.close()
+    }
+
+    @Test func paletteReleasesHeldKeysAndRestoresOnlyTheSameGuestOnCancel() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let session = try attachReady(cards[0], to: window)
+            cards[0].focusButton.performClick(nil)
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "a",
+                charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+            #expect(shell.keyboard(event))
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let panel = try palette(in: menu)
+            #expect(session.keys == ["0:down", "0:up"])
+            #expect(root.focusedGuest?() == nil)
+            panel.close()
+            #expect(root.focusedGuest?() == session.target)
+            let second = try palette(in: menu)
+            try attachReady(cards[0], to: window, generation: 2)
+            second.close()
+            #expect(root.focusedGuest?() == nil)
+        }
+    }
+
+    @Test func paletteFindsHostsAndRunsWorkspaceCommands() async throws {
+        try await withWorkspace { window in
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let first = try attachReady(cards[0], to: window)
+            let second = try attachReady(cards[1], to: window)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let panel = try palette(in: menu)
+            let content = try #require(panel.contentView)
+            let scroll = try #require(content.subviews.compactMap { $0 as? NSScrollView }.first)
+            let table = try #require(scroll.documentView as? NSTableView)
+            let titles = (0..<table.numberOfRows).compactMap {
+                table.view(atColumn: 0, row: $0, makeIfNecessary: true)?.subviews.compactMap { $0 as? NSTextField }.first?.stringValue
+            }
+            panel.close()
+            for name in cards.map(\.tile.label) + ["Grid", "Hero + Filmstrip", "2-Up Split", "Zoom", "Open Settings",
+                                                   "Reconnect All", "Disconnect All", "Pop Out / Snap Back"] {
+                #expect(titles.contains(name))
+            }
+            #expect(!titles.contains { $0.contains("Cotal") || $0.contains("codex") })
+            try runCommand("Kbnt104", from: menu)
+            #expect(root.focusedGuest?() == second.target)
+            try runCommand("Hero", from: menu)
+            #expect(cards[0].isThumbnail && !cards[1].isThumbnail)
+            #expect(root.focusedGuest?() == second.target)
+            try runCommand("Zoom", from: menu)
+            #expect(cards[0].window == nil && cards[1].window === window)
+            try runCommand("Split", from: menu)
+            #expect(cards[0].window === window && cards[1].window === window && cards[2].window == nil)
+            try runCommand("Grid", from: menu)
+            #expect(cards.allSatisfy { $0.superview === grid.documentView })
+            try runCommand("Pop Out", from: menu)
+            let detached = try #require(cards[1].window)
+            #expect(detached !== window)
+            if detached !== window {
+                defer { detached.close() }
+                detached.setFrameOrigin(NSPoint(x: 20, y: 40))
+                let floating = try palette(in: menu)
+                #expect(abs(floating.frame.midX - detached.frame.midX) < 2)
+                floating.close()
+                try runCommand("Snap Back", from: menu)
+                #expect(cards[1].window === window)
+            }
+            try runCommand("Disconnect All", from: menu)
+            #expect(first.disconnected && second.disconnected)
+            #expect(root.focusedGuest?() == nil)
+            cards[2].removeButton.performClick(nil)
+            try #require(cards.prefix(2).allSatisfy { $0.tile.kind == .rdp && $0.tile.username == nil })
+            let active = try attachReady(cards[0], to: window)
+            var signIns = 0
+            let cancel = Timer(timeInterval: 0.15, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    if NSApp.modalWindow != nil { signIns += 1 }
+                    NSApp.abortModal()
+                }
+            }
+            RunLoop.main.add(cancel, forMode: .modalPanel)
+            defer { cancel.invalidate() }
+            let updated = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            try runCommand("Reconnect All", from: updated)
+            #expect(active.disconnected && signIns == 2)
+            try runCommand("Open Settings", from: menu)
+            let settings = try #require(NSApp.windows.first { $0.title == "VM Setup" && $0.isVisible })
+            settings.close()
+        }
+    }
+}
+#endif
