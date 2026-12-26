@@ -33,6 +33,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var selected: String?
     private var zoomed: String?
     private var splitPins: [String] = []
+    private var splitPair: [String] = []
     private var generation: UInt64 = 0
     private var window: NSWindow?
     private var detached: [String: NSWindow] = [:]
@@ -422,9 +423,18 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let active = visible.remove(at: index)
             visible.insert(active, at: 0)
         }
-        if layoutMode == .split {
-            let pinned = splitPins.compactMap { id in visible.first { $0.tile.id == id } }
-            visible = Array((pinned + visible.filter { !splitPins.contains($0.tile.id) }).prefix(2))
+        if layoutMode != .split {
+            splitPair.removeAll()
+        } else if zoomed == nil {
+            let keepPair = selected.map(splitPair.contains) ?? true
+            let priority = splitPins + (keepPair ? splitPair : [])
+            for id in priority.reversed() {
+                guard let index = visible.firstIndex(where: { $0.tile.id == id }) else { continue }
+                let pane = visible.remove(at: index)
+                visible.insert(pane, at: 0)
+            }
+            visible = Array(visible.prefix(2))
+            splitPair = visible.map(\.tile.id)
         }
         grid.show(visible, mode: layoutMode)
         if let target = router.target, card(target.id)?.window == nil { clearInput() }

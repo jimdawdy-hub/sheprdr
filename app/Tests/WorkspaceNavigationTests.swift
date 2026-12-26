@@ -30,5 +30,36 @@ extension NativeWorkspaceShellTests {
             #expect(!last.selected)
         }
     }
+
+    @Test func clickingAnUnpinnedSplitDoesNotSwapOrEvictTheOtherPane() async throws {
+        try await withWorkspace { window in
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let sessions = try cards.map { try attachReady($0, to: window) }
+            let sidebar = try #require(root.subviews.compactMap { $0 as? WorkspaceSidebar }.first)
+            for _ in 0..<100 where sidebar.states.count < 3 { try await Task.sleep(for: .milliseconds(20)) }
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 3"))
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "2-Up Split"))
+            root.layoutSubtreeIfNeeded()
+            grid.layoutSubtreeIfNeeded()
+            let left = cards[2].frame
+            let right = cards[0].frame
+            try #require(left.minX == 0 && right.minX > 0)
+            let click = GuestPointerEvent.button(.left, down: true, at: GuestPixel(x: 2, y: 2))
+            cards[0].video?.onPointer?(click)
+            grid.layoutSubtreeIfNeeded()
+            #expect(root.focusedGuest?() == sessions[0].target)
+            #expect(cards[2].window === window && cards[2].frame == left)
+            #expect(cards[0].frame == right && cards[1].window == nil)
+            #expect(sessions[0].pointers == [click])
+            #expect(sessions[1].pointers.isEmpty && sessions[2].pointers.isEmpty)
+            sessions[1].status = .disconnected
+            for _ in 0..<100 where sidebar.states.count == 3 { try await Task.sleep(for: .milliseconds(20)) }
+            grid.layoutSubtreeIfNeeded()
+            #expect(cards[2].frame == left && cards[0].frame == right)
+        }
+    }
 }
 #endif
