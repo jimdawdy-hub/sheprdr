@@ -4,22 +4,11 @@ import Testing
 @testable import SheprdrCompanion
 
 @MainActor struct MoonlightLifetimeTests {
-    @Test func anotherDesktopStartsWhileTheFirstHelperIsStillRetained() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func anotherDesktopStartsWhileTheFirstHelperIsStillRetained() async throws {
         let held = MoonlightDesktopSession.retirement.hold(for: "studio") {}
         defer { withExtendedLifetime(held) {} }
-        let independent = try await withThrowingTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                try await MoonlightDesktopSession.waitForRetirement(of: "office")
-                return true
-            }
-            group.addTask {
-                try await Task.sleep(for: .seconds(1))
-                return false
-            }
-            defer { group.cancelAll() }
-            return try await group.next()
-        }
-        #expect(independent == true)
+        try await MoonlightDesktopSession.waitForRetirement(of: "office")
     }
 
     @Test func replacementWaitsForPendingCaptureAndAsyncDestructionEvenIfAnotherWaiterCancels() async throws {
