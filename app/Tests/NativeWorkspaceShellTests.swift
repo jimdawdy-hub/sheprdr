@@ -169,6 +169,34 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func companionOmitsTheMeshAndDoesNotRunALegacyExecutable() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let observer = directory.appendingPathComponent("observer")
+        try "#!/bin/sh\ntouch \"$0.ran\"\n".write(to: observer, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: observer.path)
+        let source = WorkspaceSettingsStore.starter.replacingOccurrences(of: "enabled = false", with: "")
+            .replacingOccurrences(of: "~/.local/bin/cotal", with: observer.path)
+        let config = try WorkspaceConfig.load(Data(source.utf8))
+        let app = NSApplication.shared
+        let original = app.mainMenu
+        let shell = TrialShell(windowTitle: "Companion test", prompt: "Pick a host", actions: [("Mac", .macAnchor)],
+                               workspace: config)
+        let launch = Notification(name: NSApplication.didFinishLaunchingNotification)
+        shell.applicationDidFinishLaunching(launch)
+        defer { shell.applicationWillTerminate(launch); app.mainMenu = original }
+        let win = try #require(app.windows.first { $0.title == "Companion test" })
+        defer { win.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(250))
+        @MainActor func labels(_ view: NSView) -> [String] {
+            [(view as? NSTextField)?.stringValue ?? ""] + view.subviews.flatMap(labels)
+        }
+        #expect(!FileManager.default.fileExists(atPath: observer.path + ".ran"))
+        let content = try #require(win.contentView)
+        #expect(!labels(content).contains { $0.contains("Cotal") })
+    }
+
     @Test func rejectedRDPLoginOffersFreshSignIn() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView)
