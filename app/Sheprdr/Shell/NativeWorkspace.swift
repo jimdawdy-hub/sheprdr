@@ -870,12 +870,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         do {
-            let text = try GuestPasteText(NSPasteboard.general.string(forType: .string), limit: config.clipboard.maxBytes)
+            let paste = try rdpClipboard.preparePaste(to: session, terminal: terminal, limit: config.clipboard.maxBytes)
             card.showPasteError(nil)
             pendingPaste = Task {
                 do {
-                    try Task.checkCancellation()
-                    try await session.paste(text, terminal: terminal)
+                    try await paste()
                     if !Task.isCancelled { card.showPasteError(nil) }
                 } catch {
                     if !Task.isCancelled { card.showPasteError(error.localizedDescription) }

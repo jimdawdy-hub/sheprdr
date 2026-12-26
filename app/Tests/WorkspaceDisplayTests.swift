@@ -141,5 +141,39 @@ extension NativeWorkspaceShellTests {
             #expect(!peers[0].active)
         }
     }
+
+    @Test func editPasteReadsOnlyTheInjectedWorkspacePasteboard() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let board = shell.pasteboard
+            try #require(board.name != NSPasteboard.Name.general)
+            let peers = try cards.prefix(2).map { card in
+                try attachReady(card, to: window)
+                let peer = RDPClipboardTests.Peer(card.tile.id)
+                shell.attach(peer, profile: card.tile)
+                return peer
+            }
+            cards[1].focusButton.performClick(nil)
+            board.clearContents()
+            board.setString("private fixture", forType: .string)
+            root.paste(nil)
+            for _ in 0..<60 where peers[1].pasted.isEmpty { try await Task.sleep(for: .milliseconds(15)) }
+            if case let .text(value) = peers[1].pasted.first {
+                #expect(value.text == "private fixture")
+            } else { Issue.record("Expected text from the private pasteboard") }
+            peers[1].pasted.removeAll()
+            let image = try #require(cards[1].video?.nativeScreenshot())
+            let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+            board.clearContents()
+            board.setData(png, forType: .png)
+            root.paste(nil)
+            for _ in 0..<60 where peers[1].pasted.isEmpty { try await Task.sleep(for: .milliseconds(15)) }
+            if case .image = peers[1].pasted.first {} else { Issue.record("RDP image paste missing") }
+            #expect(peers[0].pasted.isEmpty)
+        }
+    }
 }
 #endif
