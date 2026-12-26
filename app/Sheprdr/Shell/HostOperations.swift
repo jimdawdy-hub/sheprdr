@@ -1,6 +1,16 @@
+import Darwin
 import Foundation
 
-struct HostOperations {
+enum HostOperationError: String, LocalizedError {
+    case invalidMAC = "Enter a valid Wake-on-LAN MAC address."
+    case wakeFailed = "Couldn’t broadcast the wake packet. Check the local network."
+
+    var errorDescription: String? { rawValue }
+}
+
+struct HostOperations: Sendable {
+    var sendWake: @Sendable (Data) throws -> Void = { try broadcast($0) }
+
     static func isUploadDirectory(_ value: String) -> Bool {
         guard value.utf8.count < 4096,
               value.range(of: #"\A~?/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+/?\z"#,
@@ -17,5 +27,35 @@ struct HostOperations {
         let bytes = parts.compactMap { UInt8($0, radix: 16) }
         guard bytes.count == 6, bytes[0] & 1 == 0, bytes.contains(where: { $0 != 0 }) else { return nil }
         return bytes
+    }
+
+    func wake(mac: String) async throws {
+        try Task.checkCancellation()
+        guard let bytes = Self.macBytes(mac) else { throw HostOperationError.invalidMAC }
+        var packet = Data(repeating: 0xff, count: 6)
+        for _ in 0..<16 { packet.append(contentsOf: bytes) }
+        try sendWake(packet)
+    }
+
+    private static func broadcast(_ packet: Data) throws {
+        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0 else { throw HostOperationError.wakeFailed }
+        defer { close(fd) }
+        var enable: Int32 = 1
+        guard setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &enable, socklen_t(MemoryLayout.size(ofValue: enable))) == 0
+        else { throw HostOperationError.wakeFailed }
+        var destination = sockaddr_in()
+        destination.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        destination.sin_family = sa_family_t(AF_INET)
+        destination.sin_port = UInt16(9).bigEndian
+        destination.sin_addr.s_addr = INADDR_BROADCAST
+        let sent = withUnsafePointer(to: &destination) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
+                packet.withUnsafeBytes { bytes in
+                    sendto(fd, bytes.baseAddress, bytes.count, MSG_DONTWAIT, address, socklen_t(address.pointee.sa_len))
+                }
+            }
+        }
+        guard sent == packet.count else { throw HostOperationError.wakeFailed }
     }
 }
