@@ -318,8 +318,11 @@ static void *stream_worker(void *context) {
     const SheprdrMoonlightStatus final = stream->status;
     pthread_mutex_unlock(&stream->lock);
     if (stream->channel) {
-        ml_send(*stream->channel, (MlHeader){ML_STATUS, sizeof(final)}, &final);
-        shutdown(*stream->channel, SHUT_RDWR);
+        // The app's input writer can be ahead of its status reader. Keep
+        // consuming input until the reader observes the real host result,
+        // otherwise EPIPE can turn a permanent rejection into a retry.
+        bool delivered = ml_send(*stream->channel, (MlHeader){ML_STATUS, sizeof(final)}, &final);
+        shutdown(*stream->channel, delivered ? SHUT_WR : SHUT_RDWR);
     }
     if (result == 0) LiStopConnection();
 
@@ -561,7 +564,14 @@ int ml_serve(int fd, unsigned teardown_seconds) {
     OPENSSL_cleanse(&start, sizeof(start));
     if (!stream) return 1;
 
-    while (ml_read_header(fd, &header) && handle_control(fd, stream, header)) {}
+    while (ml_read_header(fd, &header)) {
+        if (handle_control(fd, stream, header)) continue;
+        pthread_mutex_lock(&stream->lock);
+        bool ending = stream->terminated || stream->status.phase == SHEPRDR_MOONLIGHT_FAILED ||
+                      stream->status.phase == SHEPRDR_MOONLIGHT_STOPPED;
+        pthread_mutex_unlock(&stream->lock);
+        if (!ending) break;
+    }
     shutdown(fd, SHUT_RDWR);
     // The app can exit before its background reaper runs. A stalled native
     // join must not leave an orphan when EOF is all we have left.

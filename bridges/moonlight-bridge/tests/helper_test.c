@@ -14,6 +14,7 @@
 } while (0)
 
 extern _Atomic unsigned int fixture_events;
+extern void fixture_terminate(int code);
 
 static void expect_silent_marker(int fd, uint64_t revision, bool hidden) {
     CHECK(ml_send(fd, (MlHeader){ML_KEY, 0, 0x77ff, 0x100}, NULL));
@@ -34,7 +35,7 @@ static void *serve(void *argument) {
     return NULL;
 }
 
-int main(void) {
+static void exercise_helper(bool host_ends) {
     int pair[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     pthread_t helper;
@@ -56,6 +57,23 @@ int main(void) {
     CHECK(header.value == (uint32_t)getpid() && header.flags == 1 && header.size == 4);
     uint8_t payload[4];
     CHECK(ml_read_body(fd, payload, sizeof(payload)) && payload[3] == 0x65);
+    if (host_ends) {
+        fixture_terminate(-103);
+        CHECK(ml_read_header(fd, &header) && header.kind == ML_STATUS);
+        CHECK(ml_read_body(fd, &status, header.size));
+        CHECK(status.phase == SHEPRDR_MOONLIGHT_FAILED && status.error_code == -103);
+        CHECK(!ml_read_header(fd, &header));
+        // An input already dequeued by the writer must not see EPIPE before
+        // the reader commits the host's non-retryable termination reason.
+        for (int i = 0; i < 256; i++) {
+            CHECK(ml_send(fd, (MlHeader){ML_KEY, 0, 123, 0x104}, NULL));
+        }
+        shutdown(fd, SHUT_WR);
+        CHECK(pthread_join(helper, NULL) == 0);
+        CHECK(fixture_events == 0);
+        close(fd);
+        return;
+    }
     CHECK(ml_send(fd, (MlHeader){ML_KEY, 0, 123, 0x104}, NULL));
     CHECK(ml_send(fd, (MlHeader){ML_TEXT, 5}, "paste"));
     CHECK(ml_send(fd, (MlHeader){ML_POINTER, 0, 27, 14}, NULL));
@@ -73,5 +91,10 @@ int main(void) {
     CHECK(pthread_join(helper, NULL) == 0);
     CHECK(fixture_events == 127);
     close(fd);
+}
+
+int main(void) {
+    exercise_helper(true);
+    exercise_helper(false);
     return 0;
 }

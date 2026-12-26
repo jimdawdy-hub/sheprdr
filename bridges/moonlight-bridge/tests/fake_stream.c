@@ -20,6 +20,8 @@ static AUDIO_RENDERER_CALLBACKS renderer;
 static pthread_t pulse;
 static bool started_pulse;
 
+void fixture_terminate(int code) { connection_terminated(code); }
+
 static void *audio_pulse(void *ignored) {
     (void)ignored;
     if (renderer.decodeAndPlaySample) {
