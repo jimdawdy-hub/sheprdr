@@ -596,9 +596,6 @@ extension NativeWorkspaceShellTests {
 
     @Test func watchFromMenuAndPaletteFiresOnceAndOpensOnlyTheSameConnection() async throws {
         let app = NSApplication.shared
-        let policy = app.activationPolicy()
-        try #require(app.setActivationPolicy(.regular))
-        defer { app.setActivationPolicy(policy) }
         var tick: TimeInterval = 1000
         let center = WatchdogCenter()
         try await withWorkspace(prepare: { shell in

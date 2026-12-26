@@ -136,6 +136,8 @@ struct NativeWorkspaceShellTests {
                        prepare: (NativeWorkspace) -> Void = { _ in },
                        _ run: @MainActor (NSWindow) async throws -> Void) async throws {
         let app = NSApplication.shared
+        // Match the app for this test process. Switching back to prohibited queues a hide for the next modal.
+        if app.activationPolicy() != .regular { try #require(app.setActivationPolicy(.regular)) }
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("config.example.toml")
         let text = try String(contentsOf: source, encoding: .utf8).components(separatedBy: "\n")
