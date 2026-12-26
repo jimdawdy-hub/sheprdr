@@ -63,6 +63,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var rdpClipboard = RDPClipboardController(pasteboard: pasteboard)
     private var nextClipboardPoll: TimeInterval = 0
     private var pendingPaste: Task<Void, Never>?
+    private var screenshot: Task<Void, Never>?
 
     init(store: WorkspaceSettingsStore, defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general) throws {
         self.pasteboard = pasteboard
@@ -531,11 +532,15 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func copyScreenshot(_ id: String) {
         guard let card = card(id), let view = card.video,
               let session = sessions[id], session.status == .ready else { return }
-        Task { [weak self, pasteboard] in
+        screenshot?.cancel()
+        let change = pasteboard.changeCount
+        screenshot = Task { [weak self, pasteboard] in
+            guard !Task.isCancelled, pasteboard.changeCount == change else { return }
             let copied = await DesktopScreenshot.copy(session, from: view, to: pasteboard) {
                 self?.sessions[id] === session
             }
-            if copied { card.showToast("Screenshot copied") }
+            guard !Task.isCancelled, self?.sessions[id] === session else { return }
+            card.showToast(copied ? "Screenshot copied" : "Screenshot unavailable")
         }
     }
 

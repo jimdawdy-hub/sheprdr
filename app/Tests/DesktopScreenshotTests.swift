@@ -5,7 +5,7 @@ import Testing
 @testable import SheprdrCompanion
 
 @MainActor struct DesktopScreenshotTests {
-    @MainActor private class Session: NativeDesktopSession {
+    @MainActor class Session: NativeDesktopSession {
         var target: DesktopInputTarget
         var status = NativeDesktopStatus.ready
         var frame: CGImage?
@@ -20,11 +20,11 @@ import Testing
         func disconnect() { status = .disconnected }
     }
 
-    private final class RDP: Session, DesktopScreenshot.Framebuffer {
+    final class RDP: Session, DesktopScreenshot.Framebuffer {
         func nativeScreenshot() -> CGImage? { frame }
     }
 
-    private final class Stream: Session, DesktopScreenshot.Keyframe {
+    final class Stream: Session, DesktopScreenshot.Keyframe {
         var requests = 0
         var duringCapture: (() -> Void)?
         init() { super.init(.moonlight) }

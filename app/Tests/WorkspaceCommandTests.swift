@@ -549,5 +549,48 @@ extension NativeWorkspaceShellTests {
             #expect(board.string(forType: .string) == "newer")
         }
     }
+
+    @Test func screenshotOnlyPublishesTheLatestRequestAndNeverOverwritesANewerCopy() async throws {
+        var ranAfterShutdown = false
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let board = shell.pasteboard
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let active = try attachReady(cards[0], to: window)
+            let menu = try #require(cards[0].makeMenu?())
+            let copy = try #require(menu.item(withTitle: "Copy Screenshot"))
+            @MainActor func take() { menu.performActionForItem(at: menu.index(of: copy)) }
+            take()
+            board.clearContents()
+            board.setString("new item", forType: .string)
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(board.string(forType: .string) == "new item")
+            let empty = DesktopScreenshotTests.RDP()
+            empty.target = active.target
+            shell.attach(empty, profile: cards[0].tile)
+            take()
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(cards[0].status.stringValue == "Screenshot unavailable")
+            let stream = DesktopScreenshotTests.Stream()
+            stream.target = .init(id: cards[2].tile.id, generation: 4, transport: .moonlight)
+            shell.attach(stream, profile: cards[2].tile)
+            let second = try #require(cards[2].makeMenu?())
+            let item = try #require(second.item(withTitle: "Copy Screenshot"))
+            var cancelled = false
+            stream.duringCapture = {
+                take()
+                cancelled = Task.isCancelled
+            }
+            second.performActionForItem(at: second.index(of: item))
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(stream.requests == 1 && cancelled)
+            stream.duringCapture = { ranAfterShutdown = true }
+            second.performActionForItem(at: second.index(of: item))
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(!ranAfterShutdown)
+    }
 }
 #endif
