@@ -1008,6 +1008,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func pasteToGuest(_ target: DesktopInputTarget, terminal: Bool) {
         guard target == router.target else { return }
+        guard broadcastIsCurrent else { clearInput(); return }
         guard pendingPastes.isEmpty else {
             card(target.id)?.showPasteError("A paste is already in progress.")
             return

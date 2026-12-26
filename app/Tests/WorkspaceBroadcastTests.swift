@@ -218,5 +218,28 @@ extension NativeWorkspaceShellTests {
             }
         }
     }
+
+    @Test func broadcastEditPasteRejectsAStaleRecipientBeforeTheNextFrameTick() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let cards = try broadcastCards(window)
+            let peers = try cards.prefix(2).map { card in
+                try attachReady(card, to: window)
+                let peer = RDPClipboardTests.Peer(card.tile.id)
+                shell.attach(peer, profile: card.tile)
+                return peer
+            }
+            try await chooseBroadcast(Array(cards.prefix(2)), in: window)
+            let banner = try #require(buttons(Self.broadcastWarning, in: window).first)
+            shell.pasteboard.clearContents()
+            shell.pasteboard.setString("must stay local", forType: .string)
+            peers[1].status = .disconnected
+            root.paste(nil)
+            #expect(banner.isHidden && root.focusedGuest?() == nil)
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(peers.allSatisfy { $0.pasted.isEmpty })
+        }
+    }
 }
 #endif
