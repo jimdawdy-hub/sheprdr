@@ -133,10 +133,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sidebar.onInspectMesh = { [weak self] in self?.mesh.inspect(relativeTo: $0) }
         sidebar.onHost = { [weak self] id in
             guard let self, let card = card(id) else { return }
-            if sessions[id] == nil && connecting[id] == nil {
-                if offlineCollapsed { toggleOffline() }
-                connectCard(card.primary)
-            } else { select(id) }
+            select(id)
+            if sessions[id] == nil && connecting[id] == nil { connectCard(card.primary) }
         }
         sidebar.onOpenWorkspace = { [weak self] in self?.openWorkspace($0) }
         sidebar.onSaveWorkspace = { [weak self] in self?.saveWorkspace() }
