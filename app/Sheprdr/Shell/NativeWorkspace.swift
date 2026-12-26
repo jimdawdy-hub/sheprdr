@@ -238,11 +238,22 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard GuestGridLayout.Mode.allCases.indices.contains(index) else { return }
         layoutMode = GuestGridLayout.Mode.allCases[index]
         layoutControl.selectedSegment = index
+        zoomed = nil
         layoutGrid()
+    }
+
+    @objc private func focusNumber(_ item: NSMenuItem) {
+        let visible = cards.filter { !removed.contains($0.tile.id) }
+        guard visible.indices.contains(item.tag) else { return }
+        select(visible[item.tag].tile.id)
     }
 
     private func layoutGrid() {
         var visible = cards.filter { !removed.contains($0.tile.id) && (zoomed == nil || $0.tile.id == zoomed) }
+        if layoutMode != .grid, let index = visible.firstIndex(where: { $0.tile.id == selected }) {
+            let active = visible.remove(at: index)
+            visible.insert(active, at: 0)
+        }
         if layoutMode == .split { visible = Array(visible.prefix(2)) }
         grid.show(visible, mode: layoutMode)
         empty.stringValue = cards.isEmpty ? "Add a VM to open a desktop." : "Use Add Back to restore a desktop."
@@ -436,7 +447,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func select(_ id: String) {
         guard let card = card(id) else { return }
         selected = id
-        if let zoomed, zoomed != id { self.zoomed = id; layoutGrid() }
+        if zoomed != nil { zoomed = id }
+        if layoutMode != .grid || zoomed != nil { layoutGrid() }
         let session = sessions[id]
         let target = session.flatMap { $0.status == .ready && card.video?.hasFrame == true ? $0.target : nil }
         let changed = router.target != target
@@ -763,6 +775,13 @@ extension NativeWorkspace {
         for (index, mode) in GuestGridLayout.Mode.allCases.enumerated() {
             let item = view.addItem(withTitle: mode.rawValue, action: #selector(changeLayout(_:)), keyEquivalent: "")
             item.tag = index
+            item.target = self
+        }
+        view.addItem(.separator())
+        for number in 1...9 {
+            let item = view.addItem(withTitle: "Focus Desktop \(number)", action: #selector(focusNumber(_:)),
+                                    keyEquivalent: String(number))
+            item.tag = number - 1
             item.target = self
         }
         view.addItem(.separator())

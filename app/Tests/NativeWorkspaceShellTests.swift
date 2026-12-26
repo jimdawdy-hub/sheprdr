@@ -230,6 +230,42 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func numberedCommandsSwapTheHeroAndKeepTheSelectionAcrossLayouts() async throws {
+        try await withWorkspace { window in
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+            let numbers = menu.items.filter { $0.keyEquivalentModifierMask == .command }.compactMap { Int($0.keyEquivalent) }
+            #expect(numbers == Array(1...9))
+            let content = try #require(window.contentView)
+            let grid = try #require(content.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            content.layoutSubtreeIfNeeded()
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            @MainActor func perform(_ title: String) {
+                let index = menu.indexOfItem(withTitle: title)
+                if index >= 0 { menu.performActionForItem(at: index) }
+                grid.layoutSubtreeIfNeeded()
+            }
+            @MainActor func focus(_ n: Int) {
+                let item = menu.items.first { $0.keyEquivalent == String(n) && $0.keyEquivalentModifierMask == .command }
+                #expect(item != nil)
+                if let item { menu.performActionForItem(at: menu.index(of: item)) }
+                grid.layoutSubtreeIfNeeded()
+            }
+            perform("Hero + Filmstrip")
+            focus(3)
+            #expect(cards[2].frame.height > cards[0].frame.height)
+            focus(2)
+            #expect(cards[1].frame.height > cards[2].frame.height)
+            perform("Overview / Zoom")
+            #expect(cards[1].window === window && cards[0].window == nil)
+            perform("2-Up Split")
+            #expect(cards[1].frame.minX == 0 && cards[0].window === window)
+            focus(3)
+            #expect(cards[2].window === window && cards[2].frame.minX == 0)
+            perform("Grid")
+            #expect(cards.allSatisfy { $0.window === window })
+        }
+    }
+
     @Test func rejectedRDPLoginOffersFreshSignIn() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView)
