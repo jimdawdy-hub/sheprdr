@@ -83,3 +83,56 @@ import Testing
     #expect(throws: WorkspaceEditError.self) { try store.save(profile: form) }
     #expect(try String(contentsOf: url, encoding: .utf8) == current)
 }
+
+@Test @MainActor func hostProfileEditorKeepsEachDesktopSeparateAcrossProfileAndProtocolSwitches() throws {
+    _ = NSApplication.shared
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let store = try WorkspaceSettingsStore(url: url)
+    let first = WorkspaceProfile(host: "desk.test")
+    let second = WorkspaceProfile(host: "stream.test", kind: .moonlight)
+    try store.save(profile: first)
+    try store.save(profile: second)
+    var saved: [WorkspaceConfig.Tile] = []
+    let editor = WorkspaceSettingsProfileEditor(store: store, address: nil, profileID: first.id) { _, tile, _ in
+        saved.append(tile)
+    }
+    defer { editor.stop() }
+    let form = editor.form
+    let profiles = try #require(form.setupControl("Profile", as: NSPopUpButton.self))
+    let service = try #require(form.setupControl("Protocol", as: NSPopUpButton.self))
+    let ssh = try #require(form.setupControl("SSH target", as: NSTextField.self))
+    let telemetry = try #require(form.setupViews.first { $0.identifier?.rawValue == "vm.telemetry" } as? NSButton)
+    let upload = try #require(form.setupControl("Upload folder", as: NSTextField.self))
+    let wake = try #require(form.setupControl("Wake-on-LAN", as: NSTextField.self))
+    let save = try #require(form.setupViews.first { $0.identifier?.rawValue == "vm.save" } as? NSButton)
+    #expect(telemetry.state == .off && upload.stringValue == "~/Downloads" && wake.stringValue.isEmpty)
+    telemetry.state = .on
+    upload.stringValue = "  ~/Transfers "
+    wake.stringValue = " 02:00:00:00:00:01 "
+    save.sendAction(save.action, to: save.target)
+    #expect(saved.isEmpty)
+    ssh.stringValue = "desk"
+    for index in [1, 0] {
+        service.selectItem(at: index)
+        service.sendAction(service.action, to: service.target)
+        #expect(!telemetry.isHiddenOrHasHiddenAncestor && telemetry.state == .on)
+        #expect(!upload.isHiddenOrHasHiddenAncestor && !wake.isHiddenOrHasHiddenAncestor)
+    }
+    save.sendAction(save.action, to: save.target)
+    let rdp = try #require(saved.last)
+    #expect(rdp.id == first.id && rdp.telemetry == true && rdp.uploadDirectory == "~/Transfers")
+    #expect(rdp.wakeMAC == "02:00:00:00:00:01")
+    profiles.selectItem(withTitle: second.label)
+    profiles.sendAction(profiles.action, to: profiles.target)
+    #expect(telemetry.state == .off && upload.stringValue == "~/Downloads" && wake.stringValue.isEmpty)
+    ssh.stringValue = "stream"
+    telemetry.state = .on
+    upload.stringValue = "/srv/drop"
+    save.sendAction(save.action, to: save.target)
+    let stream = try #require(saved.last)
+    #expect(stream.id == second.id && stream.telemetry == true && stream.uploadDirectory == "/srv/drop")
+    profiles.selectItem(withTitle: first.label)
+    profiles.sendAction(profiles.action, to: profiles.target)
+    #expect(telemetry.state == .on && wake.stringValue == rdp.wakeMAC && upload.stringValue == rdp.uploadDirectory)
+}

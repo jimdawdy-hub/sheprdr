@@ -24,6 +24,9 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
     private let dynamicResolution = NSButton(checkboxWithTitle: "Fit resolution to zoom, Hero and pop-out windows", target: nil, action: nil)
     private let autoReconnect = NSPopUpButton()
     private let ssh = NSTextField()
+    private let telemetry = NSButton(checkboxWithTitle: "Show Linux CPU, RAM and GPU usage over SSH", target: nil, action: nil)
+    private let uploadDirectory = NSTextField()
+    private let wakeMAC = NSTextField()
     private let loginID = NSTextField()
     private let loginLabel = NSTextField(wrappingLabelWithString: "")
     private lazy var loginRow = NSStackView(views: [loginLabel, loginID])
@@ -124,6 +127,19 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         }
         form.full(clipboardHint)
 
+        telemetry.identifier = .init("vm.telemetry")
+        telemetry.toolTip = "Poll this host over SSH. GPU readings require nvidia-smi."
+        form.row("", telemetry)
+        telemetry.setAccessibilityLabel(telemetry.title)
+        uploadDirectory.identifier = .init("vm.uploadDirectory")
+        uploadDirectory.placeholderString = WorkspaceProfile.defaultUploadDirectory
+        uploadDirectory.toolTip = "Existing SSH folder starting with ~/ or /. Use letters, digits, dots, dashes and underscores."
+        form.row("Upload folder", uploadDirectory)
+        wakeMAC.identifier = .init("vm.wakeMAC")
+        wakeMAC.placeholderString = "Optional MAC address, e.g. 02:00:00:00:00:01"
+        wakeMAC.toolTip = "Use the network adapter’s MAC address to wake this computer on the local network."
+        form.row("Wake-on-LAN", wakeMAC)
+
         let saveButton = NSButton(title: "Save Profile", target: self, action: #selector(save))
         saveButton.identifier = .init("vm.save")
         let actions = NSStackView(views: [
@@ -132,7 +148,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         ])
         form.addArrangedSubview(actions)
         form.full(status)
-        for field in [host, name, port, username, application, width, height, fps, ssh, loginID, password] {
+        for field in [host, name, port, username, application, width, height, fps, ssh, loginID, password, uploadDirectory, wakeMAC] {
             field.delegate = self
         }
     }
@@ -167,6 +183,9 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         dynamicResolution.state = profile.dynamicResolution == false ? .off : .on
         autoReconnect.selectItem(at: profile.autoReconnect.map { $0 ? 1 : 2 } ?? 0)
         ssh.stringValue = profile.sshTarget
+        telemetry.state = profile.telemetry ? .on : .off
+        uploadDirectory.stringValue = profile.uploadDirectory
+        wakeMAC.stringValue = profile.wakeMAC
         loginID.stringValue = profile.clipboardSession
         let typeIndex = ["x11": 1, "wayland": 2][profile.sessionType ?? ""] ?? 0
         sessionType.selectItem(at: typeIndex)
@@ -327,6 +346,12 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         value.width = try integer(width, name: "width", range: 1...65_535)
         value.height = try integer(height, name: "height", range: 1...65_535)
         value.sshTarget = ssh.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        value.telemetry = telemetry.state == .on
+        value.uploadDirectory = uploadDirectory.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        value.wakeMAC = wakeMAC.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.telemetry && value.sshTarget.isEmpty {
+            throw SetupInputError(message: "Enter an SSH target to show host usage.")
+        }
         value.clipboardSession = loginID.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         value.sessionType = [1: "x11", 2: "wayland"][sessionType.indexOfSelectedItem]
         return value
