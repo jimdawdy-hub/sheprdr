@@ -87,6 +87,12 @@ Use **Settings → Keybindings** to change the default zoom and Return to Mac sh
 
 On servers with RDP Display Control, **Zoom**, **Hero** and pop-out windows request the view’s pixel dimensions once the size settles. For a fixed desktop, clear **Fit resolution to zoom, Hero and pop-out windows** in VM Setup or set `dynamic_resolution = false` on the RDP tile. Reconnect to apply the change.
 
+### Listen to desktop audio
+
+New connections start muted. Click a speaker in a tile header to listen to that desktop. You can listen to several desktops at once. Hiding a desktop pauses its audio, and disconnecting clears the speaker setting.
+
+Choose **View → Audio Follows Focus** to hear only the desktop receiving keyboard input. Moving focus switches audio, and leaving the workspace silences it. This preference is saved as `follow_focus_audio` in `[window]`. The RDP server must allow audio redirection.
+
 ### Broadcast to selected desktops
 
 Open **Broadcast Mode** from **View** or **⌘K**. Check the names and addresses of at least two connected desktops visible in the main window, then click **Start Broadcast**. The red banner shows the count. Each recipient has a red border.

@@ -327,6 +327,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func applySettings(_ updated: WorkspaceConfig) {
         clearInput()
+        if updated.window.followFocusAudio != config.window.followFocusAudio {
+            for id in unmuted { stopAudio(id) }
+        }
         config = updated
         if let zoom = NativeKeyboard.shortcut(from: updated.window.zoomHotkey),
            let mac = NativeKeyboard.shortcut(from: updated.window.macHotkey) {
@@ -471,6 +474,14 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func toggleReconnect() {
         do { applySettings(try store.saveAutoReconnect(config.window.autoReconnect == false)) }
         catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc private func toggleFollowAudio() {
+        let focused = router.target
+        do {
+            applySettings(try store.saveFollowFocusAudio(config.window.followFocusAudio != true))
+            if let focused, sessions[focused.id]?.target == focused { select(focused.id) }
+        } catch { NSAlert(error: error).runModal() }
     }
 
     @objc private func toggleOffline() {
@@ -971,6 +982,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func clearInput() {
         cancelPaste()
+        if config.window.followFocusAudio == true, let target = router.target { stopAudio(target.id) }
         apply(router.deactivate())
         if !broadcast.isEmpty {
             for target in broadcast { card(target.id)?.broadcasting = false }
@@ -1077,6 +1089,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let target = session.flatMap { $0.status == .ready && card.video?.hasFrame == true ? $0.target : nil }
         let changed = router.target != target
         if changed { cancelPaste() }
+        if changed && config.window.followFocusAudio == true {
+            if let previous = router.target { stopAudio(previous.id) }
+            if let target {
+                unmuted.insert(target.id)
+                updateAudio(card, visible: card.video?.isVisibleForPresentation == true)
+            }
+        }
         owner.makeFirstResponder(owner.contentView)
         apply(router.focus(target))
         if changed, target != nil { session?.synchronizeKeys(capsLock: NSEvent.modifierFlags.contains(.capsLock)) }
@@ -1092,6 +1111,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func toggleAudio(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let card = card(id), sessions[id]?.status == .ready else { return }
+        if config.window.followFocusAudio == true && router.target?.id != id {
+            select(id)
+            return
+        }
         if !unmuted.insert(id).inserted { unmuted.remove(id) }
         updateAudio(card, visible: card.video?.isVisibleForPresentation == true)
     }
@@ -1605,6 +1628,9 @@ extension NativeWorkspace {
         let auto = view.addItem(withTitle: "Auto-Reconnect", action: #selector(toggleReconnect), keyEquivalent: "")
         auto.target = self
         auto.state = config.window.autoReconnect == false ? .off : .on
+        let audio = view.addItem(withTitle: "Audio Follows Focus", action: #selector(toggleFollowAudio), keyEquivalent: "")
+        audio.target = self
+        audio.state = config.window.followFocusAudio == true ? .on : .off
         view.addItem(.separator())
         let numbers = view.addItem(withTitle: Self.numberPreference, action: #selector(toggleNumbers), keyEquivalent: "")
         numbers.target = self
