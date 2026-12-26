@@ -63,6 +63,7 @@ type linkState struct {
 	link        Link
 	session     clipboard.SessionID
 	ackDeadline time.Time
+	waitForMac  bool
 }
 
 type engine struct {
@@ -138,9 +139,7 @@ func (e *engine) handle(next event) {
 		return
 	}
 	if next.link != nil {
-		if e.focus.mode != clipboard.Focused {
-			e.pollMac()
-		}
+		waitForMac := e.focus.mode != clipboard.Focused && !e.pollMac()
 		if previous, exists := e.links[next.guest]; exists {
 			previous.link.Close()
 			delete(e.links, next.guest)
@@ -150,7 +149,7 @@ func (e *engine) handle(next event) {
 			next.link.Close()
 			return
 		}
-		e.links[next.guest] = linkState{link: next.link, session: next.session}
+		e.links[next.guest] = linkState{link: next.link, session: next.session, waitForMac: waitForMac}
 		e.post(next.guest, "connected")
 		e.applyControls(controls)
 		return
@@ -200,18 +199,16 @@ func (e *engine) handle(next event) {
 	}
 }
 
-func (e *engine) pollMac() {
+func (e *engine) pollMac() bool {
 	sample, err := e.board.Read(e.maxBytes, false)
 	if err != nil {
 		e.post(e.local, "clipboard_unavailable")
-		return
+		return false
 	}
 	if e.needsBaseline {
 		e.revision = sample.Revision
 		e.needsBaseline = false
-		return
-	}
-	if sample.Revision != e.revision {
+	} else if sample.Revision != e.revision {
 		update := e.localUpdate(sample)
 		if usable(sample, e.maxBytes) && update.Lease != 0 {
 			e.accept(e.local, update)
@@ -219,6 +216,14 @@ func (e *engine) pollMac() {
 			e.focus.router.TrackRevision(e.local, e.localSession, update.Sequence)
 		}
 	}
+	// Only guests whose join read failed must skip the first recovered sample.
+	for guest, link := range e.links {
+		if link.waitForMac {
+			link.waitForMac = false
+			e.links[guest] = link
+		}
+	}
+	return true
 }
 
 func (e *engine) sendCurrent(target string) {
@@ -267,6 +272,9 @@ func (e *engine) deliver(deliveries []clipboard.Delivery, explicit bool) {
 			} else if changed {
 				e.revision = revision
 			}
+			continue
+		}
+		if !explicit && delivery.Update.Origin == e.local && e.links[delivery.Target].waitForMac {
 			continue
 		}
 		if explicit || e.focus.mode == clipboard.MacToGuest || e.focus.GuestLease(delivery.Target) != 0 {

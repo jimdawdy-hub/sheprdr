@@ -1,7 +1,9 @@
 package host
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net"
 	"sync"
 	"testing"
@@ -13,14 +15,19 @@ import (
 )
 
 type testBoard struct {
-	mu     sync.Mutex
-	sample Sample
-	writes chan string
+	mu           sync.Mutex
+	sample       Sample
+	failNextRead bool
+	writes       chan string
 }
 
 func (b *testBoard) Read(int, bool) (Sample, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.failNextRead {
+		b.failNextRead = false
+		return Sample{}, io.ErrUnexpectedEOF
+	}
 	return b.sample, nil
 }
 
@@ -113,9 +120,15 @@ func TestHostEngineRoutesRealFramesAcrossTwoFocusedGuestLinks(t *testing.T) {
 	}
 }
 
+type testLink struct{ bytes.Buffer }
+
+func (*testLink) Close() error                     { return nil }
+func (*testLink) SetReadDeadline(time.Time) error  { return nil }
+func (*testLink) SetWriteDeadline(time.Time) error { return nil }
+
 func TestOneWayHostSkipsCopiesMadeBeforeGuestConnected(t *testing.T) {
 	local := clipboard.SessionID{1}
-	focus, err := NewFocus(clipboard.MacToGuest, 1024, "mac", local, "guest")
+	focus, err := NewFocus(clipboard.MacToGuest, 1024, "mac", local, "guest", "newcomer")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,12 +136,27 @@ func TestOneWayHostSkipsCopiesMadeBeforeGuestConnected(t *testing.T) {
 	loop := engine{focus: focus, board: board, local: "mac", localSession: local,
 		maxBytes: 1024, links: make(map[string]linkState), status: make(map[string]string)}
 	board.userCopy("private text")
-	host, peer := net.Pipe()
-	defer host.Close()
-	defer peer.Close()
-	loop.handle(event{guest: "guest", session: clipboard.SessionID{2}, link: host})
+	first, newcomer := &testLink{}, &testLink{}
+	loop.handle(event{guest: "guest", session: clipboard.SessionID{2}, link: first})
 	if loop.revision != board.sample.Revision {
 		t.Fatal("next poll would forward a Mac copy made before the guest connected")
+	}
+	board.userCopy("first guest only")
+	board.failNextRead = true
+	loop.handle(event{guest: "newcomer", session: clipboard.SessionID{3}, link: newcomer})
+	loop.pollMac()
+	if newcomer.Len() != 0 {
+		t.Fatal("failed clipboard read at connection replayed a pre-join copy to the newcomer")
+	}
+	if p, err := clipboard.ReadPacket(first, 1024); err != nil || p.Update.Text != "first guest only" {
+		t.Fatalf("existing guest lost its pending copy: %v", err)
+	}
+	board.userCopy("both guests")
+	loop.pollMac()
+	for _, guest := range []*testLink{first, newcomer} {
+		if p, err := clipboard.ReadPacket(guest, 1024); err != nil || p.Update.Text != "both guests" {
+			t.Fatalf("guest missed the fresh copy: %v", err)
+		}
 	}
 }
 
