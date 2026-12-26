@@ -24,7 +24,10 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
     private let autoReconnect = NSPopUpButton()
     private let ssh = NSTextField()
     private let loginID = NSTextField()
+    private let loginLabel = NSTextField(wrappingLabelWithString: "")
+    private lazy var loginRow = NSStackView(views: [loginLabel, loginID])
     private let sessionType = NSPopUpButton()
+    private let clipboardHint = NSTextField(wrappingLabelWithString: "")
     private let status = NSTextField(wrappingLabelWithString: "")
     private let pair = NSButton()
     private lazy var discovery = WorkspaceSettingsDiscovery { [weak self] candidate, detected in
@@ -97,10 +100,17 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
 
         ssh.placeholderString = "Optional SSH alias or user@host"
         loginID.placeholderString = "Optional graphical login ID"
-        sessionType.addItems(withTitles: ["Protocol default", "X11", "Wayland"])
-        form.row("Clipboard SSH", ssh)
-        form.row("Clipboard login", loginID)
-        form.row("Display system", sessionType)
+        sessionType.addItems(withTitles: ["Protocol default (Wayland)", "X11", "Wayland"])
+        form.row("SSH target", ssh)
+        loginLabel.alignment = .right
+        loginLabel.widthAnchor.constraint(equalToConstant: 119).isActive = true
+        loginID.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        loginRow.alignment = .centerY
+        form.full(loginRow)
+        sunshineRows.append(form.row("Display system", sessionType))
+        clipboardHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        clipboardHint.textColor = .secondaryLabelColor
+        form.full(clipboardHint)
 
         let saveButton = NSButton(title: "Save Profile", target: self, action: #selector(save))
         saveButton.identifier = .init("vm.save")
@@ -172,7 +182,14 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         let sunshine = service.indexOfSelectedItem == 1
         rdpRows.forEach { $0.isHidden = sunshine }
         sunshineRows.forEach { $0.isHidden = !sunshine }
-        sessionType.item(at: 0)?.title = sunshine ? "Protocol default (Wayland)" : "Protocol default (X11)"
+        // Keep a legacy login editable so removing its SSH target never leaves an invalid hidden value.
+        loginRow.isHidden = !sunshine && loginID.stringValue.isEmpty
+        loginLabel.stringValue = sunshine ? "Clipboard login" : "Legacy clipboard login"
+        loginID.setAccessibilityLabel(loginLabel.stringValue)
+        loginID.toolTip = sunshine ? nil : "RDP no longer uses this login. Clear it if you remove the SSH target."
+        clipboardHint.stringValue = sunshine
+            ? "SSH is optional for Sunshine. Add a target for two-way text sharing."
+            : "RDP uses the native clipboard without SSH. Enable clipboard redirection on the server."
     }
 
     @objc private func switchProfile() {
