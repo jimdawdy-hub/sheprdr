@@ -80,3 +80,53 @@ import Testing
     #expect(watch.observe(lastDamageTime: 51.001, visualFingerprint: nil, now: 52) == nil)
     #expect(watch.observe(lastDamageTime: 53, visualFingerprint: nil, now: 53) == .change)
 }
+
+@Test func watchdogChangeArmUsesThePictureAtTheClick() {
+    var watch = DesktopWatchdog()
+    #expect(watch.observe(lastDamageTime: 10, visualFingerprint: 1, now: 10) == nil)
+    // The display already shows picture 2 when the user arms between timer ticks.
+    watch.arm(.change, now: 10.8, lastDamageTime: 10.7, visualFingerprint: 2)
+    #expect(watch.observe(lastDamageTime: 11, visualFingerprint: 2, now: 11) == nil)
+    #expect(watch.mode == .change)
+    #expect(watch.observe(lastDamageTime: 12, visualFingerprint: 3, now: 12) == .change)
+    #expect(watch.mode == .off)
+}
+
+@Test func watchdogChangeArmBeforeFirstTickDetectsTheFirstSubsequentFrame() {
+    var stream = DesktopWatchdog()
+    stream.arm(.change, now: 20, lastDamageTime: nil, visualFingerprint: 41)
+    #expect(stream.observe(lastDamageTime: 21, visualFingerprint: 42, now: 21) == .change)
+
+    var rdp = DesktopWatchdog()
+    rdp.arm(.change, now: 30, lastDamageTime: 29.9, visualFingerprint: nil)
+    #expect(rdp.observe(lastDamageTime: 30.5, visualFingerprint: nil, now: 31) == .change)
+    #expect(rdp.observe(lastDamageTime: 32, visualFingerprint: nil, now: 32) == nil)
+}
+
+@Test func watchdogRearmingReplacesTheOldModeAndRefreshesVisualActivity() {
+    var watch = DesktopWatchdog()
+    #expect(watch.observe(lastDamageTime: 1, visualFingerprint: 1, now: 1) == nil)
+    watch.arm(.change, now: 2)
+    watch.arm(.idle, now: 40, lastDamageTime: 39.9, visualFingerprint: 2)
+    #expect(watch.mode == .idle)
+    #expect(watch.activity(now: 40) == "Active")
+    #expect(watch.observe(lastDamageTime: 41, visualFingerprint: 2, now: 41) == nil)
+    #expect(watch.observe(lastDamageTime: 70, visualFingerprint: 2, now: 70) == .idle)
+}
+
+@Test func watchdogClickDamageCannotBecomeALaterRDPAlert() {
+    var watch = DesktopWatchdog()
+    #expect(watch.observe(lastDamageTime: 2, visualFingerprint: nil, now: 2) == nil)
+    // The transport supplied a timestamp just after the click's uptime sample.
+    watch.arm(.change, now: 5, lastDamageTime: 5.001, visualFingerprint: nil)
+    #expect(watch.observe(lastDamageTime: 5.001, visualFingerprint: nil, now: 6) == nil)
+    #expect(watch.observe(lastDamageTime: 6.5, visualFingerprint: nil, now: 7) == .change)
+}
+
+@Test func watchdogCannotReuseAnOldPictureIfTheClickHasNoSample() {
+    var watch = DesktopWatchdog()
+    #expect(watch.observe(lastDamageTime: nil, visualFingerprint: 1, now: 1) == nil)
+    watch.arm(.change, now: 5, lastDamageTime: nil, visualFingerprint: nil)
+    #expect(watch.observe(lastDamageTime: nil, visualFingerprint: 2, now: 6) == nil)
+    #expect(watch.observe(lastDamageTime: nil, visualFingerprint: 3, now: 7) == .change)
+}

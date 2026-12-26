@@ -15,6 +15,17 @@ struct DesktopWatchdog {
         armedAt = now
     }
 
+    mutating func arm(_ mode: Mode, now: TimeInterval, lastDamageTime: TimeInterval?, visualFingerprint: UInt64?) {
+        // The picture can change between timer samples. Prime it without firing the previous watch.
+        self.mode = .off
+        if lastDamageTime == nil && visualFingerprint == nil {
+            fingerprint = nil
+        } else {
+            _ = observe(lastDamageTime: lastDamageTime, visualFingerprint: visualFingerprint, now: now)
+        }
+        arm(mode, now: now)
+    }
+
     mutating func observe(lastDamageTime: TimeInterval?, visualFingerprint: UInt64?, now: TimeInterval) -> Mode? {
         let newerDamage = lastDamageTime.flatMap { stamp -> TimeInterval? in
             guard stamp.isFinite, stamp >= 0, stamp > (latestDamage ?? -1) else { return nil }
