@@ -896,8 +896,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         startRDP(profile, in: card, credentials: credentials)
     }
 
-    private func startRDP(_ tile: WorkspaceConfig.Tile, in card: NativeTileCard,
-                          credentials: (username: String?, password: String?)) {
+    func startRDP(_ tile: WorkspaceConfig.Tile, in card: NativeTileCard,
+                  credentials: (username: String?, password: String?)) {
         generation += 1
         let connection = RDPDesktopSession(
             tile: tile, generation: generation, username: credentials.username, password: credentials.password
@@ -907,8 +907,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             card.showConnecting()
         } else {
             sessions[tile.id] = nil
-            card.status.stringValue = "Unable to start connection."
-            card.status.toolTip = card.status.stringValue
+            card.showEnded(.failed("Unable to start connection."))
         }
     }
 

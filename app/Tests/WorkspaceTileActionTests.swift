@@ -156,5 +156,30 @@ extension NativeWorkspaceShellTests {
             #expect(card.primary.title == "Reconnect")
         }
     }
+
+    @Test func bridgeStartupFailureReplacesAPreviousDiagnosticAndOffersRetry() async throws {
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            let tile = try #require(store.config.tiles.first { $0.id == "vm100" })
+            var profile = WorkspaceProfile(tile: tile)
+            profile.host = "127.0.0.1"
+            profile.username = ""
+            profile.height = 8193
+            try store.save(profile: profile)
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.id == "vm100" })
+            card.showEnded(.signInRequired)
+            shell.startRDP(card.tile, in: card, credentials: (nil, nil))
+            #expect(!card.doctorButton.isHidden && !card.needsRDPSignIn)
+            #expect(card.primary.title == "Reconnect")
+            #expect(card.status.stringValue == "Unable to start connection.")
+            let notices = card.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
+            #expect(!notices.contains("RDP sign-in failed."))
+        }
+    }
 }
 #endif
