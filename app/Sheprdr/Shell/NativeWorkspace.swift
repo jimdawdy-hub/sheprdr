@@ -319,7 +319,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private var displayedSelection: String? {
-        selected ?? orderedCards.first { $0.window === window }?.tile.id
+        if let selected, card(selected)?.window != nil { return selected }
+        return splitPair.first ?? orderedCards.first { $0.window === window }?.tile.id
     }
 
     @objc private func popOutSelection() {
