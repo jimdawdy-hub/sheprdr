@@ -223,7 +223,7 @@ extension NativeWorkspaceShellTests {
     card.layoutSubtreeIfNeeded()
     #expect(card.subviews.filter { !$0.isHidden }.allSatisfy { card.bounds.contains($0.frame) })
     card.showConnecting()
-    card.showTrustRequest(for: card.tile)
+    card.showTrustRequest(for: card.tile, fingerprint: String(repeating: "ab12", count: 16))
     card.layoutSubtreeIfNeeded()
     #expect(card.trustButton.isHidden)
     card.isThumbnail = false

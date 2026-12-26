@@ -1151,8 +1151,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let status = session.status
             updateState(card.tile.id, status)
             switch status {
-            case .needsCertificateTrust:
-                if let profile = connectionProfiles[card.tile.id] { card.showTrustRequest(for: profile) }
+            case let .needsCertificateTrust(fingerprint):
+                if let profile = connectionProfiles[card.tile.id] {
+                    card.showTrustRequest(for: profile, fingerprint: fingerprint)
+                }
             case .connecting:
                 interval = min(interval, 0.05)
                 card.hasLiveDesktop = false

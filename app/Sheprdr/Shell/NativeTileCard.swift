@@ -353,11 +353,13 @@ final class NativeTileCard: NSView {
         needsLayout = true
     }
 
-    func showTrustRequest(for profile: WorkspaceConfig.Tile) {
+    func showTrustRequest(for profile: WorkspaceConfig.Tile, fingerprint: String) {
         guard !awaitingTrust else { return }
         awaitingTrust = true
-        notice.stringValue = "Trust the desktop at \(profile.host ?? ""):\(profile.port ?? 3389)? Sheprdr will remember it for future connections."
-        notice.toolTip = notice.stringValue
+        let address = "\(DesktopDiscovery.urlHost(profile.host ?? "")):\(profile.port ?? 3389)"
+        let groups = fingerprint.replacingOccurrences(of: "(.{8})(?=.)", with: "$1 ", options: .regularExpression)
+        notice.stringValue = "Verify SHA-256 for \(address)\n\(groups)"
+        notice.toolTip = "\(address) • SHA-256\n\(fingerprint)"
         notice.isHidden = false
         trustButton.isHidden = isThumbnail
         status.stringValue = "First connection"

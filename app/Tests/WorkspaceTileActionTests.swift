@@ -253,5 +253,38 @@ extension NativeWorkspaceShellTests {
             #expect(root.focusedGuest?() == sessions[1].target)
         }
     }
+
+    @Test func firstConnectionShowsTheActualFingerprintBeforeSavingTrust() async throws {
+        try await withWorkspace(configure: { file in
+            let store = try WorkspaceSettingsStore(url: file)
+            var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
+            profile.host = "127.0.0.1"
+            profile.port = 3390
+            try store.save(profile: profile)
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .first { $0.tile.port == 3390 })
+            let peer = ReadySession(id: card.tile.id)
+            let pin = String(repeating: "34dc126b", count: 8)
+            peer.status = .needsCertificateTrust(pin)
+            shell.attach(peer, profile: card.tile)
+            for _ in 0..<100 where card.trustButton.isHidden { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(!card.trustButton.isHidden)
+            root.layoutSubtreeIfNeeded()
+            let notice = try #require(card.subviews.compactMap { $0 as? NSTextField }
+                .first { !$0.isHidden && $0.stringValue.contains("127.0.0.1:3390") })
+            let text = notice.stringValue.lowercased().filter { !$0.isWhitespace && $0 != ":" }
+            #expect(text.contains("sha-256") && text.contains(pin))
+            #expect(notice.toolTip?.lowercased().contains(pin) == true)
+            #expect(notice.frame.maxY <= card.trustButton.frame.minY)
+            #expect(notice.frame.height >= notice.intrinsicContentSize.height)
+            #expect(card.tile.certificateSHA256 == nil)
+            card.primary.performClick(nil)
+            #expect(peer.disconnected && card.tile.certificateSHA256 == nil && notice.isHidden)
+        }
+    }
 }
 #endif
