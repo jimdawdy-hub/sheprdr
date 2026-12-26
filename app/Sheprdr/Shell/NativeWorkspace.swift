@@ -941,11 +941,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if router.target != nil { clearInput() }
             return false
         }
-        if !broadcast.isEmpty, !broadcastIsCurrent || (event.keyCode == 53 && event.type == .keyDown) {
-            clearInput()
-            return true
-        }
+        guard broadcastIsCurrent else { clearInput(); return true }
         let captured = router.target != nil || router.isConsumedKey(event.keyCode)
+        // Release every recipient before interpreting a configured host shortcut such as Control-Escape.
+        if !broadcast.isEmpty, event.keyCode == 53, event.type == .keyDown { clearInput() }
         let effects: [NativeInputEffect]
         if event.type == .flagsChanged {
             if event.keyCode == 0x39, let target = router.target {

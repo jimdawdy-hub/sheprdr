@@ -301,5 +301,19 @@ extension NativeWorkspaceShellTests {
             #expect(!buttons(cards[1].tile.label, in: sheet).isEmpty)
         }
     }
+
+    @Test func modifiedEscapeStopsBroadcastAndHonorsTheConfiguredZoomShortcut() async throws {
+        try await withWorkspace(configure: { file in
+            try WorkspaceSettingsStore(url: file).save(zoomHotkey: "ctrl+escape", macHotkey: "ctrl+opt+shift+m")
+        }) { window in
+            let cards = try broadcastCards(window)
+            let peers = try cards.map { try attachReady($0, to: window) }
+            try await chooseBroadcast(Array(cards.prefix(2)), in: window)
+            #expect(try pressKey(53, "\u{1b}", in: window, flags: .control))
+            #expect(cards.allSatisfy { !$0.broadcasting })
+            #expect(cards[0].window === window && cards[1].window == nil && cards[2].window == nil)
+            #expect(peers.flatMap(\.keys).isEmpty)
+        }
+    }
 }
 #endif
