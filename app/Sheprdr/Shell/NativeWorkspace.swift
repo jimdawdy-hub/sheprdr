@@ -853,7 +853,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func disconnectAll() {
-        for id in Set(sessions.keys).union(connecting.keys) { disconnect(id) }
+        releaseInput()
+        for id in Set(sessions.keys).union(connecting.keys) { disconnect(id, refreshClipboard: false) }
+        configureClipboard()
     }
 
     @objc private func reconnectAll() {
@@ -1017,6 +1019,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func clearInput() {
+        let wasBroadcasting = !broadcast.isEmpty
+        releaseInput()
+        if wasBroadcasting { configureClipboard() } else { updateClipboardScope() }
+    }
+
+    // Disconnect must remove departing sessions before resuming automatic sharing.
+    private func releaseInput() {
         cancelPaste()
         if config.window.followFocusAudio == true, let target = router.target { stopAudio(target.id) }
         apply(router.deactivate())
@@ -1025,9 +1034,6 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             broadcast.removeAll()
             banner.isHidden = true
             bannerHeight.constant = 0
-            configureClipboard()
-        } else {
-            updateClipboardScope()
         }
         for card in cards where card.selected { card.selected = false }
     }
@@ -1319,8 +1325,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let card = card(id), !removed.contains(id) { configureHostActions(card, connectedProfile: nil) }
     }
 
-    private func disconnect(_ id: String) {
-        if router.target?.id == id || card(id)?.broadcasting == true { clearInput() }
+    private func disconnect(_ id: String, refreshClipboard: Bool = true) {
+        if router.target?.id == id || card(id)?.broadcasting == true { releaseInput() }
         retireTile(id)
         recovery[id] = nil
         connecting.removeValue(forKey: id)?.cancel()
@@ -1329,7 +1335,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if sessions.isEmpty { paceFrames(every: nil) }
         connectionProfiles.removeValue(forKey: id)
         updateState(id, .disconnected)
-        configureClipboard()
+        if refreshClipboard { configureClipboard() }
         if let card = cards.first(where: { $0.tile.id == id }) {
             card.hideTrustRequest()
             card.updateProfile(card.tile, pendingReconnect: false)

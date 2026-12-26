@@ -350,6 +350,42 @@ extension NativeWorkspaceShellTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func disconnectingABroadcastTargetNeverRestartsItsClipboard(all: Bool) async throws {
+        try await withWorkspace(configure: { file in
+            try WorkspaceSettingsStore(url: file).save(clipboardMode: "shared")
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let cards = try broadcastCards(window)
+            let peers = try cards.map { card in
+                try attachReady(card, to: window)
+                let peer = RDPClipboardTests.Peer(card.tile.id)
+                shell.attach(peer, profile: card.tile)
+                return peer
+            }
+            shell.frames?.fire()
+            try #require(peers.allSatisfy { $0.active })
+            try await chooseBroadcast(Array(cards.prefix(2)), in: window)
+            try #require(peers.allSatisfy { !$0.active && $0.activations == 1 })
+            if all {
+                let view = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
+                let item = try #require(view.item(withTitle: "Disconnect All"))
+                view.performActionForItem(at: view.index(of: item))
+            } else {
+                cards[1].primary.performClick(nil)
+            }
+            for (index, peer) in peers.enumerated() {
+                if all || index == 1 {
+                    #expect(!peer.active && peer.activations == 1)
+                    #expect(peer.disconnects == 1)
+                } else {
+                    #expect(peer.active && peer.activations == 2)
+                    #expect(peer.disconnects == 0)
+                }
+            }
+        }
+    }
+
     @Test func quittingDuringBroadcastNeverRestartsClipboardSharing() async throws {
         let peer = RDPClipboardTests.Peer("vm104")
         try await withWorkspace(configure: { file in
