@@ -966,6 +966,25 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func connectMoonlight(_ card: NativeTileCard) {
         let tile = card.tile
         guard let host = tile.host else { return }
+        startMoonlight(card) {
+            let pairing: SunshinePairing
+            if let saved = try SunshinePairing.load(host: host) {
+                pairing = saved
+            } else {
+                let pin = String(format: "%04d", Int.random(in: 0...9999))
+                card.status.stringValue = "Enter PIN \(pin) in Sunshine."
+                pairing = try await SunshineClient.pair(host: host, pin: pin)
+                try Task.checkCancellation()
+                try pairing.save(host: host)
+            }
+            card.status.stringValue = "Preparing desktop stream…"
+            return try await SunshineClient.prepare(tile: tile, pairing: pairing)
+        }
+    }
+
+    func startMoonlight(_ card: NativeTileCard,
+                        prepare: @escaping @MainActor () async throws -> SunshinePreparedStream) {
+        let tile = card.tile
         let otherStream = sessions.values.contains {
             $0.target.transport == .moonlight && ($0.status == .connecting || $0.status == .ready)
         }
@@ -981,18 +1000,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         connectionProfiles[tile.id] = tile
         connecting[tile.id] = Task { [weak self] in
             do {
-                let pairing: SunshinePairing
-                if let saved = try SunshinePairing.load(host: host) {
-                    pairing = saved
-                } else {
-                    let pin = String(format: "%04d", Int.random(in: 0...9999))
-                    card.status.stringValue = "Enter PIN \(pin) in Sunshine."
-                    pairing = try await SunshineClient.pair(host: host, pin: pin)
-                    try Task.checkCancellation()
-                    try pairing.save(host: host)
-                }
-                card.status.stringValue = "Preparing desktop stream…"
-                let prepared = try await SunshineClient.prepare(tile: tile, pairing: pairing)
+                let prepared = try await prepare()
                 try Task.checkCancellation()
                 guard let desktop = MoonlightDesktopSession(tile: tile, prepared: prepared, generation: generation) else {
                     throw SunshineControlError.connectionUnavailable
