@@ -164,6 +164,8 @@ func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool
 @Test func hostOperationsStopReapsAnActiveUploadBeforeReturningAndClosesCopies() async throws {
     let fixture = try HostFixture("""
     [ ! -f "$0.record" ] || { echo unexpected >> "$0.record"; exit 1; }
+    while [ "$1" != "--" ]; do shift; done
+    echo "$2" > "$0.source"
     trap '' TERM
     /bin/sleep 20 &
     echo "$$ $!" > "$0.pids"
@@ -185,7 +187,11 @@ func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool
     try #require(pids.count == 2 && pids.allSatisfy { $0 > 1 && getpgid($0) == pids[0] })
     defer { for pid in pids where getpgid(pid) == pids[0] { kill(pid, SIGKILL) } }
 
+    let source = try String(contentsOf: fixture.executable.appendingPathExtension("source"), encoding: .utf8)
+    let folder = URL(fileURLWithPath: String(source.dropLast())).deletingLastPathComponent()
+    try #require(FileManager.default.fileExists(atPath: folder.path))
     operations.stop()
+    #expect(!FileManager.default.fileExists(atPath: folder.path))
     for pid in pids { #expect(kill(pid, 0) == -1 && errno == ESRCH) }
     copy.stop()
     await #expect(throws: CancellationError.self) { try await upload.value }
@@ -217,10 +223,21 @@ func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool
 
 @MainActor
 @Test func hostOperationsUploadsLiteralFilesInOrderAndReportsCompletedCounts() async throws {
-    let fixture = try HostFixture(#"printf '%s\n' "$@" >> "$0.record""#)
+    let fixture = try HostFixture(#"""
+    printf '%s\n' "$@" >> "$0.record"
+    while [ "$1" != "--" ]; do shift; done
+    [ "$(/usr/bin/stat -f '%Lp' "${2%/*}")" = 700 ] || exit 2
+    [ ! -L "$2" ] && [ -x "$2" ] || exit 3
+    /bin/cat "$2" >> "$0.bytes"
+    """#)
     defer { fixture.remove() }
     let files = ["-a b;$(echo test).txt", "Résumé '24.txt"].map { fixture.directory.appendingPathComponent($0) }
-    for file in files { try Data("test".utf8).write(to: file) }
+    for file in files {
+        try Data(file.lastPathComponent.utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+    }
+    // Exercise the copy fallback without requiring a second volume.
+    try #require(chflags(files[1].path, UInt32(UF_NODUMP)) == 0)
     let operations = HostOperations(scp: fixture.executable)
     var completed: [Int] = []
     try await operations.upload(files: files, to: "user@test") { done, total in
@@ -235,11 +252,50 @@ func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool
     #expect(records[0].contains("StrictHostKeyChecking=yes"))
     #expect(records[0].contains("BatchMode=yes"))
     #expect(!arguments.contains("-O"))
-    #expect(Array(records[1].prefix(2)) == [files[0].path, "user@test:~/Downloads/"])
-    #expect(Array(records[2]) == [files[1].path, "user@test:~/Downloads/"])
+    let bytes = try String(contentsOf: fixture.executable.appendingPathExtension("bytes"), encoding: .utf8)
+    #expect(bytes == files.map(\.lastPathComponent).joined())
+    for (file, record) in zip(files, records.dropFirst()) {
+        let source = URL(fileURLWithPath: try #require(record.first))
+        #expect(source.lastPathComponent == file.lastPathComponent)
+        #expect(Array(record.prefix(2)) == [source.path, "user@test:~/Downloads/"])
+        #expect(!FileManager.default.fileExists(atPath: source.deletingLastPathComponent().path))
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+    #expect(records[2].count == 2)
     try await operations.upload(files: [files[0]], to: "test", directory: "/srv/drop/") { _, _ in }
     let custom = try String(contentsOf: fixture.record, encoding: .utf8)
     #expect(custom.hasSuffix("test:/srv/drop/\n"))
+}
+
+@MainActor
+@Test(arguments: [true, false])
+func hostOperationsRejectsReplacedFilesBeforeTheirTurn(symlink: Bool) async throws {
+    let fixture = try HostFixture(#"""
+    while [ "$1" != "--" ]; do shift; done
+    /bin/cat "$2" >> "$0.record"
+    """#)
+    defer { fixture.remove() }
+    let first = fixture.directory.appendingPathComponent("first")
+    let second = fixture.directory.appendingPathComponent("second")
+    let replacement = fixture.directory.appendingPathComponent("replacement")
+    try Data("first".utf8).write(to: first)
+    try Data("second".utf8).write(to: second)
+    try Data("private".utf8).write(to: replacement)
+    let operations = HostOperations(scp: fixture.executable)
+    await #expect(throws: HostOperationError.invalidFiles) {
+        try await operations.upload(files: [first, second], to: "test") { done, _ in
+            guard done == 1 else { return }
+            do {
+                try FileManager.default.removeItem(at: second)
+                if symlink {
+                    try FileManager.default.createSymbolicLink(at: second, withDestinationURL: replacement)
+                } else {
+                    try FileManager.default.moveItem(at: replacement, to: second)
+                }
+            } catch { Issue.record(error) }
+        }
+    }
+    #expect(try String(contentsOf: fixture.record, encoding: .utf8) == "first")
 }
 
 @Test func hostOperationsRejectsInvalidUploadsBeforeSendingAnyFiles() async throws {

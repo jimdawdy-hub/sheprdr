@@ -70,7 +70,7 @@ struct HostOperations: Sendable {
         """
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("Sheprdr-\(UUID()).command").path
         let handle = try lifetime.createTerminalFile(at: path)
-        defer { lifetime.removeTerminalFile(at: path) }
+        defer { lifetime.removeTemporaryFile(at: path) }
         do {
             try handle.write(contentsOf: Data(script.utf8))
             try handle.close()
@@ -100,7 +100,7 @@ struct HostOperations: Sendable {
         guard WorkspaceConfig.isSSHTarget(target) else { throw HostOperationError.invalidTarget }
         guard Self.isUploadDirectory(directory) else { throw HostOperationError.invalidDirectory }
         guard !files.isEmpty else { throw HostOperationError.invalidFiles }
-        for file in files {
+        let selected = try files.map { file -> stat in
             try Task.checkCancellation()
             let path = file.path
             var info = stat()
@@ -108,10 +108,14 @@ struct HostOperations: Sendable {
                   path.hasPrefix("/"), path.rangeOfCharacter(from: .controlCharacters) == nil,
                   lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
                   FileManager.default.isReadableFile(atPath: path) else { throw HostOperationError.invalidFiles }
+            return info
         }
         let destination = target + ":" + directory + (directory.hasSuffix("/") ? "" : "/")
         for (index, file) in files.enumerated() {
-            let arguments = ["-q", "-B"] + Self.batchOptions + ["--", file.path, destination]
+            let path = try lifetime.createUploadPath(named: (file.path as NSString).lastPathComponent)
+            defer { lifetime.removeTemporaryFile(at: path) }
+            try stageUpload(file, selected: selected[index], at: path)
+            let arguments = ["-q", "-B"] + Self.batchOptions + ["--", path, destination]
             do {
                 try await HostCommand.run(scp, arguments: arguments, timeout: .seconds(1800), lifetime: lifetime)
             } catch HostOperationError.commandFailed {
@@ -119,6 +123,35 @@ struct HostOperations: Sendable {
             }
             try Task.checkCancellation()
             await progress(index + 1, files.count)
+        }
+    }
+
+    // scp reopens its source by name. Give it a private snapshot of the verified descriptor.
+    private func stageUpload(_ file: URL, selected: stat, at path: String) throws {
+        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw HostOperationError.invalidFiles }
+        defer { close(fd) }
+        var current = stat()
+        guard fstat(fd, &current) == 0, current.st_mode & S_IFMT == S_IFREG,
+              current.st_dev == selected.st_dev, current.st_ino == selected.st_ino
+        else { throw HostOperationError.invalidFiles }
+
+        // Cloning file flags such as immutable could prevent cleanup.
+        if current.st_flags == 0, fclonefileat(fd, AT_FDCWD, path, 0) == 0 { return }
+        let mode = (current.st_mode & 0o777) | S_IRUSR
+        let copy = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode)
+        guard copy >= 0 else { throw HostOperationError.uploadFailed }
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        let output = FileHandle(fileDescriptor: copy, closeOnDealloc: true)
+        do {
+            while let chunk = try input.read(upToCount: 1 << 20) {
+                try lifetime.whileRunning {}
+                try output.write(contentsOf: chunk)
+            }
+            try output.close()
+        } catch {
+            if error is CancellationError { throw error }
+            throw HostOperationError.uploadFailed
         }
     }
 

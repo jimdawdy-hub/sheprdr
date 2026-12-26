@@ -8,7 +8,7 @@ enum HostCommand {
         private let lock = NSLock()
         private var stopped = false
         private var children = Set<pid_t>()
-        private var terminalFiles = Set<String>()
+        private var temporaryFiles: [String: () -> Void] = [:]
 
         func whileRunning<T>(_ work: () throws -> T) throws -> T {
             try lock.withLock {
@@ -37,22 +37,30 @@ enum HostCommand {
             try whileRunning {
                 let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o700)
                 guard fd >= 0 else { throw HostOperationError.terminalFailed }
-                terminalFiles.insert(path)
+                temporaryFiles[path] = { unlink(path) }
                 return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             }
         }
 
-        func removeTerminalFile(at path: String) {
-            lock.withLock {
-                if terminalFiles.remove(path) != nil { unlink(path) }
+        func createUploadPath(named name: String) throws -> String {
+            try whileRunning {
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+                guard mkdir(folder, 0o700) == 0 else { throw HostOperationError.uploadFailed }
+                let path = folder + "/" + name
+                temporaryFiles[path] = { unlink(path); rmdir(folder) }
+                return path
             }
+        }
+
+        func removeTemporaryFile(at path: String) {
+            lock.withLock { temporaryFiles.removeValue(forKey: path)?() }
         }
 
         func stop() {
             lock.withLock {
                 stopped = true
-                for path in terminalFiles { unlink(path) }
-                terminalFiles.removeAll()
+                for remove in temporaryFiles.values { remove() }
+                temporaryFiles.removeAll()
                 for pid in children { reap(pid) }
                 children.removeAll()
             }
