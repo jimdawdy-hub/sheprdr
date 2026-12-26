@@ -1,0 +1,55 @@
+# Sheprdr changelog
+
+## [v.0.1.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.1.0) (2026-12-26)
+
+### Upgrading
+
+- **Cotal is off by default.** Existing agent assignments stay in the file. To start the watcher, open **Settings → Integrations**, enable Cotal and save. The workspace also works without a `[cotal]` section.
+- **Clipboard preferences carry forward.** The four v.0.0.2 modes still work, including `none` and `mac_to_guest`. New workspaces default to `focused`. If your existing profile uses `shared`, new copies can reach every connected clipboard peer, now including native RDP peers without SSH.
+- Audio starts muted. SSH telemetry is opt-in. For source builds, install Opus and rerun `make native-deps` to build the display and audio channels.
+
+### Workspace and input
+
+- Switch among a uniform grid, Hero with a filmstrip, a pinned pair and resizable pop-out windows. Drag to reorder, double-click to rename, hide offline hosts and save named workspaces.
+- Use **⌘K** to open the command palette and **⌘1–9** to focus a visible desktop. Broadcast keyboard input and explicit pastes only to checked desktops. Press Escape to release them all.
+- With Cotal enabled, assign agents from tile menus and inspect warnings, stale data and observer status from the sidebar.
+
+### Remote desktops
+
+- Connect to Windows Remote Desktop, GNOME Desktop Sharing, KDE Plasma or xrdp with a hostname and port. Check the service and network path in Connection Doctor. Credential and certificate failures pause automatic reconnects.
+- RDP updates a display layer from new framebuffer revisions, requests resolution changes when supported, and shares text and images through the native clipboard channel.
+- Each Sunshine stream runs in its own signed helper. Use tile speakers or **Audio Follows Focus** to play audio from RDP or Sunshine.
+- Copy an original-resolution screenshot or request an alert when a desktop changes or becomes idle.
+
+### Host tools
+
+- Drop files onto a desktop with SSH configured. Confirm the destination before transfer. The progress indicator counts completed files. An interrupted upload can leave a partial file.
+- Open SSH in Terminal, request Linux CPU, memory and GPU readings, confirm an xrdp or Sunshine service restart, or send a Wake-on-LAN packet to a configured adapter.
+
+[Installation and limits](README.md) · [Compare with v.0.0.2](https://github.com/jimdawdy-hub/sheprdr/compare/v.0.0.2..v.0.1.0)
+
+## [v.0.0.2](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.0.2) (2026-12-20)
+
+### Desktop rendering
+
+- Sheprdr pauses drawing when you minimize or fully cover the window, zoom another desktop, or scroll a tile out of view. Connection monitoring and disconnect controls stay active.
+- RDP resumes with its latest image. Moonlight discards queued video while hidden and requests a fresh keyframe when visible again.
+
+### Clipboard
+
+- **Settings → Clipboard** adds Shared, Mac → Guest, and None. **Help → Clipboard Help** explains setup and shortcuts.
+- **New workspaces default to Shared.** New plain-text copies can reach the Mac and every guest with a connected clipboard helper. Existing focused profiles keep their behavior until you change modes.
+- Use **Command–V** to paste Mac text into the focused desktop. Use **Command–Shift–V** for RDP terminals that expect Control–Shift–V.
+
+### Setup and connections
+
+- First-run VM Setup adds manual entry, network discovery, and connection tests. The Cotal sidebar can be hidden, and you can edit shortcuts in Settings.
+- RDP can remember a self-signed certificate after approval and offer a new sign-in when authentication fails. Sheprdr retires ended sessions before reconnecting.
+
+[Compare changes since v.0.0.1](https://github.com/jimdawdy-hub/sheprdr/compare/v.0.0.1...v.0.0.2)
+
+## [v.0.0.1](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.0.1) (2026-11-30)
+
+The first Intel Mac alpha brought RDP desktops and a Sunshine stream into one workspace. It included keyboard and pointer routing, zoom, Return to Mac, a read-only Cotal roster, and plain-text clipboard sharing.
+
+[First alpha acceptance results](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)

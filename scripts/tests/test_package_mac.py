@@ -1,10 +1,21 @@
 """Integration checks on the actual staged app, including helper launch without a stream."""
 from pathlib import Path
+import plistlib
+import re
 import subprocess
 import sys
 import unittest
 
 bundle = Path(__file__).resolve().parents[2] / "app" / ".build" / "Sheprdr.app"
+
+
+class ReleaseBundleTests(unittest.TestCase):
+    def test_version_matches_changelog(self):
+        changelog = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
+        release = re.search(r"^## \[v\.(\d+\.\d+\.\d+)\]", changelog.read_text(), re.MULTILINE)
+        self.assertIsNotNone(release)
+        info = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleShortVersionString"], release.group(1))
 
 
 class MoonlightBundleTests(unittest.TestCase):

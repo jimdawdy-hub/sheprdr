@@ -2,9 +2,23 @@
 
 Sheprdr puts RDP and Sunshine desktops in one Intel Mac workspace. Switch layouts, move a desktop to another monitor, and paste text into the focused guest. Cotal is optional and off by default.
 
-**v.0.0.1** is the first private alpha. It was tested on an Intel Mac running macOS 14.8.7 with two KDE xrdp sessions and an Omarchy Sunshine session. [Release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.0.1) · [Mac acceptance](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)
+**[v.0.1.0 for Intel Mac](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.1.0)** is a prerelease for macOS 14 or later. See the [changelog](CHANGELOG.md) and [Windows and Linux setup](#connect-to-a-windows-or-linux-desktop).
+
+**Upgrading from v.0.0.2** — Keep your existing profile. All four clipboard modes still work, including disabled sharing. Check **Settings → Clipboard** before connecting. In Shared mode, connected RDP desktops can now receive new copies without SSH. New workspaces use Focused mode. Enable Cotal under **Settings → Integrations** to restore the agent roster.
 
 ## Install on the Mac
+
+Download `Sheprdr-v.0.1.0-macOS-x86_64.zip` and `SHA256SUMS` from the [release page](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.1.0). In the download directory, compare the ZIP checksum with the published value, extract the app and verify the bundle.
+
+```sh
+shasum -a 256 Sheprdr-v.0.1.0-macOS-x86_64.zip
+ditto -x -k Sheprdr-v.0.1.0-macOS-x86_64.zip Sheprdr-v.0.1.0
+codesign --verify --deep --strict Sheprdr-v.0.1.0/Sheprdr.app
+```
+
+This Intel build is ad-hoc signed and has no Apple notarization. macOS may block opening a downloaded build. You can build from source using the instructions below. Quit the previous version before opening the new app so only one copy manages the clipboard.
+
+### Build from source
 
 You need an Intel Mac with macOS 14 or later, an Apple toolchain with Swift 6, Go 1.25 or later, Python 3.9 or later, Git, Make, CMake, pkg-config, OpenSSL 3 and Opus. Use Xcode or compatible Command Line Tools. The build detects Homebrew's `openssl@3` or uses `OPENSSL_ROOT_DIR` if set. Install `opus` with Homebrew to provide `libopus.a`, its pkg-config file and the license notice.
 
@@ -12,6 +26,7 @@ From the checkout containing the workspace changes, build and verify the bundle.
 
 ```sh
 make native-deps
+make test
 make test-native
 make package-mac
 codesign --verify --deep --strict app/.build/Sheprdr.app
@@ -85,6 +100,8 @@ Choose a layout in the toolbar or the **View** menu. The menu also offers full s
 
 Use **Settings → Keybindings** to change the default zoom and Return to Mac shortcuts. Turn off numbered shortcuts there if the guest needs **⌘1** through **⌘9**.
 
+**⌘,** opens Settings, **⌃⌘F** toggles full screen, and **⌘Q** quits Sheprdr. These shortcuts stay on the Mac during guest input and broadcast. A custom Zoom or Return to Mac binding takes precedence.
+
 On servers with RDP Display Control, **Zoom**, **Hero** and pop-out windows request the view’s pixel dimensions once the size settles. For a fixed desktop, clear **Fit resolution to zoom, Hero and pop-out windows** in VM Setup or set `dynamic_resolution = false` on the RDP tile. Reconnect to apply the change.
 
 ### Listen to desktop audio
@@ -126,7 +143,9 @@ In **VM Setup**, enter an **SSH target** such as `user@host` or an alias from yo
 - **Restart Remote Desktop Service** asks for confirmation before restarting Linux xrdp via noninteractive sudo or the Sunshine user service. Restarting a service can disconnect other users. This action does not manage Windows or GNOME services.
 - **Wake-on-LAN** sends a local network wake packet to the configured `wake_mac` address. It requires a compatible adapter on the local network and works without SSH.
 
-If you change the desktop address, protocol, RDP port or user while connected, disconnect the old desktop to use the new host actions.
+Sheprdr checks each file’s identity before and after confirmation and sends a private local copy. Allow free space for the largest file. Finish editing files before dropping them. The same file can still change in place before its copy starts.
+
+If you change the desktop address, protocol, RDP port, user or Sunshine app while connected, reconnect the tile to resume input and clipboard sharing. Renaming the tile leaves the connection and any uploads running.
 
 ### Enable Cotal
 
@@ -151,9 +170,12 @@ Open **Settings → Clipboard** or **Help → Clipboard Help** for sharing optio
 
 Copy plain text, click the connected desktop or its **Focus** button, then press **Command–V** or choose **Edit → Paste**. You can copy before selecting the desktop. This works with the default profile and requires no SSH setup. In an RDP terminal that uses Control–Shift–V, press **Command–Shift–V**. Use the guest’s own paste shortcut to paste its existing clipboard.
 
-Enable clipboard redirection on the RDP server for two-way text and image copies. The Mac uses PNG or TIFF. RDP uses PNG or uncompressed 24-bit or 32-bit Windows bitmaps. Images are limited to 8,192 pixels per side, 16 megapixels and 64 MiB per transfer. The workspace byte limit applies to text. Sheprdr skips files and items marked concealed or transient when sharing automatically over RDP.
+Sheprdr skips file URLs and Mac clipboard items marked concealed or transient during automatic sharing on both protocols. An explicit paste or clipboard push can still send marked text. Only use it on a trusted desktop.
+
+Enable clipboard redirection on the RDP server for two-way text and image copies. The Mac uses PNG or TIFF. RDP uses PNG or uncompressed 24-bit or 32-bit Windows bitmaps. Images are limited to 8,192 pixels per side, 16 megapixels and 64 MiB per transfer. The workspace byte limit applies to text.
 
 Sunshine receives manually pasted text through Moonlight. For automatic two-way text sharing on Sunshine, set up the SSH helper below.
+After changing the SSH target, clipboard login or display system, reconnect before sharing the clipboard with that destination.
 
 ### Enable Sunshine clipboard sharing
 
