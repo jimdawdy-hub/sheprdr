@@ -40,9 +40,18 @@ struct SheprdrMoonlightSession {
     size_t next, frames_count, queued_bytes;
 };
 
-// moonlight-common-c keeps its stream in process globals. Its callbacks do
-// not all take a context. Ownership lasts until LiStopConnection returns.
+// moonlight-common-c keeps its stream in process globals. LiStopConnection
+// joins video workers, but the context-free AsyncTerm callback is detached.
 static _Atomic(SheprdrMoonlightSession *) active_stream;
+static pthread_mutex_t termination_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// Never hold stream->lock here. AsyncTerm takes termination_lock first and
+// may still be waiting for stream->lock after loading the active pointer.
+static void retire_stream(void) {
+    pthread_mutex_lock(&termination_lock);
+    atomic_store(&active_stream, NULL);
+    pthread_mutex_unlock(&termination_lock);
+}
 
 const char *sheprdr_moonlight_launch_parameters(void) {
     return LiGetLaunchUrlQueryParameters();
@@ -148,13 +157,20 @@ static void stage_starting(int stage) {
 }
 
 static void connection_terminated(int error) {
+    pthread_mutex_lock(&termination_lock);
     SheprdrMoonlightSession *stream = atomic_load(&active_stream);
-    pthread_mutex_lock(&stream->lock);
-    stream->terminated = true;
-    stream->status.error_code = error;
-    discard_frames(stream);
-    pthread_cond_signal(&stream->changed);
-    pthread_mutex_unlock(&stream->lock);
+    if (stream != NULL) {
+        pthread_mutex_lock(&stream->lock);
+        if (!stream->stopping && !stream->terminated &&
+            (stream->status.phase == SHEPRDR_MOONLIGHT_CONNECTING || stream->status.phase == SHEPRDR_MOONLIGHT_READY)) {
+            stream->terminated = true;
+            stream->status.error_code = error;
+            discard_frames(stream);
+            pthread_cond_signal(&stream->changed);
+        }
+        pthread_mutex_unlock(&stream->lock);
+    }
+    pthread_mutex_unlock(&termination_lock);
 }
 
 static void *stream_worker(void *context) {
@@ -193,8 +209,8 @@ static void *stream_worker(void *context) {
 
     pthread_mutex_lock(&stream->lock);
     stream->finished = true;
-    atomic_store(&active_stream, NULL);
     pthread_mutex_unlock(&stream->lock);
+    retire_stream();
     return NULL;
 }
 
@@ -257,7 +273,7 @@ SheprdrMoonlightSession *sheprdr_moonlight_start(const SheprdrMoonlightOptions *
         return NULL;
     }
     if (pthread_create(&stream->worker, NULL, stream_worker, stream) != 0) {
-        atomic_store(&active_stream, NULL);
+        retire_stream();
         sheprdr_moonlight_destroy(stream);
         return NULL;
     }
