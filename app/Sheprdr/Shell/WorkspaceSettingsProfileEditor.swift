@@ -20,6 +20,8 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
     private let width = NSTextField()
     private let height = NSTextField()
     private let fps = NSTextField()
+    private let dynamicResolution = NSButton(checkboxWithTitle: "Fit resolution to zoom, Hero and pop-out windows", target: nil, action: nil)
+    private let autoReconnect = NSPopUpButton()
     private let ssh = NSTextField()
     private let loginID = NSTextField()
     private let sessionType = NSPopUpButton()
@@ -87,6 +89,11 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         size.distribution = .fill
         width.widthAnchor.constraint(equalTo: height.widthAnchor).isActive = true
         form.row("Desktop size", size)
+        dynamicResolution.identifier = .init("vm.dynamicResolution")
+        rdpRows.append(form.row("", dynamicResolution))
+        autoReconnect.identifier = .init("vm.autoReconnect")
+        autoReconnect.addItems(withTitles: ["Use workspace setting", "On", "Off"])
+        form.row("Auto-reconnect", autoReconnect)
 
         ssh.placeholderString = "Optional SSH alias or user@host"
         loginID.placeholderString = "Optional graphical login ID"
@@ -136,6 +143,8 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         width.stringValue = String(profile.width)
         height.stringValue = String(profile.height)
         fps.stringValue = String(profile.fps)
+        dynamicResolution.state = profile.dynamicResolution == false ? .off : .on
+        autoReconnect.selectItem(at: profile.autoReconnect.map { $0 ? 1 : 2 } ?? 0)
         ssh.stringValue = profile.sshTarget
         loginID.stringValue = profile.clipboardSession
         let typeIndex = ["x11": 1, "wayland": 2][profile.sessionType ?? ""] ?? 0
@@ -213,7 +222,9 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         value.host = DesktopDiscovery.normalizedAddress(host.stringValue) ?? host.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.label.isEmpty { value.label = value.host }
         value.kind = service.indexOfSelectedItem == 1 ? .moonlight : .rdp
+        value.autoReconnect = [1: true, 2: false][autoReconnect.indexOfSelectedItem]
         if value.kind == .rdp {
+            value.dynamicResolution = dynamicResolution.state == .off ? false : profile.dynamicResolution.map { _ in true }
             value.port = try integer(port, name: "port", range: 1...65_535)
             value.username = username.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !password.stringValue.isEmpty && value.username.isEmpty {

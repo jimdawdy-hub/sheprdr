@@ -4,6 +4,45 @@ import Testing
 @testable import SheprdrCompanion
 
 struct WorkspaceSettingsTests {
+    @Test @MainActor func setupPersistsFixedResolutionAndPerDesktopRetryOverrides() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try WorkspaceSettingsStore(url: url)
+        let settings = WorkspaceSettingsController(store: store) { _ in }
+        settings.showVMSetup(address: "desktop.example")
+        defer { settings.window.close() }
+        let root = try #require(settings.window.contentView)
+        let auto = try #require(root.findSettingsView("vm.autoReconnect", type: NSPopUpButton.self))
+        let adapt = try #require(root.findSettingsView("vm.dynamicResolution", type: NSButton.self))
+        let save = try #require(root.findSettingsView("vm.save", type: NSButton.self))
+        #expect(adapt.state == .on && auto.indexOfSelectedItem == 0)
+        #expect(auto.itemTitles == ["Use workspace setting", "On", "Off"])
+        adapt.state = .off
+        auto.selectItem(at: 2)
+        save.performClick(nil)
+        let saved = try #require(try WorkspaceSettingsStore(url: url).config.tiles.last)
+        #expect(saved.dynamicResolution == false && saved.autoReconnect == false)
+        settings.showVMSetup(profileID: saved.id)
+        let page = try #require(settings.window.contentView)
+        let reconnect = try #require(page.findSettingsView("vm.autoReconnect", type: NSPopUpButton.self))
+        let dynamic = try #require(page.findSettingsView("vm.dynamicResolution", type: NSButton.self))
+        #expect(dynamic.state == .off && reconnect.indexOfSelectedItem == 2)
+        reconnect.selectItem(at: 1)
+        dynamic.state = .on
+        let update = try #require(page.findSettingsView("vm.save", type: NSButton.self))
+        update.performClick(nil)
+        #expect(store.config.tiles.last?.autoReconnect == true && store.config.tiles.last?.dynamicResolution != false)
+        reconnect.selectItem(at: 0)
+        update.performClick(nil)
+        #expect(store.config.tiles.last?.autoReconnect == nil)
+        let sun = WorkspaceProfile(host: "sun.test", kind: .moonlight)
+        try store.save(profile: sun)
+        settings.showVMSetup(profileID: sun.id)
+        let sunshine = try #require(settings.window.contentView)
+        let excluded = try #require(sunshine.findSettingsView("vm.dynamicResolution", type: NSButton.self))
+        #expect(excluded.isHiddenOrHasHiddenAncestor)
+    }
+
     @Test @MainActor func forgettingAnRDPCertificateRequiresSavingTheProfile() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
