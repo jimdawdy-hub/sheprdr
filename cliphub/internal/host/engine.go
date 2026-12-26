@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"hash/maphash"
 	"io"
 	"sync"
 	"time"
@@ -60,11 +61,14 @@ type event struct {
 	err     error
 }
 
+var pushSeed = maphash.MakeSeed()
+
 type linkState struct {
 	link        Link
 	session     clipboard.SessionID
 	ackDeadline time.Time
 	waitForMac  bool
+	pushHash    *uint64
 }
 
 type engine struct {
@@ -190,7 +194,9 @@ func (e *engine) handle(next event) {
 			e.disconnect(next.guest, next.session)
 			return
 		}
-		if e.focus.GuestLease(next.guest) != packet.Update.Lease {
+		// A clipboard manager can re-publish a targeted push without its Mac privacy markers.
+		echo := link.pushHash != nil && *link.pushHash == maphash.String(pushSeed, packet.Update.Text)
+		if echo || e.focus.GuestLease(next.guest) != packet.Update.Lease {
 			e.focus.router.TrackRevision(next.guest, packet.Update.Session, packet.Update.Sequence)
 			return
 		}
@@ -262,6 +268,10 @@ func (e *engine) accept(origin string, update clipboard.Update) {
 		e.post(origin, "invalid_clipboard_data")
 		return
 	}
+	if link := e.links[origin]; link.pushHash != nil && len(deliveries) > 0 {
+		link.pushHash = nil
+		e.links[origin] = link
+	}
 	e.deliver(deliveries, false)
 }
 
@@ -283,9 +293,17 @@ func (e *engine) deliver(deliveries []clipboard.Delivery, explicit bool) {
 			continue
 		}
 		if explicit || e.focus.mode == clipboard.MacToGuest || e.focus.GuestLease(delivery.Target) != 0 {
-			if e.write(delivery.Target, delivery.Packet()) && explicit {
+			if !e.write(delivery.Target, delivery.Packet()) {
+				continue
+			}
+			link := e.links[delivery.Target]
+			link.pushHash = nil
+			if explicit {
+				hash := maphash.String(pushSeed, delivery.Update.Text)
+				link.pushHash = &hash
 				e.post(delivery.Target, "sent")
 			}
+			e.links[delivery.Target] = link
 		}
 	}
 }
