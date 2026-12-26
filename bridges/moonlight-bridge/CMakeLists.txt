@@ -11,7 +11,7 @@ set(MOONLIGHT_BUILD "${CMAKE_CURRENT_SOURCE_DIR}/../../vendor/build/moonlight-co
 find_library(MOONLIGHT_LIBRARY moonlight-common-c PATHS "${MOONLIGHT_BUILD}" REQUIRED NO_DEFAULT_PATH)
 find_library(MOONLIGHT_ENET enet PATHS "${MOONLIGHT_BUILD}/enet" REQUIRED NO_DEFAULT_PATH)
 
-add_library(sheprdr_moonlight STATIC moonlight_session.c sunshine_identity.c)
+add_library(sheprdr_moonlight STATIC moonlight_session.c moonlight_ipc.c sunshine_identity.c)
 target_include_directories(sheprdr_moonlight PUBLIC include PRIVATE "${MOONLIGHT_SOURCE}/src")
 if(SHEPRDR_OPENSSL_HEADERS AND IS_DIRECTORY "${SHEPRDR_OPENSSL_HEADERS}/openssl")
     target_include_directories(sheprdr_moonlight BEFORE PRIVATE "${SHEPRDR_OPENSSL_HEADERS}")
@@ -27,6 +27,10 @@ install(FILES include/sheprdr_moonlight.h include/sheprdr_sunshine.h DESTINATION
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sheprdr-moonlight.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 
 if(BUILD_TESTING)
+    add_executable(sheprdr_moonlight_ipc_test tests/ipc_test.c)
+    target_link_libraries(sheprdr_moonlight_ipc_test PRIVATE sheprdr_moonlight)
+    add_test(NAME sheprdr_moonlight_ipc_test COMMAND sheprdr_moonlight_ipc_test)
+    set_tests_properties(sheprdr_moonlight_ipc_test PROPERTIES TIMEOUT 10)
     add_executable(sheprdr_moonlight_test tests/stream_test.c)
     target_link_libraries(sheprdr_moonlight_test PRIVATE sheprdr_moonlight)
     add_test(NAME sheprdr_moonlight_test COMMAND sheprdr_moonlight_test)
