@@ -32,9 +32,17 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     let window: NSWindow
     private let store: WorkspaceSettingsStore
     private let onSave: (WorkspaceConfig) -> Void
+    var savePassword: ((String, WorkspaceConfig.Tile, String) -> OSStatus)?
     private let zoom = NSTextField()
     private let toMac = NSTextField()
+    private let numberShortcuts = NSButton(checkboxWithTitle: "Use ⌘1 through ⌘9 to focus desktops", target: nil, action: nil)
     private let keyStatus = NSTextField(wrappingLabelWithString: "")
+    private let cotalEnabled = NSButton(checkboxWithTitle: "Enable Cotal", target: nil, action: nil)
+    private let cotalPath = NSTextField()
+    private let cotalSpace = NSTextField()
+    private let cotalStatus = NSTextField(wrappingLabelWithString: "")
+    private var clipboardButtons: [(mode: String, button: NSButton)] = []
+    private let clipboardStatus = NSTextField(wrappingLabelWithString: "")
     private var editor: WorkspaceSettingsProfileEditor?
     private var transient = PendingRDPLogins()
 
@@ -62,6 +70,7 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
             self?.transient.remember(password, for: tile)
             self?.onSave(config)
         }
+        editor.savePassword = savePassword
         self.editor = editor
         present(tab: 0, title: "VM Setup", body: editor.form)
     }
@@ -74,9 +83,12 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         toMac.stringValue = store.config.window.macHotkey.displayString
         zoom.identifier = .init("keys.zoom")
         toMac.identifier = .init("keys.mac")
+        numberShortcuts.identifier = .init("keys.numberShortcuts")
+        numberShortcuts.state = store.config.window.numberShortcuts ? .on : .off
         keyStatus.stringValue = ""
         form.row("Overview / Zoom", zoom)
         form.row("Return to Mac", toMac)
+        form.addArrangedSubview(numberShortcuts)
         form.row("Detach Moonlight", NSTextField(labelWithString: "Control + Option + Shift + Q (reserved)"))
         form.note("Enter modifiers and a key, for example ctrl+opt+shift+z.")
         let save = NSButton(title: "Save Keybindings", target: self, action: #selector(saveKeys))
@@ -86,8 +98,82 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         present(tab: 1, title: "Keybindings", body: form)
     }
 
+    func showIntegrations() {
+        editor?.stop()
+        editor = nil
+        let form = SettingsForm()
+        cotalEnabled.state = store.config.cotal.enabled ? .on : .off
+        cotalPath.stringValue = store.config.cotal.executablePath
+        cotalSpace.stringValue = store.config.cotal.space
+        cotalEnabled.identifier = .init("cotal.enabled")
+        cotalPath.identifier = .init("cotal.executable")
+        cotalSpace.identifier = .init("cotal.space")
+        cotalStatus.stringValue = ""
+        form.addArrangedSubview(cotalEnabled)
+        form.note("Run the Cotal watcher to show live agent status in the sidebar and on assigned desktops.")
+        form.row("Executable", cotalPath)
+        form.row("Space", cotalSpace)
+        form.note("Enter the full path to your trusted Cotal executable. Paths beginning with ~/ are supported.")
+        let save = NSButton(title: "Save Integrations", target: self, action: #selector(saveIntegrations))
+        save.identifier = .init("cotal.save")
+        form.addArrangedSubview(save)
+        form.full(cotalStatus)
+        present(tab: 2, title: "Integrations", body: form)
+    }
+
+    func showClipboard() {
+        editor?.stop()
+        editor = nil
+        let form = SettingsForm()
+        let choices = [
+            ("focused", "Focused", "Share new copies between this Mac and the desktop receiving keyboard input."),
+            ("shared", "Shared", "Share new copies with every connected desktop that supports clipboard sharing. Copies from one guest can reach the others."),
+            ("mac_to_guest", "Mac → Guest", "Send new Mac copies to all connected desktops with clipboard access. Guest copies stay on the original desktop."),
+            ("none", "None", "Keep clipboards private. Block automatic sharing, direct paste from this Mac and Broadcast paste. Copy and paste still work within each desktop.")
+        ]
+        clipboardButtons = choices.map { mode, title, detail in
+            let button = NSButton(radioButtonWithTitle: title, target: self, action: #selector(selectClipboardMode(_:)))
+            button.identifier = .init("clipboard.\(mode)")
+            button.state = mode == store.config.clipboard.mode ? .on : .off
+            button.setAccessibilityHelp(detail)
+            form.addArrangedSubview(button)
+            form.note(detail)
+            return (mode, button)
+        }
+        let save = NSButton(title: "Save Clipboard", target: self, action: #selector(saveClipboard))
+        save.identifier = .init("clipboard.save")
+        form.addArrangedSubview(save)
+        clipboardStatus.stringValue = ""
+        form.full(clipboardStatus)
+        form.note("RDP shares text and images natively when the host allows clipboard redirection. Sunshine needs an SSH helper for automatic text sharing. Use ⌘V to paste Mac text directly without SSH.")
+        form.note("Use Ctrl+C and Ctrl+V inside Windows and Linux apps. Many Linux terminals use Ctrl+Shift+C and Ctrl+Shift+V. Use ⇧⌘V to paste Mac text into an RDP terminal.")
+        form.note("Broadcast Input sends your paste to every selected desktop. Press Esc to stop broadcasting.")
+        present(tab: 3, title: "Clipboard", body: form)
+    }
+
+    @objc private func selectClipboardMode(_ sender: NSButton) {
+        for choice in clipboardButtons {
+            choice.button.state = choice.button === sender ? .on : .off
+        }
+        clipboardStatus.stringValue = ""
+    }
+
+    @objc private func saveClipboard() {
+        guard let choice = clipboardButtons.first(where: { $0.button.state == .on }) else { return }
+        do {
+            let updated = try store.save(clipboardMode: choice.mode)
+            onSave(updated)
+            clipboardStatus.stringValue = "Clipboard settings saved."
+        } catch {
+            if let active = clipboardButtons.first(where: { $0.mode == store.config.clipboard.mode }) {
+                selectClipboardMode(active.button)
+            }
+            clipboardStatus.stringValue = error.localizedDescription
+        }
+    }
+
     private func present(tab: Int, title: String, body: SettingsForm) {
-        let tabs = NSSegmentedControl(labels: ["VM Setup", "Keybindings"], trackingMode: .selectOne,
+        let tabs = NSSegmentedControl(labels: ["VM Setup", "Keybindings", "Integrations", "Clipboard"], trackingMode: .selectOne,
                                      target: self, action: #selector(switchTab(_:)))
         tabs.selectedSegment = tab
         let done = NSButton(title: "Done", target: self, action: #selector(closeWindow))
@@ -107,12 +193,27 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     }
 
     @objc private func switchTab(_ tabs: NSSegmentedControl) {
-        if tabs.selectedSegment == 0 { showVMSetup() } else { showKeybindings() }
+        switch tabs.selectedSegment {
+        case 1: showKeybindings()
+        case 2: showIntegrations()
+        case 3: showClipboard()
+        default: showVMSetup()
+        }
+    }
+
+    @objc private func saveIntegrations() {
+        do {
+            let updated = try store.saveCotal(enabled: cotalEnabled.state == .on,
+                                               executable: cotalPath.stringValue, space: cotalSpace.stringValue)
+            onSave(updated)
+            cotalStatus.stringValue = "Integrations saved."
+        } catch { cotalStatus.stringValue = error.localizedDescription }
     }
 
     @objc private func saveKeys() {
         do {
-            let config = try store.save(zoomHotkey: zoom.stringValue, macHotkey: toMac.stringValue)
+            let config = try store.save(zoomHotkey: zoom.stringValue, macHotkey: toMac.stringValue,
+                                        numberShortcuts: numberShortcuts.state == .on)
             onSave(config)
             keyStatus.stringValue = "Keybindings saved."
         } catch { keyStatus.stringValue = error.localizedDescription }
@@ -127,7 +228,7 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     }
 }
 
-/// A native, scrollable form shared by the two Settings pages.
+/// A native, scrollable form shared by Settings pages.
 @MainActor
 final class SettingsForm: NSStackView {
     init() {

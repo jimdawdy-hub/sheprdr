@@ -16,14 +16,22 @@ struct CotalRosterStream {
             let connection: Connection?
             let connected: Bool?
             let errorReported: Bool?
+            let warningReported: Bool?
             let reason: String?
         }
 
         let schemaVersion: Int
         let stream: String
         let type: String
+        let receivedAt: String?
         let target: Target?
         let data: Payload?
+
+        var timestamp: Date? {
+            guard let receivedAt else { return nil }
+            return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(receivedAt))
+                ?? (try? Date.ISO8601FormatStyle().parse(receivedAt))
+        }
     }
 
     private let space: String
@@ -47,11 +55,17 @@ struct CotalRosterStream {
         appendSegment(bytes[start...], endsRecord: false)
     }
 
-    mutating func disconnected() {
+    mutating func disconnected(_ issue: CotalRoster.Issue? = nil) {
         pending.removeAll(keepingCapacity: false)
         discarding = false
         roster.connected = false
+        if issue == .watchExited(0), roster.issue != nil { return }
+        stale(issue ?? .observerEnded)
+    }
+
+    private mutating func stale(_ reason: CotalRoster.Issue) {
         roster.availability = .stale
+        roster.issue = reason
     }
 
     private mutating func appendSegment(_ bytes: Data, endsRecord: Bool) {
@@ -62,7 +76,7 @@ struct CotalRosterStream {
         guard bytes.count <= maximumRecordBytes - pending.count else {
             pending.removeAll(keepingCapacity: false)
             discarding = !endsRecord
-            roster.availability = .stale
+            stale(.oversizedRecord(maximumRecordBytes))
             return
         }
         pending.append(contentsOf: bytes)
@@ -74,7 +88,7 @@ struct CotalRosterStream {
 
     private mutating func consumeRecord() {
         guard let record = try? decoder.decode(Envelope.self, from: pending) else {
-            roster.availability = .stale
+            stale(.malformedRecord)
             return
         }
         guard record.stream == "watch" else { return }
@@ -84,7 +98,7 @@ struct CotalRosterStream {
             guard record.type == "error" || record.type == "end" else { return }
         }
         guard record.schemaVersion == 1 else {
-            roster.availability = .stale
+            stale(.unsupportedSchema(record.schemaVersion))
             return
         }
 
@@ -92,27 +106,29 @@ struct CotalRosterStream {
         case "snapshot":
             guard let payload = record.data, payload.filter == "roster" else { return }
             roster.connected = payload.connection?.connected
-            guard payload.connection?.connected == true, payload.connection?.errorReported != true,
-                  let agents = payload.agents else {
-                roster.availability = .stale
-                return
-            }
+            guard let connection = payload.connection else { return stale(.malformedRecord) }
+            guard connection.connected else { return stale(.connectionLost) }
+            guard connection.errorReported != true else { return stale(.connectionError) }
+            guard let agents = payload.agents else { return stale(.malformedRecord) }
             var seen: Set<String> = []
-            roster = CotalRoster(connected: true, warningReported: payload.connection?.warningReported == true, availability: .current, agents: agents.filter { seen.insert($0.id).inserted })
+            roster = CotalRoster(connected: true, warningReported: connection.warningReported == true,
+                                 availability: .current, agents: agents.filter { seen.insert($0.id).inserted },
+                                 lastSnapshotAt: record.timestamp ?? Date())
         case "connection":
             roster.connected = record.data?.connected
-            if record.data?.connected != true || record.data?.errorReported == true {
-                roster.availability = .stale
-            }
+            guard let connected = roster.connected else { return stale(.malformedRecord) }
+            guard connected else { return stale(.connectionLost) }
+            if record.data?.errorReported == true { stale(.connectionError) }
+            if let warning = record.data?.warningReported { roster.warningReported = warning }
         case "gap":
             // The watch stream also reports gaps in retained feed entries.
             // Connection gaps alone invalidate a roster snapshot.
             if record.data?.reason?.hasPrefix("Observer connection changed") == true {
-                roster.availability = .stale
+                stale(.observerGap)
             }
         case "error", "end":
             roster.connected = false
-            roster.availability = .stale
+            stale(record.type == "error" ? .observerError : .observerEnded)
         default:
             break
         }

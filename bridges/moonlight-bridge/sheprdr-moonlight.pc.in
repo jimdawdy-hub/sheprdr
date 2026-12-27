@@ -6,5 +6,5 @@ Name: sheprdr-moonlight
 Description: Sheprdr Moonlight and Sunshine bridge
 Version: 0.1.0
 Requires: libcrypto >= 3
-Libs: -L${libdir} -lsheprdr_moonlight -lmoonlight-common-c -lenet
+Libs: -L${libdir} -lsheprdr_moonlight
 Cflags: -I${includedir}

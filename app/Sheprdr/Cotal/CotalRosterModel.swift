@@ -1,4 +1,13 @@
+import Foundation
+
 struct CotalRoster: Equatable {
+    enum Issue: Equatable {
+        case malformedRecord, unsupportedSchema(Int), oversizedRecord(Int)
+        case observerGap, observerError, observerEnded
+        case connectionLost, connectionError
+        case launchFailed, readFailed, watchExited(Int32), watchSignalled(Int32)
+    }
+
     enum Availability: Equatable, Sendable {
         case loading
         case current
@@ -17,11 +26,13 @@ struct CotalRoster: Equatable {
     var connected: Bool?
     var warningReported = false
     var health: Health {
-        guard let connected else { return .connecting }
+        guard let connected else { return availability == .stale ? .degraded : .connecting }
         guard connected else { return .disconnected }
         return warningReported || availability != .current ? .degraded : .healthy
     }
 
     var availability: Availability = .loading
     var agents: [Agent] = []
+    var lastSnapshotAt: Date?
+    var issue: Issue?
 }

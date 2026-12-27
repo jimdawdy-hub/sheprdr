@@ -1,11 +1,19 @@
 #if canImport(CSheprdrRDP)
 import AppKit
 import AVFoundation
+import VideoToolbox
 
 @MainActor
 final class NativeGuestView: NSView {
     var onPointer: ((GuestPointerEvent) -> Void)?
-    private var rdpFrame: (image: CGImage, revision: UInt64)?
+    private var rdpFrame: CGImage?
+    private lazy var rdpLayer: CALayer = {
+        let video = CALayer()
+        video.contentsGravity = .resizeAspect
+        video.magnificationFilter = .nearest
+        video.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        return video
+    }()
     private var rdpStatistics = RDPDrawStatistics()
     private var moonlightStatistics = MoonlightInputStatistics()
     private var rendererEpoch: UInt64 = 0
@@ -20,7 +28,8 @@ final class NativeGuestView: NSView {
 
     var isVisibleForPresentation: Bool {
         guard let window, window.isVisible, !window.isMiniaturized else { return false }
-        return window.occlusionState.contains(.visible) && !isHiddenOrHasHiddenAncestor && visibleRect.intersects(bounds)
+        return window.occlusionState.contains(.visible) && !isHiddenOrHasHiddenAncestor &&
+            !visibleRect.intersection(bounds).isEmpty
     }
 
     var hasFrame: Bool {
@@ -32,10 +41,48 @@ final class NativeGuestView: NSView {
     var streamCanAcceptFrames: Bool { streamLayer.sampleBufferRenderer.isReadyForMoreMediaData }
     var streamNeedsReset: Bool { streamLayer.sampleBufferRenderer.requiresFlushToResumeDecoding }
 
+    func visualFingerprint() -> UInt64? {
+        guard #available(macOS 14.4, *), streamSize != nil, isVisibleForPresentation,
+              let pixels = streamLayer.sampleBufferRenderer.displayedPixelBuffer() else { return nil }
+        let format = CVPixelBufferGetPixelFormatType(pixels)
+        let bgra = format == kCVPixelFormatType_32BGRA
+        guard bgra || format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+              format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+              CVPixelBufferLockBaseAddress(pixels, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        let base = bgra ? CVPixelBufferGetBaseAddress(pixels) : CVPixelBufferGetBaseAddressOfPlane(pixels, 0)
+        let row = bgra ? CVPixelBufferGetBytesPerRow(pixels) : CVPixelBufferGetBytesPerRowOfPlane(pixels, 0)
+        let width = CVPixelBufferGetWidth(pixels)
+        let height = CVPixelBufferGetHeight(pixels)
+        guard let bytes = base?.assumingMemoryBound(to: UInt8.self), width > 0, height > 0,
+              row >= width * (bgra ? 4 : 1) else { return nil }
+        // Compare at most 96 × 54 quantized luma samples without copying a frame.
+        var signature = Hasher()
+        signature.combine(width)
+        signature.combine(height)
+        for y in stride(from: 0, to: height, by: (height + 53) / 54) {
+            let line = bytes.advanced(by: y * row)
+            for x in stride(from: 0, to: width, by: (width + 95) / 96) {
+                let luma = bgra ? (Int(line[x * 4]) + 2 * Int(line[x * 4 + 1]) + Int(line[x * 4 + 2])) / 4 : Int(line[x])
+                signature.combine(luma >> 3)
+            }
+        }
+        return UInt64(truncatingIfNeeded: signature.finalize())
+    }
+
+    func nativeScreenshot() -> CGImage? {
+        if let rdpFrame { return rdpFrame }
+        guard #available(macOS 14.4, *), streamSize != nil,
+              let pixels = streamLayer.sampleBufferRenderer.displayedPixelBuffer() else { return nil }
+        var image: CGImage?
+        guard VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &image) == noErr else { return nil }
+        return image
+    }
+
     override var isFlipped: Bool { true }
 
     private var fitted: DesktopFittedImage? {
-        if let image = rdpFrame?.image {
+        if let image = rdpFrame {
             return DesktopFittedImage(view: bounds, pixelWidth: image.width, pixelHeight: image.height)
         }
         guard let streamSize else { return nil }
@@ -46,10 +93,6 @@ final class NativeGuestView: NSView {
         (rdpFrame == nil && streamSize == nil ? NSColor.controlBackgroundColor : NSColor.black).setFill()
         // AppKit may invalidate pixels outside this tile.
         NSBezierPath(rect: bounds).fill()
-        guard let rdpFrame, let fitted else { return }
-        NSImage(cgImage: rdpFrame.image, size: fitted.rect.size)
-            .draw(in: fitted.rect, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-        rdpStatistics.recordDraw(revision: rdpFrame.revision)
     }
 
     override func updateTrackingAreas() {
@@ -64,14 +107,44 @@ final class NativeGuestView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // The card owns file transfer policy, including drops directly over the video.
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        superview?.draggingEntered(sender) ?? []
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        superview?.draggingUpdated(sender) ?? []
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        superview?.draggingExited(sender)
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        superview?.draggingEnded(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        superview?.performDragOperation(sender) ?? false
+    }
+
     override func layout() {
         super.layout()
+        if rdpFrame != nil { rdpLayer.frame = bounds }
         if streamSize != nil { streamLayer.frame = bounds }
     }
 
     func presentRDP(_ image: CGImage, revision: UInt64) {
-        rdpFrame = (image, revision)
-        needsDisplay = true
+        guard revision > rdpStatistics.latestRevision else { return }
+        if rdpFrame == nil {
+            wantsLayer = true
+            layer?.addSublayer(rdpLayer)
+            rdpLayer.frame = bounds
+            needsDisplay = true
+        }
+        rdpFrame = image
+        rdpLayer.contents = image
+        rdpStatistics.recordDraw(revision: revision)
     }
 
     func presentStream(_ buffer: CMSampleBuffer, width: Int, height: Int, sequence: UInt32) {
@@ -93,6 +166,8 @@ final class NativeGuestView: NSView {
 
     func clearFrame() {
         if rdpFrame != nil {
+            rdpLayer.contents = nil
+            rdpLayer.removeFromSuperlayer()
             rdpFrame = nil
             rdpStatistics = RDPDrawStatistics()
             lastPixel = nil
@@ -112,7 +187,7 @@ final class NativeGuestView: NSView {
         guard let window, isVisibleForPresentation else { return nil }
         switch target.transport {
         case .rdp:
-            guard let image = rdpFrame?.image, rdpStatistics.drawn > 0 else { return nil }
+            guard let image = rdpFrame, rdpStatistics.drawn > 0 else { return nil }
             return NativeFrameSample(tile: target.id, generation: target.generation, width: image.width,
                                      height: image.height, rdp: rdpStatistics)
         case .moonlight:

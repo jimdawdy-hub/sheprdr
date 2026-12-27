@@ -5,10 +5,11 @@ shared code with the package) so the tests exercise the package against
 a genuinely external client, not a mirror of itself.
 
 Modes:
-  xclippeer -d DISPLAY own [-bytes N] [-non-text]
+  xclippeer -d DISPLAY own [-bytes N] [-non-text] [-queue-request]
       Own CLIPBOARD with an N-byte payload (0 = empty selection;
       -non-text advertises only a non-text target). Prints "OWNED" once
-      acquisition is verified. Reads stdin: "X\n" (or EOF) exits.
+      acquisition is verified. -queue-request waits for the first conversion
+      request before verifying ownership. Reads stdin: "X\n" (or EOF) exits.
   xclippeer -d DISPLAY read
       Read CLIPBOARD (TARGETS negotiation, UTF8_STRING then STRING,
       full INCR receive). Prints "GOT <n>" when n bytes arrived,
@@ -44,24 +45,6 @@ static long now_ms(void) {
     struct timeval tv;
     gettimeofday(&tv, NULL);
     return tv.tv_sec * 1000L + tv.tv_usec / 1000L;
-}
-
-static int wait_owner(int ours, long ms) {
-    long deadline = now_ms() + ms;
-    for (;;) {
-        while (XPending(dpy)) {
-            XEvent e;
-            XNextEvent(dpy, &e);
-            if (e.type == SelectionClear && e.xselectionclear.window == win)
-                owned = 0;
-        }
-        Window o = XGetSelectionOwner(dpy, aCLIPBOARD);
-        if (ours ? (o == win) : (o == None)) return 1;
-        if (now_ms() >= deadline) return 0;
-        struct pollfd pfd = {.fd = ConnectionNumber(dpy), .events = POLLIN};
-        long remain = deadline - now_ms();
-        poll(&pfd, 1, (int)(remain > 2 ? remain : 2));
-    }
 }
 
 /* ---- owner side ---- */
@@ -166,11 +149,26 @@ static void serve_request(XSelectionRequestEvent *rq) {
     reply_notify(rq, None);
 }
 
-static int run_own(void) {
-    XEvent e;
+static int run_own(int queue_request) {
+    XEvent e = {0};
     XSetSelectionOwner(dpy, aCLIPBOARD, win, CurrentTime);
     XFlush(dpy);
-    if (!wait_owner(1, 2000)) { printf("TAKEFAILED\n"); fflush(stdout); return 1; }
+    if (queue_request) {
+        /* Exercise the order where a watcher responds before we verify ownership. */
+        struct pollfd pfd = {.fd = ConnectionNumber(dpy), .events = POLLIN};
+        if (!XPending(dpy)) poll(&pfd, 1, 3000);
+        if (XPending(dpy)) XPeekEvent(dpy, &e);
+        if (e.type != SelectionRequest) {
+            fprintf(stderr, "peer: expected a queued selection request\n");
+            return 1;
+        }
+    }
+    /* This round trip follows XSetSelectionOwner on the same connection.
+     * Leave early SelectionRequest events queued for the serving loop. */
+    if (XGetSelectionOwner(dpy, aCLIPBOARD) != win) {
+        puts("TAKEFAILED");
+        return 1;
+    }
     owned = 1;
     printf("OWNED\n");
     fflush(stdout);
@@ -298,15 +296,16 @@ static int run_read(void) {
 
 int main(int argc, char **argv) {
     const char *display = NULL, *mode = NULL;
-    int bytes = 4, non_text = 0;
+    int bytes = 4, non_text = 0, queue_request = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-d") && i + 1 < argc) display = argv[++i];
         else if (!strcmp(argv[i], "-bytes") && i + 1 < argc) bytes = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-non-text")) non_text = 1;
+        else if (!strcmp(argv[i], "-queue-request")) queue_request = 1;
         else mode = argv[i];
     }
     if (!display || !mode) {
-        fprintf(stderr, "usage: xclippeer -d DISPLAY own [-bytes N] [-non-text]"
+        fprintf(stderr, "usage: xclippeer -d DISPLAY own [-bytes N] [-non-text] [-queue-request]"
                         " | -d DISPLAY read\n");
         return 64;
     }
@@ -330,7 +329,7 @@ int main(int argc, char **argv) {
     int fl = fcntl(0, F_GETFL, 0);
     fcntl(0, F_SETFL, fl | O_NONBLOCK);
 
-    if (!strcmp(mode, "own")) return run_own();
+    if (!strcmp(mode, "own")) return run_own(queue_request);
     if (!strcmp(mode, "read")) return run_read();
     fprintf(stderr, "peer: unknown mode %s\n", mode);
     return 64;

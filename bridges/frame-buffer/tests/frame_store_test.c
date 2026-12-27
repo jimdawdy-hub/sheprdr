@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define REQUIRE(condition)                                                     \
     do {                                                                       \
@@ -99,6 +100,65 @@ static void test_retired_generations_are_rejected(void) {
     sheprdr_frame_store_destroy(store);
 }
 
+static uint64_t uptime_ns(void) {
+    struct timespec now;
+#ifdef __APPLE__
+    REQUIRE(clock_gettime(CLOCK_UPTIME_RAW, &now) == 0);
+#else
+    REQUIRE(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
+#endif
+    return (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+}
+
+static void test_resize_preserves_retained_pixels_and_only_damage_advances_activity(void) {
+    SheprdrFrameStore *store = sheprdr_frame_store_create();
+    REQUIRE(store != NULL);
+    REQUIRE(!sheprdr_frame_store_resize(store, 7, 1, 1));
+    REQUIRE(sheprdr_frame_store_begin(store, 7, 2, 1));
+    REQUIRE(sheprdr_frame_store_activity(store, 7).revision == 0);
+    REQUIRE(sheprdr_frame_store_activity(store, 7).damage_time_ns == 0);
+    const uint8_t source[] = {11, 0, 0, 0, 21, 0, 0, 0};
+    const SheprdrRect full = {0, 0, 2, 1};
+    const uint64_t before = uptime_ns();
+    REQUIRE(sheprdr_frame_store_update(store, 7, source, sizeof(source), 8, &full, 1));
+    const SheprdrFrameActivity first = sheprdr_frame_store_activity(store, 7);
+    REQUIRE(first.revision > 0 && first.damage_time_ns >= before && first.damage_time_ns <= uptime_ns());
+    REQUIRE(sheprdr_frame_store_activity(store, 8).revision == 0);
+    REQUIRE(!sheprdr_frame_store_resize(store, 8, 1, 2));
+    REQUIRE(!sheprdr_frame_store_resize(store, 7, 8193, 2));
+    REQUIRE(!sheprdr_frame_store_resize(store, 7, 1, 0));
+    REQUIRE(sheprdr_frame_store_resize(store, 7, 2, 1));
+    SheprdrFrame *old = sheprdr_frame_store_snapshot(store, 0);
+    REQUIRE(old && sheprdr_frame_revision(old) == first.revision);
+    REQUIRE(sheprdr_frame_store_resize(store, 7, 1, 2));
+    REQUIRE(sheprdr_frame_store_snapshot(store, 0) == NULL);
+    REQUIRE(!sheprdr_frame_store_update(store, 7, source, sizeof(source), 8, &full, 1));
+    REQUIRE(sheprdr_frame_store_activity(store, 7).revision == first.revision);
+    REQUIRE(sheprdr_frame_store_activity(store, 7).damage_time_ns == first.damage_time_ns);
+
+    const SheprdrRect bottom = {0, 1, 1, 1};
+    REQUIRE(sheprdr_frame_store_update(store, 7, source, sizeof(source), 4, &bottom, 1));
+    const SheprdrFrameActivity second = sheprdr_frame_store_activity(store, 7);
+    REQUIRE(second.revision > first.revision && second.damage_time_ns >= first.damage_time_ns);
+    SheprdrFrame *resized = sheprdr_frame_store_snapshot(store, first.revision);
+    REQUIRE(resized && sheprdr_frame_revision(resized) == second.revision);
+    REQUIRE(sheprdr_frame_generation(resized) == 7);
+    REQUIRE(sheprdr_frame_width(resized) == 1 && sheprdr_frame_height(resized) == 2);
+    REQUIRE(sheprdr_frame_stride(resized) == 4);
+    REQUIRE(pixel(resized, 0, 0) == 0 && pixel(resized, 0, 1) == 21);
+    REQUIRE(sheprdr_frame_store_end(store, 7));
+    REQUIRE(!sheprdr_frame_store_resize(store, 7, 1, 1));
+    REQUIRE(sheprdr_frame_store_activity(store, 7).revision == 0);
+    REQUIRE(sheprdr_frame_store_begin(store, 8, 1, 1));
+    REQUIRE(!sheprdr_frame_store_resize(store, 7, 1, 2));
+    REQUIRE(sheprdr_frame_store_activity(store, 8).damage_time_ns == 0);
+    sheprdr_frame_store_destroy(store);
+    REQUIRE(sheprdr_frame_width(old) == 2 && sheprdr_frame_height(old) == 1);
+    REQUIRE(pixel(old, 0, 0) == 11 && pixel(old, 1, 0) == 21);
+    sheprdr_frame_release(old);
+    sheprdr_frame_release(resized);
+}
+
 static void test_invalid_damage_does_not_partially_apply(void) {
     SheprdrFrameStore *store = sheprdr_frame_store_create();
     REQUIRE(store != NULL);
@@ -130,5 +190,6 @@ int main(void) {
     test_disjoint_damage_preserves_pixels_and_old_snapshot();
     test_retired_generations_are_rejected();
     test_invalid_damage_does_not_partially_apply();
+    test_resize_preserves_retained_pixels_and_only_damage_advances_activity();
     return 0;
 }

@@ -22,6 +22,94 @@ private func makeRouter() -> NativeInputRouter {
     )
 }
 
+@Test func paletteChordNeverLeaksKeysOrModifiersToACapturedGuest() {
+    let keyK: UInt16 = 0x28
+    for target in [desktop, moonlight, nil] {
+        var router = makeRouter()
+        _ = router.focus(target)
+        #expect(router.modifier(code: leftCommand, down: true).isEmpty)
+        let effects = router.key(code: keyK, down: true)
+        #expect(effects == [.palette])
+        #expect(router.isConsumedKey(keyK))
+        #expect(router.key(code: keyK, down: true, repeat: true).isEmpty)
+        #expect(router.key(code: keyK, down: false).isEmpty)
+        #expect(router.modifier(code: leftCommand, down: false).isEmpty)
+    }
+}
+
+@Test func numberShortcutsSwapFocusWithoutForwardingTheChordToEitherDesktop() {
+    let keys: [UInt16] = [0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1a, 0x1c, 0x19]
+    for (index, code) in keys.enumerated() {
+        var router = makeRouter()
+        _ = router.focus(desktop)
+        _ = router.modifier(code: leftCommand, down: true)
+        let effects = router.key(code: code, down: true)
+        #expect(effects == [.focusDesktop(index + 1)])
+        #expect(router.focus(moonlight).isEmpty)
+        #expect(router.key(code: code, down: true, repeat: true).isEmpty)
+        #expect(router.key(code: code, down: false).isEmpty)
+        #expect(router.modifier(code: leftCommand, down: false).isEmpty)
+    }
+}
+
+@Test func disabledNumberShortcutsAndUnreservedDigitsReachTheGuest() {
+    let defaults = makeRouter()
+    let cases: [(UInt16, Bool)] = [(0x12, false), (0x19, false), (0x1d, true), (0x53, true)]
+    for (code, enabled) in cases {
+        var router = NativeInputRouter(zoom: defaults.zoom, mac: defaults.mac, numberShortcuts: enabled)
+        _ = router.focus(moonlight)
+        _ = router.modifier(code: leftCommand, down: true)
+        #expect(router.key(code: code, down: true) == [
+            .key(moonlight, leftCommand, down: true, repeat: false),
+            .key(moonlight, code, down: true, repeat: false),
+        ])
+        #expect(router.key(code: code, down: false) == [.key(moonlight, code, down: false, repeat: false)])
+        #expect(router.modifier(code: leftCommand, down: false) ==
+            [.key(moonlight, leftCommand, down: false, repeat: false)])
+    }
+}
+
+@Test func layoutAndPopOutShortcutsReleasePreviouslySentModifiersBeforeActing() {
+    let shortcuts: [(UInt16, NativeInputEffect)] = [(0x05, .layout(0)), (0x04, .layout(1)),
+                                                   (0x01, .layout(2)), (0x23, .popOut)]
+    for (code, action) in shortcuts {
+        var router = makeRouter()
+        _ = router.focus(desktop)
+        _ = router.modifier(code: leftCommand, down: true)
+        _ = router.key(code: keyA, down: true)
+        _ = router.key(code: keyA, down: false)
+        _ = router.modifier(code: leftControl, down: true)
+        let effects = router.key(code: code, down: true)
+        #expect(effects == [.key(desktop, leftCommand, down: false, repeat: false), action])
+        #expect(router.key(code: code, down: true, repeat: true).isEmpty)
+        #expect(router.key(code: code, down: false).isEmpty)
+        #expect(router.modifier(code: leftControl, down: false).isEmpty)
+        #expect(router.modifier(code: leftCommand, down: false).isEmpty)
+    }
+}
+
+@Test func customBindingsAndLayoutTranslatedPasteTakePriorityOverWorkspaceShortcuts() {
+    let keyK: UInt16 = 0x28
+    let keyOne: UInt16 = 0x12
+    var custom = NativeInputRouter(zoom: .init(modifiers: [.command], key: keyK),
+                                   mac: .init(modifiers: [.command], key: keyOne))
+    _ = custom.focus(desktop)
+    _ = custom.modifier(code: leftCommand, down: true)
+    #expect(custom.key(code: keyK, down: true) == [.zoom])
+    _ = custom.key(code: keyK, down: false)
+    #expect(custom.key(code: keyOne, down: true) == [.mac])
+    for code in [keyK, keyOne] {
+        var router = makeRouter()
+        _ = router.modifier(code: leftCommand, down: true)
+        #expect(router.key(code: code, down: true, pasteKey: true).isEmpty)
+        #expect(!router.isConsumedKey(code))
+        _ = router.focus(moonlight)
+        #expect(router.key(code: code, down: true, pasteKey: true) == [.paste(moonlight)])
+        #expect(router.key(code: code, down: false).isEmpty)
+        #expect(router.modifier(code: leftCommand, down: false).isEmpty)
+    }
+}
+
 @Test func macPasteUsesOnlyTheFocusedConnectionAndSwallowsTheChord() {
     var router = makeRouter()
     let v: UInt16 = 0x09

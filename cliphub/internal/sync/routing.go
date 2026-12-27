@@ -5,8 +5,9 @@ import "errors"
 type Mode string
 
 const (
-	Focused Mode = "focused"
-	Shared  Mode = "shared"
+	Focused    Mode = "focused"
+	Shared     Mode = "shared"
+	MacToGuest Mode = "mac_to_guest"
 )
 
 type Delivery struct {
@@ -46,7 +47,7 @@ type Router struct {
 }
 
 func NewRouter(mode Mode, maxBytes int, local string, remotes ...string) (*Router, error) {
-	if mode != Focused && mode != Shared {
+	if mode != Focused && mode != Shared && mode != MacToGuest {
 		return nil, errors.New("invalid clipboard mode")
 	}
 	if maxBytes < 1 || maxBytes > maxTextFrameBytes {
@@ -105,6 +106,12 @@ func (r *Router) Lease(origin string) uint64 {
 	if r.mode == Shared {
 		return r.lease
 	}
+	if r.mode == MacToGuest {
+		if origin == r.local {
+			return r.lease
+		}
+		return 0
+	}
 	if r.focus != "" && (origin == r.local || origin == r.focus) &&
 		r.peers[r.focus].session != (SessionID{}) && r.peers[r.local].session != (SessionID{}) {
 		return r.lease
@@ -122,7 +129,7 @@ func (r *Router) Accept(origin string, update Update) ([]Delivery, error) {
 	if err != nil || result != fresh || update.Lease == 0 || update.Lease != r.Lease(origin) {
 		return nil, err
 	}
-	if r.mode == Shared {
+	if r.mode != Focused {
 		return r.deliveries(update, 0, r.origins), nil
 	}
 	target := r.local

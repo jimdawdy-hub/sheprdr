@@ -19,9 +19,13 @@ enum WorkspaceEditError: LocalizedError {
     }
 }
 
-/// Retains original text around the small set of scalar fields the Settings editor owns.
+func tomlArray(_ values: [String]) -> String {
+    "[" + values.map(tomlString).joined(separator: ", ") + "]"
+}
+
+/// Retains original text around the fields the Settings editor owns.
 struct SettingsTOML {
-    enum Section: Equatable { case window, tile(Int), other }
+    enum Section: Equatable { case window, tile(Int), table(String), other }
 
     static func update(_ source: String, section: Section, before: [String: String], after: [String: String]) throws -> String {
         let changed = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }
@@ -40,7 +44,9 @@ struct SettingsTOML {
                 // A present field whose statement could not be located must never be duplicated or silently dropped.
                 guard before[key] == nil, let value = after[key] else { throw WorkspaceEditError.layout }
                 if output.last?.isNewline != true { output += newline }
-                output += "\(key) = \(value)\(newline)"
+                let named = section == .table("cotal.agent_tiles") || section == .table("workspaces")
+                let field = named ? tomlString(key) : key
+                output += "\(field) = \(value)\(newline)"
             }
             pending.removeAll()
         }
@@ -65,6 +71,10 @@ struct SettingsTOML {
                     nextTile += 1
                 } else if let window = try? table.table(forKey: "window"), window.keys.isEmpty {
                     current = .window
+                } else if case let .table(name) = section,
+                          let group = try? name.split(separator: ".").reduce(table, { try $0.table(forKey: String($1)) }),
+                          group.keys.isEmpty {
+                    current = section
                 } else {
                     current = .other
                 }
@@ -75,13 +85,22 @@ struct SettingsTOML {
             }
             output += statement
         }
+        if !found, case let .table(name) = section {
+            output += "\(newline)[\(name)]\(newline)"
+            current = section
+            found = true
+        }
         try addMissingFields()
         guard found else { throw WorkspaceEditError.layout }
         return output
     }
 
     private static func replacingValue(in statement: Substring, with replacement: String?) throws -> String {
-        guard let equals = statement.firstIndex(of: "="),
+        // Quoted names can contain an equals sign. Only a complete key accepts a value.
+        let separator = statement.indices.first { position in
+            statement[position] == "=" && (try? TOMLTable(source: String(statement[...position]) + "0")) != nil
+        }
+        guard let equals = separator,
               let first = statement[statement.index(after: equals)...].firstIndex(where: { !$0.isWhitespace })
         else { throw WorkspaceEditError.layout }
 

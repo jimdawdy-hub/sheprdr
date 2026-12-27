@@ -112,10 +112,11 @@ struct CotalWatchTests {
     }
 
     private func waitUntil(_ condition: () -> Bool) async -> Bool {
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(4)
-        while !condition(), clock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(20))
+        // Other AppKit tests can occupy the main actor before the watcher gets its first callback.
+        for _ in 0..<200 {
+            if condition() { return true }
+            do { try await Task.sleep(for: .milliseconds(20)) }
+            catch { return false }
         }
         return condition()
     }

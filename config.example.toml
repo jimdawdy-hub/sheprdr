@@ -10,14 +10,21 @@
 # Omarchy uses Command-Shift-Return to open Chromium.
 zoom_hotkey = "ctrl+opt+shift+z"
 mac_hotkey = "ctrl+opt+shift+m"
+number_shortcuts = true  # Set false to send Command + 1 through 9 to the guest.
+# auto_reconnect = true  # Retry transport failures. Individual tiles can override this.
+# follow_focus_audio = false  # Play only the focused desktop when enabled.
 
 [clipboard]
 # "focused" connects the Mac clipboard to the selected remote desktop.
-# Choosing "shared" includes the Mac and every remote tile with an ssh_target.
+# "shared" includes all connected RDP clipboards and Sunshine desktops with a working SSH relay.
+# "mac_to_guest" sends new Mac copies to connected peers and keeps guest copies local.
+# "none" stops clipboard transfers, including manual Mac paste.
 mode = "focused"
 max_bytes = 1048576  # UTF-8 bytes per change, in each direction
 
+# Optional. Enable Cotal in Settings → Integrations to show the mesh and run the watcher.
 [cotal]
+enabled = false
 executable = "~/.local/bin/cotal"
 space = "main"
 
@@ -26,6 +33,13 @@ space = "main"
 # Choose the desktop you want to open. Unassigned names appear separately from recognized Mac agents.
 "codex" = "vm100"
 "mac-codex" = "mac"
+
+# Optional. Drag tiles or save a workspace to write these sections.
+# [navigator]
+# order = ["vm104", "vm100", "omarchy"]
+# hidden = ["omarchy"]
+# [workspaces]
+# "Compare" = ["vm104", "vm100"]
 
 [[tiles]]
 id = "mac"
@@ -41,8 +55,11 @@ port = 3389
 width = 1280
 height = 800
 ssh_target = "vm100"
-# session_type = "x11"  # Optional clipboard backend: x11 or wayland
-# clipboard_session = "c3"  # XDG_SESSION_ID from the intended xrdp login
+# upload_directory = "~/Downloads"  # Existing directory on the SSH host.
+# telemetry = false  # Opt in to Linux CPU, memory and optional GPU usage over SSH.
+# wake_mac = "02:00:00:00:00:01"  # Set this to the physical adapter’s address for Wake-on-LAN.
+# dynamic_resolution = false  # Keep the initial width and height when enlarging a desktop.
+# auto_reconnect = false  # Always wait for a manual connection on this desktop.
 # username = "jim"
 # Sheprdr adds certificate_sha256 when you trust this desktop on first connection.
 
@@ -55,7 +72,6 @@ port = 3389
 width = 1280
 height = 800
 ssh_target = "vm104"
-# clipboard_session = "c4"  # XDG_SESSION_ID from the intended xrdp login
 # username = "jim"
 # Sheprdr adds certificate_sha256 when you trust this desktop on first connection.
 

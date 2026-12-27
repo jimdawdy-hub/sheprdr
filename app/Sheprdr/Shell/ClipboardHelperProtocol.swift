@@ -3,6 +3,7 @@ import Foundation
 struct ClipboardHelperCommand: Encodable {
     let kind: String
     let target: String?
+    var revision: Int?
 
     func line() throws -> Data {
         var data = try JSONEncoder().encode(self)

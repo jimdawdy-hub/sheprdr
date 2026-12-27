@@ -75,7 +75,7 @@ func (f *Focus) Disconnect(guest string, session clipboard.SessionID) []Control 
 }
 
 func (f *Focus) Select(guest string) []Control {
-	if f.mode == clipboard.Shared || f.requested == guest {
+	if f.mode != clipboard.Focused || f.requested == guest {
 		return nil
 	}
 	f.requested = guest
@@ -102,7 +102,7 @@ func (f *Focus) Acknowledge(guest string, packet clipboard.Packet) []Control {
 }
 
 func (f *Focus) LocalLease() uint64 {
-	if f.mode == clipboard.Shared {
+	if f.mode != clipboard.Focused {
 		return f.router.Lease(f.local)
 	}
 	link, connected := f.guests[f.activating]

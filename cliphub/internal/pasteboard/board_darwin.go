@@ -49,7 +49,7 @@ func (b *Board) Close() {
 	}
 }
 
-func (b *Board) Read(maxBytes int) (host.Sample, error) {
+func (b *Board) Read(maxBytes int, explicit bool) (host.Sample, error) {
 	if b.handle == nil || maxBytes < 1 || maxBytes > 1<<20 {
 		return host.Sample{}, errPasteboard
 	}
@@ -57,20 +57,22 @@ func (b *Board) Read(maxBytes int) (host.Sample, error) {
 	if revision < 0 {
 		return host.Sample{}, errPasteboard
 	}
-	if b.cached.Revision == revision && b.lastSize == maxBytes {
+	if !explicit && b.cached.Revision == revision && b.lastSize == maxBytes {
 		return b.cached, nil
 	}
 	var sample C.SheprdrPasteboardSample
-	if !C.sheprdr_pasteboard_read(b.handle, C.size_t(maxBytes), &sample) {
+	if !C.sheprdr_pasteboard_read(b.handle, C.size_t(maxBytes), C.bool(explicit), &sample) {
 		return host.Sample{}, errPasteboard
 	}
 	defer C.free(unsafe.Pointer(sample.text))
-	b.cached = host.Sample{
+	result := host.Sample{
 		Revision: int64(sample.revision), PlainText: bool(sample.plain_text),
 		Text: C.GoStringN(sample.text, C.int(sample.length)),
 	}
-	b.lastSize = maxBytes
-	return b.cached, nil
+	if !explicit {
+		b.cached, b.lastSize = result, maxBytes
+	}
+	return result, nil
 }
 
 func (b *Board) Write(expected int64, text string) (int64, bool, error) {

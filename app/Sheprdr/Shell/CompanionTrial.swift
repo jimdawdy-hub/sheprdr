@@ -117,7 +117,7 @@ private final class WorkspaceDocumentView: NSView {
 }
 
 @MainActor
-private final class TrialShell: NSObject, NSApplicationDelegate {
+final class TrialShell: NSObject, NSApplicationDelegate {
     private let titleText: String
     private let prompt: String
     private let actions: [(title: String, action: CompanionWorkspaceAction)]
@@ -158,15 +158,14 @@ private final class TrialShell: NSObject, NSApplicationDelegate {
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         status.stringValue = prompt
         status.widthAnchor.constraint(equalToConstant: 350).isActive = true
-        if workspace != nil {
-            stack.addArrangedSubview(status)
-            stack.addArrangedSubview(rosterStatus)
-        }
+        let showRoster = workspace?.cotal.enabled == true
+        if workspace != nil { stack.addArrangedSubview(status) }
+        if showRoster { stack.addArrangedSubview(rosterStatus) }
         for (index, row) in actions.enumerated() {
             let button = NSButton(title: row.title, target: self, action: #selector(selectRow(_:)))
             button.tag = index
             stack.addArrangedSubview(button)
-            if workspace != nil {
+            if showRoster {
                 let group = NSStackView()
                 group.orientation = .vertical
                 group.alignment = .leading
@@ -191,7 +190,7 @@ private final class TrialShell: NSObject, NSApplicationDelegate {
         self.window = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
-        if let workspace { startRoster(workspace.cotal) }
+        if showRoster, let workspace { startRoster(workspace.cotal) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

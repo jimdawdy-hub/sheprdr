@@ -35,13 +35,17 @@ typedef struct {
     SheprdrMoonlightPhase phase;
     int error_code;
     uint16_t width, height;
+    uint64_t frame_revision, last_damage_ns;
 } SheprdrMoonlightStatus;
 
 const char *sheprdr_moonlight_launch_parameters(void);
 
-// The upstream library has one connection per process. Start copies
-// options before returning and fails while another session owns it.
+// Copies options and spawns an isolated helper for this stream. No connection
+// state, input queue or codec instance is shared with other tiles.
 SheprdrMoonlightSession *sheprdr_moonlight_start(const SheprdrMoonlightOptions *options);
+// Stop accepting input and drain only queued releases. Does not wait for
+// the helper. Call after releasing keys and buttons, before Stop or Destroy.
+void sheprdr_moonlight_begin_stop(SheprdrMoonlightSession *session);
 // Stop joins the transport worker. Call it off the AppKit thread and
 // serialize it with Destroy.
 void sheprdr_moonlight_stop(SheprdrMoonlightSession *session);
@@ -57,6 +61,12 @@ uint64_t sheprdr_moonlight_frame_generation(const SheprdrMoonlightFrame *frame);
 uint32_t sheprdr_moonlight_frame_sequence(const SheprdrMoonlightFrame *frame);
 void sheprdr_moonlight_set_video_paused(SheprdrMoonlightSession *session, bool paused);
 void sheprdr_moonlight_request_keyframe(SheprdrMoonlightSession *session);
+
+// Disabled initially. A non-null callback enables 48 kHz stereo PCM on the
+// reader thread. Samples are borrowed for the callback only. Keep context
+// alive until destroy returns, even if a callback was unset during playback.
+typedef void (*SheprdrMoonlightAudio)(void *context, const int16_t *samples, size_t count);
+void sheprdr_moonlight_set_audio(SheprdrMoonlightSession *session, SheprdrMoonlightAudio callback, void *context);
 
 bool sheprdr_moonlight_key(SheprdrMoonlightSession *session, uint16_t key, bool down, uint8_t modifiers);
 bool sheprdr_moonlight_text(SheprdrMoonlightSession *session, const char *utf8, size_t length);

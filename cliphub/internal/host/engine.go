@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"hash/maphash"
 	"io"
 	"sync"
 	"time"
@@ -30,13 +31,14 @@ type Board interface {
 	// Read reports the platform change count even for non-text items. Write
 	// compares that count before replacing the clipboard and returns its own
 	// write's change count so the observer can suppress exactly that event.
-	Read(maxBytes int) (Sample, error)
+	Read(maxBytes int, explicit bool) (Sample, error)
 	Write(expectedRevision int64, text string) (revision int64, applied bool, err error)
 }
 
 type Command struct {
-	Kind   string `json:"kind"`
-	Target string `json:"target,omitempty"`
+	Kind     string `json:"kind"`
+	Target   string `json:"target,omitempty"`
+	Revision *int64 `json:"revision,omitempty"`
 }
 
 type Status struct {
@@ -59,10 +61,14 @@ type event struct {
 	err     error
 }
 
+var pushSeed = maphash.MakeSeed()
+
 type linkState struct {
 	link        Link
 	session     clipboard.SessionID
 	ackDeadline time.Time
+	waitForMac  bool
+	pushHashes  map[uint64]bool
 }
 
 type engine struct {
@@ -93,7 +99,7 @@ func Run(ctx context.Context, mode clipboard.Mode, maxBytes int, local string, p
 	if err != nil {
 		return err
 	}
-	initial, err := board.Read(maxBytes)
+	initial, err := board.Read(maxBytes, false)
 	if err != nil {
 		return errors.New("Mac clipboard is unavailable")
 	}
@@ -118,8 +124,8 @@ func Run(ctx context.Context, mode clipboard.Mode, maxBytes int, local string, p
 			switch command.Kind {
 			case "focus":
 				loop.applyControls(loop.focus.Select(command.Target))
-			case "send":
-				loop.sendCurrent(command.Target)
+			case "send_at":
+				loop.sendCurrent(command.Target, command.Revision)
 			default:
 				return errors.New("unknown clipboard control command")
 			}
@@ -138,9 +144,7 @@ func (e *engine) handle(next event) {
 		return
 	}
 	if next.link != nil {
-		if e.focus.mode == clipboard.Shared {
-			e.pollMac()
-		}
+		waitForMac := e.focus.mode != clipboard.Focused && !e.pollMac()
 		if previous, exists := e.links[next.guest]; exists {
 			previous.link.Close()
 			delete(e.links, next.guest)
@@ -150,7 +154,7 @@ func (e *engine) handle(next event) {
 			next.link.Close()
 			return
 		}
-		e.links[next.guest] = linkState{link: next.link, session: next.session}
+		e.links[next.guest] = linkState{link: next.link, session: next.session, waitForMac: waitForMac}
 		e.post(next.guest, "connected")
 		e.applyControls(controls)
 		return
@@ -190,7 +194,9 @@ func (e *engine) handle(next event) {
 			e.disconnect(next.guest, next.session)
 			return
 		}
-		if e.focus.GuestLease(next.guest) != packet.Update.Lease {
+		// A clipboard manager can re-publish a targeted push without its Mac privacy markers.
+		echo := link.pushHashes != nil && link.pushHashes[maphash.String(pushSeed, packet.Update.Text)]
+		if echo || e.focus.GuestLease(next.guest) != packet.Update.Lease {
 			e.focus.router.TrackRevision(next.guest, packet.Update.Session, packet.Update.Sequence)
 			return
 		}
@@ -200,18 +206,16 @@ func (e *engine) handle(next event) {
 	}
 }
 
-func (e *engine) pollMac() {
-	sample, err := e.board.Read(e.maxBytes)
+func (e *engine) pollMac() bool {
+	sample, err := e.board.Read(e.maxBytes, false)
 	if err != nil {
 		e.post(e.local, "clipboard_unavailable")
-		return
+		return false
 	}
 	if e.needsBaseline {
 		e.revision = sample.Revision
 		e.needsBaseline = false
-		return
-	}
-	if sample.Revision != e.revision {
+	} else if sample.Revision != e.revision {
 		update := e.localUpdate(sample)
 		if usable(sample, e.maxBytes) && update.Lease != 0 {
 			e.accept(e.local, update)
@@ -219,12 +223,24 @@ func (e *engine) pollMac() {
 			e.focus.router.TrackRevision(e.local, e.localSession, update.Sequence)
 		}
 	}
+	// Only guests whose join read failed must skip the first recovered sample.
+	for guest, link := range e.links {
+		if link.waitForMac {
+			link.waitForMac = false
+			e.links[guest] = link
+		}
+	}
+	return true
 }
 
-func (e *engine) sendCurrent(target string) {
-	sample, err := e.board.Read(e.maxBytes)
+func (e *engine) sendCurrent(target string, revision *int64) {
+	sample, err := e.board.Read(e.maxBytes, true)
 	if err != nil || !usable(sample, e.maxBytes) {
 		e.post(target, "no_text")
+		return
+	}
+	if revision == nil || sample.Revision != *revision {
+		e.post(target, "send_failed")
 		return
 	}
 	deliveries, err := e.focus.router.SendCurrent(target, e.localUpdate(sample))
@@ -252,6 +268,10 @@ func (e *engine) accept(origin string, update clipboard.Update) {
 		e.post(origin, "invalid_clipboard_data")
 		return
 	}
+	if link := e.links[origin]; link.pushHashes != nil && len(deliveries) > 0 {
+		link.pushHashes = nil
+		e.links[origin] = link
+	}
 	e.deliver(deliveries, false)
 }
 
@@ -269,8 +289,18 @@ func (e *engine) deliver(deliveries []clipboard.Delivery, explicit bool) {
 			}
 			continue
 		}
-		if explicit || e.focus.GuestLease(delivery.Target) != 0 {
+		if !explicit && delivery.Update.Origin == e.local && e.links[delivery.Target].waitForMac {
+			continue
+		}
+		if explicit || e.focus.mode == clipboard.MacToGuest || e.focus.GuestLease(delivery.Target) != 0 {
+			// A successful write does not acknowledge that the guest replaced its clipboard.
 			if e.write(delivery.Target, delivery.Packet()) && explicit {
+				link := e.links[delivery.Target]
+				if link.pushHashes == nil {
+					link.pushHashes = make(map[uint64]bool)
+				}
+				link.pushHashes[maphash.String(pushSeed, delivery.Update.Text)] = true
+				e.links[delivery.Target] = link
 				e.post(delivery.Target, "sent")
 			}
 		}

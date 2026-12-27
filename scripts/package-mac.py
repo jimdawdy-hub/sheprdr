@@ -30,7 +30,7 @@ def xcframeworks(prefix, destination):
         ),
         (
             "moonlight",
-            ("sheprdr_moonlight", "moonlight-common-c", "enet"),
+            ("sheprdr_moonlight",),
             ("sheprdr_moonlight.h", "sheprdr_sunshine.h"),
             "libcrypto >= 3",
         ),
@@ -93,9 +93,9 @@ def is_system(path):
     return path.startswith(("/usr/lib/", "/System/Library/"))
 
 
-def runtime_libraries(prefix, frameworks, binary, helper, licenses):
+def runtime_libraries(prefix, frameworks, binary, helpers, licenses):
     copies = {}
-    queue = [(binary, False), (helper, False)]
+    queue = [(entry, False) for entry in (binary, *helpers)]
     for current, is_library in queue:
         edits = []
         has_runtime_dependencies = False
@@ -139,7 +139,8 @@ def runtime_libraries(prefix, frameworks, binary, helper, licenses):
             run("install_name_tool", *edits, current)
     for path in frameworks.iterdir():
         run("codesign", "--force", "--sign", "-", path)
-    run("codesign", "--force", "--sign", "-", helper)
+    for helper in helpers:
+        run("codesign", "--force", "--sign", "-", helper)
 
 
 def bundle(prefix, destination, executable, helper, swift_checkout):
@@ -150,26 +151,34 @@ def bundle(prefix, destination, executable, helper, swift_checkout):
         staging = Path(work) / "Sheprdr.app"
         contents = staging / "Contents"
         macos = contents / "MacOS"
+        helpers = contents / "Helpers"
         frameworks = contents / "Frameworks"
         licenses = contents / "Resources" / "Licenses"
-        for directory in (macos, frameworks, licenses):
+        for directory in (macos, helpers, frameworks, licenses):
             directory.mkdir(parents=True)
         shutil.copy2(ROOT / "app" / "Info.plist", contents / "Info.plist")
         app_executable = macos / "Sheprdr"
         app_helper = macos / "cliphub-mac"
-        for source, target in ((executable, app_executable), (helper, app_helper)):
+        moonlight = helpers / "sheprdr-moonlight-helper"
+        for source, target in [
+            (executable, app_executable),
+            (helper, app_helper),
+            (prefix / "bin" / moonlight.name, moonlight),
+        ]:
             shutil.copy2(source, target)
             target.chmod(0o755)
             assert_intel(target)
         for name, notice in [
+            ("Sheprdr", ROOT / "LICENSE"),
             ("freerdp", ROOT / "vendor/src/freerdp/LICENSE"),
             ("moonlight-common-c", ROOT / "vendor/src/moonlight-common-c/LICENSE.txt"),
             ("enet", ROOT / "vendor/src/moonlight-common-c/enet/LICENSE"),
             ("nanors", ROOT / "vendor/src/moonlight-common-c/nanors/LICENSE"),
+            ("opus", prefix / "share" / "licenses" / "opus" / "COPYING"),
             ("TOMLDecoder", swift_checkout / "LICENSE.md"),
         ]:
             shutil.copy2(notice, licenses / f"{name}.txt")
-        runtime_libraries(prefix, frameworks, app_executable, app_helper, licenses)
+        runtime_libraries(prefix, frameworks, app_executable, (app_helper, moonlight), licenses)
         run("codesign", "--force", "--sign", "-", staging)
         run("codesign", "--verify", "--deep", "--strict", staging)
         backup = Path(work) / "previous.app"

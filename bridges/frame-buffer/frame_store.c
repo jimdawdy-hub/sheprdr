@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 enum { bytes_per_pixel = 4, max_frame_dimension = 8192 };
 
@@ -11,6 +12,7 @@ struct SheprdrFrameStore {
     pthread_mutex_t lock;
     uint64_t generation;
     uint64_t revision;
+    uint64_t damage_time_ns;
     size_t width;
     size_t height;
     size_t stride;
@@ -45,32 +47,52 @@ void sheprdr_frame_store_destroy(SheprdrFrameStore *store) {
     }
 }
 
-bool sheprdr_frame_store_begin(SheprdrFrameStore *store, uint64_t generation,
-                               size_t width, size_t height) {
-    if (width == 0 || height == 0 || width > max_frame_dimension ||
-        height > max_frame_dimension || generation == 0) {
+static bool replace_pixels_locked(SheprdrFrameStore *store, size_t width, size_t height) {
+    if (width == 0 || height == 0 || width > max_frame_dimension || height > max_frame_dimension)
         return false;
-    }
     const size_t stride = width * bytes_per_pixel;
-    pthread_mutex_lock(&store->lock);
-    if (generation <= store->generation) {
-        pthread_mutex_unlock(&store->lock);
-        return false;
-    }
     uint8_t *new_pixels = calloc(height, stride);
-    if (new_pixels == NULL) {
-        pthread_mutex_unlock(&store->lock);
-        return false;
-    }
+    if (new_pixels == NULL) return false;
     free(store->pixels);
     store->pixels = new_pixels;
-    store->generation = generation;
     store->width = width;
     store->height = height;
     store->stride = stride;
     store->has_damage = false;
-    pthread_mutex_unlock(&store->lock);
     return true;
+}
+
+bool sheprdr_frame_store_begin(SheprdrFrameStore *store, uint64_t generation,
+                               size_t width, size_t height) {
+    pthread_mutex_lock(&store->lock);
+    const bool started = generation > store->generation && replace_pixels_locked(store, width, height);
+    if (started) {
+        store->generation = generation;
+        store->damage_time_ns = 0;
+    }
+    pthread_mutex_unlock(&store->lock);
+    return started;
+}
+
+bool sheprdr_frame_store_resize(SheprdrFrameStore *store, uint64_t generation,
+                                size_t width, size_t height) {
+    pthread_mutex_lock(&store->lock);
+    const bool active = generation == store->generation && store->pixels != NULL;
+    const bool unchanged = width == store->width && height == store->height;
+    const bool ready = active && (unchanged || replace_pixels_locked(store, width, height));
+    pthread_mutex_unlock(&store->lock);
+    return ready;
+}
+
+SheprdrFrameActivity sheprdr_frame_store_activity(SheprdrFrameStore *store, uint64_t generation) {
+    SheprdrFrameActivity activity = {0};
+    pthread_mutex_lock(&store->lock);
+    if (generation == store->generation && store->pixels && store->damage_time_ns) {
+        activity.revision = store->revision;
+        activity.damage_time_ns = store->damage_time_ns;
+    }
+    pthread_mutex_unlock(&store->lock);
+    return activity;
 }
 
 bool sheprdr_frame_store_end(SheprdrFrameStore *store, uint64_t generation) {
@@ -124,6 +146,14 @@ bool sheprdr_frame_store_update(SheprdrFrameStore *store, uint64_t generation,
                    source + row * source_stride + x_bytes, rect.width * bytes_per_pixel);
         }
     }
+    struct timespec now;
+#ifdef __APPLE__
+    const clockid_t uptime = CLOCK_UPTIME_RAW;
+#else
+    const clockid_t uptime = CLOCK_MONOTONIC;
+#endif
+    if (clock_gettime(uptime, &now) == 0)
+        store->damage_time_ns = (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
     store->revision++;
     store->has_damage = true;
     pthread_mutex_unlock(&store->lock);

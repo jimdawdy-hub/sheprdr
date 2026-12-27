@@ -43,7 +43,7 @@ enum CotalRosterCards {
         return lower == "spark" || lower.hasPrefix("mac-")
     }
 
-    private static func display(_ text: String?) -> String? {
+    static func display(_ text: String?) -> String? {
         guard let text else { return nil }
         let scalars = text.unicodeScalars.filter { scalar in
             CharacterSet.whitespacesAndNewlines.contains(scalar)
