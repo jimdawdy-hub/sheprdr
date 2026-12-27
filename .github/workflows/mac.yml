@@ -29,6 +29,11 @@ jobs:
       - run: make native-deps
       - run: make test-native
       - run: make package-mac
+      - name: Show the oldest macOS each bundled file supports
+        run: |
+          find app/.build/Sheprdr.app -type f -perm +111 | while read -r file; do
+            echo "$(otool -l "$file" | awk '/minos|LC_VERSION_MIN/{print $2; exit}') $(basename "$file")"
+          done
       - run: ditto -c -k --keepParent app/.build/Sheprdr.app "Sheprdr-macOS-$(uname -m).zip"
       - uses: actions/upload-artifact@v4
         with:
