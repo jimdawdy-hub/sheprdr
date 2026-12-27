@@ -14,4 +14,5 @@ private:
     QGridLayout *grid;
     QList<Tile *> tiles;
     int columns = 0;
+    bool resizing = false;
 };

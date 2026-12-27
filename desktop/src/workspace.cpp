@@ -5,6 +5,7 @@
 #include <QGridLayout>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QTimer>
 #include <QKeySequence>
 #include <QLabel>
 
@@ -42,6 +43,7 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
         });
     }
     auto releaseOutside = [this] {
+        if (resizing) return;
         auto screen = focusWidget();
         if (screen && screen->hasFocus() && screen->objectName() == "screen" &&
             !area->viewport()->rect().intersects(QRect(screen->mapTo(area->viewport(), QPoint()), screen->size())))
@@ -67,7 +69,19 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
 }
 
 bool Workspace::eventFilter(QObject *watched, QEvent *event) {
-    if (watched == area->viewport() && event->type() == QEvent::Resize) arrange();
+    if (watched == area->viewport() && event->type() == QEvent::Resize) {
+        if (!resizing) {
+            resizing = true;
+            QTimer::singleShot(0, this, [this] {
+                resizing = false;
+                auto screen = focusWidget();
+                if (!screen || !screen->hasFocus() || screen->objectName() != "screen") return;
+                area->ensureWidgetVisible(screen, 0, 0);
+                if (screen->visibleRegion().isEmpty()) setFocus();
+            });
+        }
+        arrange();
+    }
     return QWidget::eventFilter(watched, event);
 }
 

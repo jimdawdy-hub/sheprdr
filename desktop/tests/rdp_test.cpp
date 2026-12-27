@@ -193,6 +193,63 @@ private slots:
         QTRY_COMPARE(second.releases.load(), 2);
     }
 
+    void reflowWithFocus() {
+        MemoryStore store;
+        RdpPeer server;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.size = QSize(800, 600);
+        p.port = server.serverPort();
+        p.pin = server.identity.pin();
+        Workspace window({p, p, p, p}, store);
+        window.resize(1200, 850);
+        window.show();
+        window.activateWindow();
+        auto last = window.findChildren<QWidget *>("screen").last();
+        window.findChildren<QPushButton *>("connection").last()->click();
+        QTRY_VERIFY(last->isVisible());
+        QTest::mouseClick(last, Qt::LeftButton);
+        QTRY_VERIFY(last->hasFocus());
+        window.resize(570, 390);
+        auto viewport = window.findChild<QScrollArea *>()->viewport();
+        QTRY_VERIFY_WITH_TIMEOUT(viewport->rect().contains(last->mapTo(viewport, last->rect().center())), 600);
+        QVERIFY(last->hasFocus());
+        sendKey(38, true);
+        sendKey(38, false);
+        QTRY_COMPARE(server.releases.load(), 1);
+    }
+
+    void wheelRouting() {
+        MemoryStore store;
+        RdpPeer server;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.size = QSize(800, 600);
+        p.port = server.serverPort();
+        p.pin = server.identity.pin();
+        Workspace window({p, p, p}, store);
+        window.resize(570, 430);
+        window.show();
+        window.activateWindow();
+        auto screen = window.findChild<QWidget *>("screen");
+        window.findChild<QPushButton *>("connection")->click();
+        QTRY_VERIFY(screen->isVisible());
+        auto wheel = [&] {
+            auto point = screen->rect().center();
+            QWheelEvent event(point, screen->mapToGlobal(point), {}, QPoint(120, 0),
+                              {}, {}, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(screen, &event);
+            return event.isAccepted();
+        };
+        window.setFocus();
+        QVERIFY(!wheel());
+        QCOMPARE(server.wheel.load(), 0);
+        QTest::mouseClick(screen, Qt::LeftButton);
+        QTRY_VERIFY(screen->hasFocus());
+        QVERIFY(wheel());
+        QTRY_COMPARE(server.wheel.load(), (-120 & 0x1ff));
+    }
+
     void scrolledOut() {
         MemoryStore store;
         RdpPeer server;
