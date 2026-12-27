@@ -57,7 +57,8 @@ protocol NativeDesktopSession: AnyObject {
 }
 
 extension NativeDesktopSession {
-    /// Shift–Insert pastes in most Linux apps, including terminals that keep Control–V for themselves.
+    /// Shift–Insert reaches most Linux apps and Omarchy's terminals. Other terminals can bind it to the
+    /// highlighted text instead of the clipboard, so the terminal chord stays available.
     func pressPasteKeys(terminal: Bool) {
         let (modifiers, key): ([UInt16], UInt16) = terminal ? ([0x3b, 0x38], 0x09) : ([0x38], 0x72)
         for modifier in modifiers { self.key(modifier, down: true, repeated: false) }

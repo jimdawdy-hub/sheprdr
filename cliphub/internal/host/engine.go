@@ -307,6 +307,9 @@ func (e *engine) accept(origin string, update clipboard.Update) {
 func (e *engine) deliver(deliveries []clipboard.Delivery, explicit bool) {
 	for _, delivery := range deliveries {
 		if !e.focus.router.CanDeliver(delivery) {
+			if explicit {
+				e.postPush(delivery.Target, "send_failed", e.revision)
+			}
 			continue
 		}
 		if delivery.Target == e.local {
@@ -322,13 +325,17 @@ func (e *engine) deliver(deliveries []clipboard.Delivery, explicit bool) {
 			continue
 		}
 		if explicit || e.focus.mode == clipboard.MacToGuest || e.focus.GuestLease(delivery.Target) != 0 {
-			if e.write(delivery.Target, delivery.Packet()) && explicit {
+			delivered := e.write(delivery.Target, delivery.Packet())
+			if explicit && !delivered {
+				e.postPush(delivery.Target, "send_failed", e.revision)
+			} else if explicit {
 				link := e.links[delivery.Target]
 				if link.pushHashes == nil {
 					link.pushHashes = make(map[uint64]bool)
 				}
 				link.pushHashes[maphash.String(pushSeed, delivery.Update.Text)] = true
-				if link.push != nil {
+				// The result of a repeated push of the same copy answers both requests.
+				if link.push != nil && link.push.revision != e.revision {
 					e.postPush(delivery.Target, "send_failed", link.push.revision)
 				}
 				link.push = &push{delivery: delivery, revision: e.revision}

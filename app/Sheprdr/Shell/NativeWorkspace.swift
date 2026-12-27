@@ -1117,16 +1117,19 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard broadcastIsCurrent else { clearInput(); return false }
                 return true
             }
-            var paste = try rdpClipboard.preparePaste(to: session, terminal: terminal, limit: config.clipboard.maxBytes,
-                                                      stillSelected: stillSelected)
+            let paste: @MainActor () async throws -> Void
             if target.transport == .moonlight, card.clipboardConnected, let clipboard {
                 let revision = pasteboard.changeCount
+                _ = try GuestPasteText(pasteboard.string(forType: .string), limit: config.clipboard.maxBytes)
                 paste = {
                     try await clipboard.push(to: target.id, revision: revision)
                     try Task.checkCancellation()
                     guard stillSelected(), session.status == .ready else { throw GuestPasteError.unavailable }
                     session.pressPasteKeys(terminal: terminal)
                 }
+            } else {
+                paste = try rdpClipboard.preparePaste(to: session, terminal: terminal, limit: config.clipboard.maxBytes,
+                                                      stillSelected: stillSelected)
             }
             card.showPasteError(nil)
             pendingPastes[target.id] = Task {

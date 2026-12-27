@@ -1,6 +1,7 @@
 package host
 
 import (
+	"errors"
 	"testing"
 
 	clipboard "github.com/jimdawdy-hub/sheprdr/cliphub/internal/sync"
@@ -145,6 +146,35 @@ func TestPushWaitsForItsOwnLeaseReply(t *testing.T) {
 	f.expect()
 	if packet := f.read(); packet.Kind != clipboard.Deliver {
 		t.Fatalf("packet = %v, want the pushed text", packet.Kind)
+	}
+	f.acknowledge()
+	f.expect("sent")
+}
+
+type brokenLink struct{ testLink }
+
+func (*brokenLink) Write([]byte) (int, error) { return 0, errors.New("link dropped") }
+
+func TestPushFailsAtOnceWhenTheLinkDropsDuringTheWrite(t *testing.T) {
+	f := newPushFixture(t)
+	link := f.loop.links["guest"]
+	link.link = &brokenLink{}
+	f.loop.links["guest"] = link
+	revision := int64(7)
+	f.loop.sendCurrent("guest", &revision)
+	f.expect("send_failed")
+}
+
+func TestRepeatedPushOfOneCopyReportsOneResult(t *testing.T) {
+	f := newPushFixture(t)
+	f.push(7)
+	revision := int64(7)
+	f.loop.sendCurrent("guest", &revision)
+	f.expect()
+	f.acknowledge()
+	f.expect()
+	if packet := f.read(); packet.Kind != clipboard.Deliver {
+		t.Fatalf("packet = %v, want the repeated text", packet.Kind)
 	}
 	f.acknowledge()
 	f.expect("sent")

@@ -11,6 +11,11 @@ final class NativeClipboardController {
         let session: String?
     }
 
+    private struct Push: Hashable {
+        let target: String
+        let revision: Int
+    }
+
     private struct Child {
         let id: UUID
         let process: PipeProcess
@@ -28,7 +33,7 @@ final class NativeClipboardController {
     private var focus: String?
     private var delay = 1
     private var running = false
-    private var results: [String: ClipboardHelperStatus] = [:]
+    private var results: [Push: String] = [:]
 
     init?(config: WorkspaceConfig, profiles: [WorkspaceConfig.Tile], executable: URL? = nil,
           onStatus: @escaping (ClipboardHelperStatus) -> Void) {
@@ -91,15 +96,16 @@ final class NativeClipboardController {
     /// Returns once the guest confirms that its clipboard holds this Mac copy.
     func push(to id: String, revision: Int) async throws {
         guard let started = child?.id else { throw GuestPasteError.notDelivered }
-        results[id] = nil
+        let push = Push(target: id, revision: revision)
+        results[push] = nil
         sendCurrent(to: id, revision: revision)
         let deadline = ContinuousClock.now + .seconds(5)
-        while results[id]?.revision != revision {
+        while results[push] == nil {
             guard child?.id == started else { throw GuestPasteError.notDelivered }
             guard ContinuousClock.now < deadline else { throw GuestPasteError.timeout }
             try await Task.sleep(for: .milliseconds(10))
         }
-        switch results[id]?.state {
+        switch results[push] {
         case "sent": return
         case "no_text": throw GuestPasteError.noText
         default: throw GuestPasteError.notDelivered
@@ -136,6 +142,7 @@ final class NativeClipboardController {
         }
         source.setCancelHandler { try? reader.close() }
         statuses = ClipboardHelperStatusStream()
+        results.removeAll()
         child = Child(id: id, process: process, writer: writer, reader: source)
         source.resume()
         if let focus { send(.init(kind: "focus", target: focus)) }
@@ -159,7 +166,9 @@ final class NativeClipboardController {
         if count > 0 {
             for status in statuses.append(Data(buffer.prefix(count))) {
                 if status.state == "connected" || status.state == "focused" { delay = 1 }
-                if let target = status.target, status.revision != nil { results[target] = status }
+                if let target = status.target, let revision = status.revision {
+                    results[Push(target: target, revision: revision)] = status.state
+                }
                 onStatus(status)
                 guard child?.id == id else { return }
             }

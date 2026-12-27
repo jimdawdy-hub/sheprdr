@@ -196,7 +196,7 @@ If the Mac clipboard changes before the Sunshine helper handles a push, the push
 
 Enable clipboard redirection on the RDP server for two-way text and image copies. The Mac uses PNG or TIFF. RDP uses PNG or uncompressed 24-bit or 32-bit Windows bitmaps. Images are limited to 8,192 pixels per side, 16 megapixels and 64 MiB per transfer. The workspace byte limit applies to text.
 
-Without the SSH helper below, **Command–V** asks Sunshine to type the text, which some Linux desktops ignore. With the helper connected, Sheprdr puts the text on the guest clipboard, waits for the guest to confirm it, then presses **Shift–Insert**. **Command–Shift–V** presses **Control–Shift–V** instead. The helper also shares text automatically in both directions.
+Without the SSH helper below, **Command–V** asks Sunshine to type the text, which some Linux desktops ignore. With the helper connected, Sheprdr puts the text on the guest clipboard, waits for the guest to confirm it, then presses **Shift–Insert**. Some terminals use **Shift–Insert** for highlighted text instead of the clipboard. In those, use **Command–Shift–V**, which presses **Control–Shift–V**. The helper also shares text automatically in both directions.
 After changing the SSH target, clipboard login or display system, reconnect before sharing the clipboard with that destination.
 
 ### Enable Sunshine clipboard sharing
