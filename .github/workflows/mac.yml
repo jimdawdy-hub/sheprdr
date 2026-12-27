@@ -30,13 +30,19 @@ jobs:
         with:
           go-version-file: cliphub/go.mod
           cache-dependency-path: cliphub/go.sum
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: libs
         with:
           path: vendor/build/mac-libs
           key: mac-libs-${{ runner.arch }}-${{ hashFiles('scripts/build-mac-libs.sh') }}
       - if: steps.libs.outputs.cache-hit != 'true'
         run: scripts/build-mac-libs.sh
+      # Save before the tests so a failed run does not rebuild the libraries.
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vendor/build/mac-libs
+          key: ${{ steps.libs.outputs.cache-primary-key }}
       - name: Use those libraries
         run: |
           libs="$PWD/vendor/build/mac-libs"
