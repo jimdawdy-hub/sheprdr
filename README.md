@@ -9,7 +9,7 @@ Linux version coming very soon.
 
 **Upgrading from v0.1.0** — Your desktops and settings stay in place. Enter each saved RDP password once more. RDP desktops now keep their configured size when enlarged, unless you select **Fit resolution to zoom, Hero and pop-out windows** in VM Setup. For older versions, read the [changelog](CHANGELOG.md).
 
-A separate [Linux prototype](desktop/README.md) puts one RDP desktop and one Sunshine desktop side by side in a Qt 6 window.
+A separate [Linux prototype](desktop/README.md) shows all configured RDP and Sunshine desktops in a scrollable Qt 6 window.
 
 ## Install on the Mac
 

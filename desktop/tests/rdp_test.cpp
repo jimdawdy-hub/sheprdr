@@ -6,6 +6,8 @@
 #include <QPushButton>
 #include <QTest>
 #include <QSignalSpy>
+#include <QScrollArea>
+#include <QScrollBar>
 
 class RdpTest : public QObject {
     Q_OBJECT
@@ -128,11 +130,95 @@ private slots:
         a.label = "First";
         b.app = "Desktop";
         b.label = "Second";
-        Workspace window({a,a,b}, store);
-        QCOMPARE(window.findChildren<QWidget *>("screen").size(), 2);
-        auto titles = window.findChildren<QLabel *>("title");
-        QCOMPARE(titles.size(), 2);
-        QCOMPARE(titles.last()->text(), "Second");
+        QList<Profile> profiles;
+        for (int i = 0; i < 12; ++i) {
+            auto tile = i % 2 ? a : b;
+            tile.id = QString::number(i);
+            tile.label += tile.id;
+            profiles << tile;
+        }
+        Workspace window(profiles, store);
+        window.resize(1150, 550);
+        window.show();
+        auto tiles = window.findChildren<Tile *>();
+        QCOMPARE(tiles.size(), profiles.size());
+        for (int i = 0; i < tiles.size(); ++i)
+            QCOMPARE(tiles.at(i)->findChild<QLabel *>("title")->text(), profiles.at(i).label);
+        auto scroll = window.findChild<QScrollArea *>();
+        QVERIFY(scroll);
+        QTRY_VERIFY(tiles[1]->x() > tiles[0]->x());
+        window.resize(560, 420);
+        QTRY_VERIFY(tiles[1]->y() > tiles[0]->y());
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        scroll->ensureWidgetVisible(tiles.last());
+        QTRY_VERIFY(!tiles.last()->visibleRegion().isEmpty());
+        QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+    }
+
+    void independentDesktops() {
+        MemoryStore store;
+        RdpPeer first, second;
+        auto profile = [](RdpPeer &server, QString id) {
+            Profile p;
+            p.id = p.label = id;
+            p.host = QHostAddress(QHostAddress::LocalHost).toString();
+            p.port = server.serverPort();
+            p.pin = server.identity.pin();
+            p.size = QSize(800, 600);
+            return p;
+        };
+        Workspace window({profile(first, "left"), profile(second, "right")}, store);
+        window.show();
+        window.activateWindow();
+        auto actions = window.findChildren<QPushButton *>("connection");
+        QCOMPARE(actions.size(), 2);
+        for (auto button : actions) button->click();
+        auto screens = window.findChildren<QWidget *>("screen");
+        QTRY_VERIFY(screens.first()->isVisible() && screens.last()->isVisible());
+        QTest::mouseClick(screens.first(), Qt::LeftButton);
+        sendKey(38, true);
+        QTRY_COMPARE(first.presses.load(), 1);
+        QCOMPARE(second.presses.load(), 0);
+        QTest::mouseClick(screens.last(), Qt::LeftButton);
+        QTRY_COMPARE(first.releases.load(), 1);
+        sendKey(56, true);
+        sendKey(56, false);
+        QTRY_COMPARE(second.releases.load(), 1);
+        QCOMPARE(first.presses.load(), 1);
+        first.drop = true;
+        QTRY_VERIFY(!screens.first()->isVisible());
+        QVERIFY(screens.last()->hasFocus());
+        sendKey(38, true);
+        sendKey(38, false);
+        QTRY_COMPARE(second.releases.load(), 2);
+    }
+
+    void scrolledOut() {
+        MemoryStore store;
+        RdpPeer server;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.size = QSize(800, 600);
+        p.port = server.serverPort();
+        p.pin = server.identity.pin();
+        Workspace window({p, p, p, p}, store);
+        window.resize(560, 440);
+        window.show();
+        window.activateWindow();
+        auto screen = window.findChild<QWidget *>("screen");
+        window.findChild<QPushButton *>("connection")->click();
+        QTRY_VERIFY(screen->isVisible());
+        QTest::mouseClick(screen, Qt::LeftButton);
+        QTRY_VERIFY(screen->hasFocus());
+        sendKey(38, true);
+        QTRY_COMPARE(server.presses.load(), 1);
+        auto scroll = window.findChild<QScrollArea *>()->verticalScrollBar();
+        scroll->setValue(scroll->maximum());
+        QTRY_VERIFY_WITH_TIMEOUT(!screen->hasFocus(), 500);
+        QTRY_COMPARE(server.releases.load(), 1);
+        sendKey(56, true);
+        QTest::qWait(100);
+        QCOMPARE(server.presses.load(), 1);
     }
 
     void localEscape_data() {

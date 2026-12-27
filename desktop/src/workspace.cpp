@@ -1,6 +1,10 @@
 #include "workspace.h"
 #include "shortcuts.h"
-#include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QEvent>
+#include <QGridLayout>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QKeySequence>
 #include <QLabel>
 
@@ -9,20 +13,24 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
     setFocusPolicy(Qt::ClickFocus);
     resize(1360, 540);
     auto layout = new QVBoxLayout(this);
-    auto row = new QHBoxLayout;
-    layout->addLayout(row, 1);
+    area = new QScrollArea;
+    area->setFrameShape(QFrame::NoFrame);
+    area->setFocusPolicy(Qt::NoFocus);
+    area->setWidgetResizable(true);
+    auto content = new QWidget;
+    grid = new QGridLayout(content);
+    grid->setContentsMargins(0, 0, 0, 0);
+    area->setWidget(content);
+    layout->addWidget(area, 1);
     auto keyboard = new QLabel("Local keyboard  ·  Click a picture to type");
     keyboard->setTextFormat(Qt::PlainText);
     keyboard->setObjectName("keyboard");
     keyboard->setWordWrap(true);
     layout->addWidget(keyboard);
-    bool haveRdp = false, haveStream = false;
     for (const auto &profile : workspace) {
-        bool &shown = profile.app.isEmpty() ? haveRdp : haveStream;
-        if (shown) continue;
-        shown = true;
         auto tile = new Tile(profile, store);
-        row->addWidget(tile, 1);
+        tile->setMinimumHeight(260);
+        tiles.append(tile);
         connect(tile, &Tile::routingChanged, keyboard, [keyboard](bool selected, bool shortcuts) {
             if (!selected) {
                 keyboard->setText("Local keyboard  ·  Click a picture to type");
@@ -33,6 +41,16 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
                               QKeySequence(localKeyboardShortcut).toString() + " to release");
         });
     }
+    auto releaseOutside = [this] {
+        auto screen = focusWidget();
+        if (screen && screen->hasFocus() && screen->objectName() == "screen" &&
+            !area->viewport()->rect().intersects(QRect(screen->mapTo(area->viewport(), QPoint()), screen->size())))
+            setFocus();
+    };
+    connect(area->verticalScrollBar(), &QScrollBar::valueChanged, this, releaseOutside);
+    connect(area->horizontalScrollBar(), &QScrollBar::valueChanged, this, releaseOutside);
+    area->viewport()->installEventFilter(this);
+    arrange();
     setStyleSheet(R"(
         QWidget { background: #171d26; color: #e5ebf3; font-size: 14px; }
         QLabel#title { font-size: 17px; font-weight: 600; }
@@ -46,4 +64,25 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
         QPushButton#accept { background: #50d9be; color: #102328; }
         QPushButton:disabled { color: #9aa9bd; }
     )");
+}
+
+bool Workspace::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == area->viewport() && event->type() == QEvent::Resize) arrange();
+    return QWidget::eventFilter(watched, event);
+}
+
+void Workspace::arrange() {
+    const int count = int(tiles.size());
+    const int across = qBound(1, area->viewport()->width() / 500, qMax(1, count));
+    if (columns == across) return;
+    // Keep the widgets and their live connections in place while reflowing.
+    while (grid->count()) delete grid->takeAt(0);
+    for (int i = 0; i < grid->columnCount(); ++i) grid->setColumnStretch(i, 0);
+    for (int i = 0; i < grid->rowCount(); ++i) grid->setRowStretch(i, 0);
+    columns = across;
+    for (int i = 0; i < count; ++i) {
+        grid->addWidget(tiles[i], i / columns, i % columns);
+        grid->setColumnStretch(i % columns, 1);
+        grid->setRowStretch(i / columns, 1);
+    }
 }

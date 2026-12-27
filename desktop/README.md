@@ -58,11 +58,12 @@ The entry starts this build and reads `config.toml` in the repository root.
 cmake --install desktop/build --component menu --prefix ~/.local
 ```
 
-## Use the two desktops
+## Use the workspace
 
-Use the existing workspace format. Sheprdr shows the first RDP and first
-Moonlight tile in file order. It ignores unrelated sections. Connect each
-tile separately. Click its picture to direct keyboard and pointer input to
+Sheprdr shows every RDP and Sunshine desktop in file order. Resize the
+window to change how many tiles fit across. Scroll to reach more rows.
+Scrolling the active picture completely out of view releases guest input.
+Connect each tile separately. Click its picture to direct keyboard and pointer input to
 it. The green outline shows which tile has focus.
 
 **Ctrl+Alt+Shift+Z returns control to the local computer.** On a non-Latin
