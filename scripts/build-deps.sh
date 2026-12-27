@@ -51,10 +51,8 @@ if [[ $(uname -s) == Darwin ]]; then
     if [[ -z "$openssl_root" ]] && command -v brew >/dev/null 2>&1; then
         openssl_root=$(brew --prefix openssl@3)
     fi
-    if command -v brew >/dev/null 2>&1; then
-        # Homebrew on Apple Silicon is outside Clang's default search path.
-        c_flags+=" -I\"$(brew --prefix opus)/include\""
-    fi
+    # Clang does not search Homebrew's Apple Silicon prefix by default.
+    c_flags+=" -I\"$(pkg-config --variable=includedir opus)\""
 fi
 if [[ -n "$openssl_root" ]]; then
     platform_flags+=("-DOPENSSL_ROOT_DIR=$openssl_root")

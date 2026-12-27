@@ -38,6 +38,17 @@ class ReleaseBundleTests(unittest.TestCase):
         for setting in (b"WITH_INTERNAL_MD4=ON", b"WITH_INTERNAL_RC4=ON"):
             self.assertTrue(setting in winpr, f"Missing {setting!r}. Rerun make native-deps.")
 
+    def test_every_bundled_file_runs_on_the_oldest_supported_macos(self):
+        def version(text):
+            return tuple(map(int, text.split(".")))[:2]
+
+        contents = bundle / "Contents"
+        oldest = plistlib.loads((contents / "Info.plist").read_bytes())["LSMinimumSystemVersion"]
+        for path in [file for name in ("MacOS", "Helpers", "Frameworks") for file in (contents / name).iterdir()]:
+            with self.subTest(path.name):
+                needs = re.search(r"minos (\S+)", subprocess.check_output(["otool", "-l", path], text=True)).group(1)
+                self.assertLessEqual(version(needs), version(oldest))
+
     def test_version_matches_changelog(self):
         changelog = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
         release = re.search(r"^## \[v\.(\d+\.\d+\.\d+)\]", changelog.read_text(), re.MULTILINE)
