@@ -228,18 +228,13 @@ extension NativeWorkspaceShellTests {
             let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
             let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
             try #require(cards[1].tile.kind == .rdp && cards[1].tile.username == nil)
+            let shell = try #require(window.delegate as? NativeWorkspace)
             var reveals: [Bool] = []
-            let isPresented: @MainActor @Sendable () -> Bool = { cards[1].window === window && !cards[1].isThumbnail }
-            let cancel = Timer(timeInterval: 0.15, repeats: true) { _ in
-                MainActor.assumeIsolated {
-                    if NSApp.modalWindow != nil {
-                        reveals.append(isPresented())
-                    }
-                    NSApp.abortModal()
-                }
+            shell.presentAlert = { alert in
+                #expect(alert.messageText == "Connect to \(cards[1].tile.label)")
+                reveals.append(cards[1].window === window && !cards[1].isThumbnail)
+                return .alertSecondButtonReturn
             }
-            RunLoop.main.add(cancel, forMode: .modalPanel)
-            defer { cancel.invalidate() }
             for layout in ["Hero + Filmstrip", "Overview / Zoom"] {
                 menu.performActionForItem(at: menu.indexOfItem(withTitle: "Focus Desktop 1"))
                 menu.performActionForItem(at: menu.indexOfItem(withTitle: layout))

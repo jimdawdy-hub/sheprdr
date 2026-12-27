@@ -130,15 +130,13 @@ extension NativeWorkspaceShellTests {
             try #require(cards[2].window == nil)
             try #require(cards.allSatisfy { $0.tile.kind == .rdp && $0.tile.username == nil && $0.tile.host == "127.0.0.1" })
             let active = try attachReady(cards[0], to: window)
+            let shell = try #require(window.delegate as? NativeWorkspace)
             var signIns = 0
-            let cancel = Timer(timeInterval: 0.15, repeats: true) { _ in
-                MainActor.assumeIsolated {
-                    if NSApp.modalWindow != nil { signIns += 1 }
-                    NSApp.abortModal()
-                }
+            shell.presentAlert = { alert in
+                #expect(alert.buttons.map(\.title) == ["Connect", "Cancel"])
+                signIns += 1
+                return .alertSecondButtonReturn
             }
-            RunLoop.main.add(cancel, forMode: .modalPanel)
-            defer { cancel.invalidate() }
             let updated = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" })
             try runCommand("Reconnect All", from: updated)
             #expect(active.disconnected && signIns == 2)
@@ -361,20 +359,15 @@ extension NativeWorkspaceShellTests {
     }
 
     @Test func helpExplainsHowToRestorePersistentlyHiddenTiles() async throws {
-        try await withWorkspace { _ in
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
             let help = try #require(NSApp.helpMenu)
             var instructions = ""
-            let close = Timer(timeInterval: 0.15, repeats: false) { _ in
-                MainActor.assumeIsolated {
-                    func text(_ view: NSView) -> String {
-                        ((view as? NSTextField)?.stringValue ?? "") + view.subviews.map(text).joined()
-                    }
-                    if let form = NSApp.modalWindow?.contentView { instructions = text(form) }
-                    NSApp.abortModal()
-                }
+            shell.presentAlert = { alert in
+                #expect(alert.messageText == "Sheprdr Help")
+                instructions = alert.informativeText
+                return .alertFirstButtonReturn
             }
-            RunLoop.main.add(close, forMode: .modalPanel)
-            defer { close.invalidate() }
             help.performActionForItem(at: help.indexOfItem(withTitle: "Sheprdr Help"))
             #expect(!instructions.contains("for this run"))
             #expect(instructions.contains("Add Back") && instructions.contains("across launches"))

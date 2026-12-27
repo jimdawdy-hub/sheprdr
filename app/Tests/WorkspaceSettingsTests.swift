@@ -235,13 +235,18 @@ struct WorkspaceSettingsTests {
 }
 
 extension WorkspaceSettingsTests {
-    @Test @MainActor func anOfflineProfileSavedInSetupReloadsWithoutItsPassword() throws {
+    @Test(arguments: [true, false])
+    @MainActor func anOfflineProfileSavedInSetupReloadsWithoutItsPassword(remember: Bool) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let url = directory.appendingPathComponent("config.toml")
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try WorkspaceSettingsStore(url: url)
         var saves = 0
         let settings = WorkspaceSettingsController(store: store) { _ in saves += 1 }
+        settings.savePassword = { _, _, _ in
+            Issue.record("VM Setup wrote a password before a certificate was approved")
+            return 0
+        }
         settings.showVMSetup(address: "manual.example")
         defer { settings.window.close() }
         let root = try #require(settings.window.contentView)
@@ -249,6 +254,9 @@ extension WorkspaceSettingsTests {
         let password = try #require(root.findSettingsView("vm.password", type: NSSecureTextField.self))
         user.stringValue = "testuser"
         password.stringValue = "test-only-local-marker"
+        let checkbox = try #require(root.setupViews.compactMap { $0 as? NSButton }
+            .first { $0.title == "Save password in Keychain" })
+        checkbox.state = remember ? .on : .off
         let button = try #require(root.findSettingsView("vm.save", type: NSButton.self))
         button.performClick(nil)
         #expect(saves == 1)
@@ -256,7 +264,12 @@ extension WorkspaceSettingsTests {
         #expect(saved.host == "manual.example")
         #expect(saved.username == "testuser")
         #expect(try !String(contentsOf: url, encoding: .utf8).contains("test-only-local-marker"))
-        #expect(settings.takeRDPCredentials(for: saved)?.password == "test-only-local-marker")
+        let deferred = root.setupViews.compactMap { $0 as? NSTextField }
+            .contains { $0.stringValue.contains("verify the certificate to save") }
+        #expect(deferred == remember)
+        let pending = try #require(settings.takeRDPCredentials(for: saved))
+        #expect(pending.password == "test-only-local-marker")
+        #expect(pending.remember == remember)
         #expect(settings.takeRDPCredentials(for: saved) == nil)
     }
 

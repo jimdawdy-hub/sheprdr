@@ -307,6 +307,7 @@ extension NativeWorkspaceShellTests {
             profile.host = "127.0.0.1"
             profile.port = port
             profile.username = "fixture"
+            profile.certificateSHA256 = String(repeating: "ab", count: 32)
             try store.save(profile: profile)
         }) { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
@@ -328,7 +329,8 @@ extension NativeWorkspaceShellTests {
         }
     }
 
-    @Test func anExplicitlyRememberedPasswordIsAvailableForTheFirstRetry() async throws {
+    @Test(arguments: [true, false])
+    func anExplicitlyRememberedPasswordIsAvailableForTheFirstRetry(approved: Bool) async throws {
         let (fd, port) = try closedPort()
         defer { close(fd) }
         try await withWorkspace(configure: { file in
@@ -337,6 +339,7 @@ extension NativeWorkspaceShellTests {
             profile.host = "127.0.0.1"
             profile.port = port
             profile.username = "fixture"
+            if approved { profile.certificateSHA256 = String(repeating: "ab", count: 32) }
             try store.save(profile: profile)
         }) { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
@@ -345,37 +348,42 @@ extension NativeWorkspaceShellTests {
             let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
                 .first { $0.tile.host == "127.0.0.1" })
             var saved = false
-            shell.lookupPassword = { _, _ in nil }
+            shell.lookupPassword = { tile, _ in
+                #expect(tile.certificateSHA256 != nil)
+                return nil
+            }
             shell.savePassword = { password, tile, user in
                 saved = password == "test-only" && tile.id == card.tile.id && user == "fixture"
                 return 0
             }
-            let login = Timer(timeInterval: 0.15, repeats: false) { _ in
-                MainActor.assumeIsolated {
-                    func input<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
-                        if let found = view as? T { return found }
-                        return view.subviews.compactMap { input(type, in: $0) }.first
-                    }
-                    if let panel = NSApp.modalWindow, let content = panel.contentView,
-                       let password = input(NSSecureTextField.self, in: content),
-                       let remember = buttons("Save in Keychain", in: panel).first {
-                        password.stringValue = "test-only"
-                        remember.state = .on
-                    }
-                    NSApp.stopModal(withCode: .alertFirstButtonReturn)
+            shell.presentAlert = { alert in
+                guard let controls = alert.accessoryView?.setupViews,
+                      let password = controls.compactMap({ $0 as? NSSecureTextField }).first,
+                      let remember = controls.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Save in Keychain" }) else {
+                    Issue.record("Missing RDP sign-in controls")
+                    return .alertSecondButtonReturn
                 }
+                password.stringValue = "test-only"
+                remember.state = .on
+                return .alertFirstButtonReturn
             }
-            RunLoop.main.add(login, forMode: .modalPanel)
-            defer { login.invalidate() }
             card.primary.performClick(nil)
-            #expect(saved)
+            #expect(saved == approved)
+            if !approved {
+                for _ in 0..<380 where card.primary.title == "Cancel" && !card.status.stringValue.contains("2s") {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                #expect(card.primary.title == "Reconnect")
+                return
+            }
             for _ in 0..<380 where !card.status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(20)) }
             #expect(card.status.stringValue.contains("2s"))
             #expect(card.primary.title == "Cancel")
         }
     }
 
-    @Test func firstTrustKeepsTheSavedLoginEligibleForReconnect() async throws {
+    @Test(arguments: [true, false], [false, true])
+    func firstTrustKeepsTheSavedLoginEligibleForReconnect(remember: Bool, editInSetup: Bool) async throws {
         let (fd, port) = try closedPort()
         defer { close(fd) }
         try await withWorkspace(configure: { file in
@@ -392,14 +400,37 @@ extension NativeWorkspaceShellTests {
             let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
                 .first { $0.tile.host == "127.0.0.1" })
             let pin = String(repeating: "ab", count: 32)
+            var savedPins: [String] = []
+            shell.savePassword = { secret, tile, username in
+                #expect(secret == (editInSetup ? "replacement" : "test-only"))
+                #expect(username == "fixture")
+                savedPins.append(tile.normalizedCertificateSHA256 ?? "missing")
+                return 0
+            }
             let pending = ReadySession(id: card.tile.id)
             pending.status = .needsCertificateTrust(pin)
-            pending.loginForTrustRetry = ("fixture", "test-only")
-            shell.attach(pending, profile: card.tile, reconnect: { Issue.record("Retried an untrusted profile") })
+            pending.loginForTrustRetry = ("fixture", "test-only", editInSetup || remember)
+            shell.attach(pending, profile: card.tile)
             for _ in 0..<80 where card.trustButton.isHidden { try await Task.sleep(for: .milliseconds(20)) }
             try #require(!card.trustButton.isHidden)
+            if editInSetup {
+                let menu = try #require(card.makeMenu?())
+                let edit = try #require(menu.item(withTitle: "Edit Profile"))
+                menu.performActionForItem(at: menu.index(of: edit))
+                let editor = try #require(NSApp.windows.first { $0.isVisible && $0.title == "VM Setup" })
+                defer { editor.close() }
+                let password = try #require(editor.contentView?.setupViews
+                    .first { $0.identifier?.rawValue == "vm.password" } as? NSSecureTextField)
+                password.stringValue = "replacement"
+                let save = try #require(buttons("Save password in Keychain", in: editor).first)
+                save.state = remember ? .on : .off
+                try #require(buttons("Save Profile", in: editor).first).performClick(nil)
+            }
+            #expect(savedPins.isEmpty)
             card.trustButton.performClick(nil)
             #expect(pending.disconnected && card.tile.normalizedCertificateSHA256 == pin)
+            #expect(savedPins == (remember ? [pin] : []))
+            if !remember { return }
             for _ in 0..<390 where !card.status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(20)) }
             #expect(card.status.stringValue.contains("2s") && card.primary.title == "Cancel")
         }

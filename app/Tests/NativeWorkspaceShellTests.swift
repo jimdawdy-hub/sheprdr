@@ -15,7 +15,7 @@ struct NativeWorkspaceShellTests {
         let target: DesktopInputTarget
         var status = NativeDesktopStatus.ready
         var allowsAutomaticReconnect = false
-        var loginForTrustRetry: (username: String?, password: String?)?
+        var loginForTrustRetry: (username: String?, password: String?, remember: Bool)?
         var keys: [String] = []
         init(id: String = "test", generation: UInt64 = 1, transport: DesktopInputTarget.Transport = .rdp) {
             target = DesktopInputTarget(id: id, generation: generation, transport: transport)
@@ -610,15 +610,12 @@ struct NativeWorkspaceShellTests {
             drawer.performClick(nil)
             #expect(buttons("Remove", in: window).isEmpty)
             let connect = try #require(buttons("Connect", in: window).first { $0.identifier?.rawValue == "vm104" })
+            let shell = try #require(window.delegate as? NativeWorkspace)
             var presented = false
-            let cancel = Timer(timeInterval: 0.15, repeats: false) { _ in
-                MainActor.assumeIsolated {
-                    presented = NSApp.modalWindow != nil
-                    NSApp.abortModal()
-                }
+            shell.presentAlert = { alert in
+                presented = alert.messageText.hasPrefix("Connect to ") && alert.accessoryView != nil
+                return .alertSecondButtonReturn
             }
-            RunLoop.main.add(cancel, forMode: .modalPanel)
-            defer { cancel.invalidate() }
             connect.performClick(nil)
             #expect(presented)
             #expect(buttons("Remove", in: window).count == 3)

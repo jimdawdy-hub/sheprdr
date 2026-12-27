@@ -35,6 +35,15 @@ private func serverInfo(active: Int = 0, id: String = hostID, paired: Int = 1) -
     }
 }
 
+@Test(arguments: [0, 313377])
+func sunshineRejectsUnknownStateBeforeLaunchOrResume(active: Int) {
+    let xml = String(decoding: serverInfo(active: active), as: UTF8.self)
+        .replacingOccurrences(of: active == 0 ? "SERVER_FREE" : "SERVER_BUSY", with: "SERVER_UNKNOWN")
+    #expect(throws: SunshineControlError.invalidResponse) {
+        try SunshineServerInfo(Data(xml.utf8)).streamAction(appNamed: "Desktop", list: appList, expectedHost: hostID)
+    }
+}
+
 @Test func sunshineRefusesChangedIdentityAndOtherActiveApps() throws {
     let active = try SunshineServerInfo(serverInfo(active: 42771))
     #expect(throws: SunshineControlError.otherAppActive) {

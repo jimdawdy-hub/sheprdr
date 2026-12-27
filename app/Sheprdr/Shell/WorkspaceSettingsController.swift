@@ -1,29 +1,19 @@
 import AppKit
 import Security
 
-/// A password entered in Setup without opting into Keychain belongs to one connection only.
+/// Keep a one-use password or a pending Keychain save scoped to the original connection.
 struct PendingRDPLogins {
-    private struct Entry {
-        let host: String?
-        let port: Int?
-        let username: String
-        let password: String
-        let certificate: String?
-    }
-    private var entries: [String: Entry] = [:]
+    private var entries: [String: (tile: WorkspaceConfig.Tile, password: String, remember: Bool)] = [:]
 
-    mutating func remember(_ password: String?, for tile: WorkspaceConfig.Tile) {
+    mutating func remember(_ password: String?, for tile: WorkspaceConfig.Tile, saveAfterTrust: Bool = false) {
         entries[tile.id] = nil
-        guard tile.kind == .rdp, let password, !password.isEmpty, let username = tile.username else { return }
-        entries[tile.id] = Entry(host: tile.host, port: tile.port, username: username,
-                                 password: password, certificate: tile.normalizedCertificateSHA256)
+        guard tile.kind == .rdp, let password, !password.isEmpty, tile.username != nil else { return }
+        entries[tile.id] = (tile, password, saveAfterTrust)
     }
 
-    mutating func take(for tile: WorkspaceConfig.Tile) -> (username: String?, password: String?)? {
-        guard let entry = entries.removeValue(forKey: tile.id), tile.kind == .rdp,
-              entry.host == tile.host, entry.port == tile.port, entry.username == tile.username,
-              entry.certificate == tile.normalizedCertificateSHA256 else { return nil }
-        return (entry.username, entry.password)
+    mutating func take(for tile: WorkspaceConfig.Tile) -> (username: String?, password: String?, remember: Bool)? {
+        guard let entry = entries.removeValue(forKey: tile.id), entry.tile.hasSameRDPLogin(as: tile) else { return nil }
+        return (tile.username, entry.password, entry.remember)
     }
 }
 
@@ -60,14 +50,14 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         window.center()
     }
 
-    func takeRDPCredentials(for tile: WorkspaceConfig.Tile) -> (username: String?, password: String?)? {
+    func takeRDPCredentials(for tile: WorkspaceConfig.Tile) -> (username: String?, password: String?, remember: Bool)? {
         transient.take(for: tile)
     }
 
     func showVMSetup(address: String? = nil, profileID: String? = nil) {
         editor?.stop()
-        let editor = WorkspaceSettingsProfileEditor(store: store, address: address, profileID: profileID) { [weak self] config, tile, password in
-            self?.transient.remember(password, for: tile)
+        let editor = WorkspaceSettingsProfileEditor(store: store, address: address, profileID: profileID) { [weak self] config, tile, pending in
+            self?.transient.remember(pending?.password, for: tile, saveAfterTrust: pending?.remember == true)
             self?.onSave(config)
         }
         editor.savePassword = savePassword

@@ -3,9 +3,10 @@ import Security
 
 @MainActor
 final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
+    typealias PendingPassword = (password: String, remember: Bool)
     let form = SettingsForm()
     private let store: WorkspaceSettingsStore
-    private let onSave: (WorkspaceConfig, WorkspaceConfig.Tile, String?) -> Void
+    private let onSave: (WorkspaceConfig, WorkspaceConfig.Tile, PendingPassword?) -> Void
     var savePassword: ((String, WorkspaceConfig.Tile, String) -> OSStatus)?
     private let profiles = NSPopUpButton()
     private let name = NSTextField()
@@ -46,7 +47,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
     private var lastCheck: String?
 
     init(store: WorkspaceSettingsStore, address: String?, profileID: String?,
-         onSave: @escaping (WorkspaceConfig, WorkspaceConfig.Tile, String?) -> Void) {
+         onSave: @escaping (WorkspaceConfig, WorkspaceConfig.Tile, PendingPassword?) -> Void) {
         self.store = store
         self.onSave = onSave
         if let id = profileID, let tile = store.config.tiles.first(where: { $0.id == id && $0.kind != .macAnchor }) {
@@ -375,16 +376,19 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
             var message = enteredPassword && !sameEndpoint
                 ? "Profile saved. Connection settings changed on disk. Verify the address and reenter the password."
                 : "Profile saved. Connection changes apply on the next connection."
-            var useOnce = secret
+            var pending = secret.map { (password: $0, remember: false) }
             if let secret, let user = tile.username, remember.state == .on {
                 if let savePassword {
-                    if savePassword(secret, tile, user) == errSecSuccess {
-                        useOnce = nil
+                    if tile.certificateSHA256 == nil {
+                        pending?.remember = true
+                        message = "Profile saved. Connect and verify the certificate to save this password in Keychain."
+                    } else if savePassword(secret, tile, user) == errSecSuccess {
+                        pending = nil
                     } else { message = "Profile saved. Keychain could not save the password. It is available for the next connection only." }
                 } else { message = "Profile saved. Keychain saving requires the native build." }
             }
             let check = lastCheck ?? "Connection has not been tested."
-            onSave(config, tile, useOnce)
+            onSave(config, tile, pending)
             loadFields()
             status.stringValue = message + " " + check
         } catch { status.stringValue = error.localizedDescription }

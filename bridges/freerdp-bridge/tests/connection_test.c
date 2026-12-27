@@ -91,6 +91,12 @@ static void test_security_offer_matches_discovery(void) {
     assert(freerdp_settings_get_bool(context->settings, FreeRDP_NlaSecurity));
     assert(!freerdp_settings_get_bool(context->settings, FreeRDP_RdpSecurity));
     assert(!freerdp_settings_get_bool(context->settings, FreeRDP_ExtSecurity));
+    // A password needs a first-use fingerprint even when the system trusts the issuer.
+    SheprdrRDPOptions login = options;
+    login.username = "fixture";
+    login.password = "test-only";
+    assert(configure(context->instance, &login));
+    assert(freerdp_settings_get_bool(context->settings, FreeRDP_ExternalCertificateManagement));
     // The Linux tile always asks before first use, even for a trusted CA.
     assert(configure_tile(context->instance, &options));
     assert(freerdp_settings_get_bool(context->settings, FreeRDP_ExternalCertificateManagement));
