@@ -118,7 +118,7 @@ Use **Settings → Keybindings** to change the default zoom and Return to Mac sh
 
 **⌘,** opens Settings, **⌃⌘F** toggles full screen, and **⌘Q** quits Sheprdr. These shortcuts stay on the Mac during guest input and broadcast. A custom Zoom or Return to Mac binding takes precedence.
 
-On servers with RDP Display Control, **Zoom**, **Hero** and pop-out windows request the view’s pixel dimensions once the size settles. For a fixed desktop, clear **Fit resolution to zoom, Hero and pop-out windows** in VM Setup or set `dynamic_resolution = false` on the RDP tile. Reconnect to apply the change.
+**Zoom**, **Hero** and pop-out windows scale the desktop’s configured size to fit. On servers with RDP Display Control, they can request the view’s pixel dimensions instead. That suits large monitors but makes text small on a laptop. To turn it on, select **Fit resolution to zoom, Hero and pop-out windows** in VM Setup or set `dynamic_resolution = true` on the RDP tile. Reconnect to apply the change.
 
 ### Listen to desktop audio
 

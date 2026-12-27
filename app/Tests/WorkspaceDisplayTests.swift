@@ -54,9 +54,11 @@ extension NativeWorkspaceShellTests {
     func enlargedRDPUsesSettledBackingPixelsAndHonorsFixedProfiles() async throws {
         try await withWorkspace(controlledVisibility: true, configure: { file in
             let store = try WorkspaceSettingsStore(url: file)
-            var fixed = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.id == "vm104" }))
-            fixed.dynamicResolution = false
-            try store.save(profile: fixed)
+            for tile in store.config.tiles where tile.kind == .rdp && tile.id != "vm104" {
+                var fitted = WorkspaceProfile(tile: tile)
+                fitted.dynamicResolution = true
+                try store.save(profile: fitted)
+            }
         }) { window in
             let root = try #require(window.contentView)
             let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)

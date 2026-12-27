@@ -50,7 +50,7 @@ final class RDPDesktopSession: RDPClipboardSession {
     private var pendingDelivery: ContinuousClock.Instant?
 
     init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?, remember: Bool = false) {
-        let dynamicResolution = tile.dynamicResolution != false
+        let dynamicResolution = tile.dynamicResolution == true
         guard tile.kind == .rdp, let host = tile.host, let port = tile.port,
               let width = tile.width, let height = tile.height,
               let wirePort = UInt16(exactly: port), let wireWidth = UInt16(exactly: width),
