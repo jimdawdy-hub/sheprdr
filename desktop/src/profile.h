@@ -1,0 +1,13 @@
+#pragma once
+#include <QList>
+#include <QSize>
+#include <QString>
+
+struct Profile {
+    QString id, label, host, username;
+    quint16 port = 0;
+    QSize size;
+    QByteArray pin;
+};
+
+QList<Profile> profiles(const QByteArray &toml);

@@ -1,0 +1,70 @@
+#include "session.h"
+
+Session::Session(Profile p, CredentialStore &credentials) : profile(std::move(p)), store(credentials) {}
+
+void Session::cancel() {
+    stop.request_stop();
+    QMutexLocker lock(&mutex);
+    changed.wakeAll();
+}
+
+void Session::answer(QByteArray value) {
+    QMutexLocker lock(&mutex);
+    response = std::move(value);
+    changed.wakeAll();
+}
+
+QByteArray Session::ask(QString message, QString action, bool password) {
+    emit prompt(message, action, password);
+    QMutexLocker lock(&mutex);
+    while (!stopping() && response.isNull()) changed.wait(&mutex);
+    if (stopping()) throw QString("Disconnected");
+    return std::exchange(response, {});
+}
+
+void Session::trust(const QByteArray &sha256) {
+    QString text = "Verify the SHA-256 fingerprint for " + profile.host;
+    for (int i = 0; i < sha256.size(); i += 8)
+        text += "\n" + sha256.mid(i, 8).toHex(':');
+    ask(text, "Trust certificate");
+}
+
+void Session::publish(QImage image) {
+    QMutexLocker lock(&mutex);
+    latest = std::move(image);
+}
+
+QImage Session::takeFrame() {
+    QMutexLocker lock(&mutex);
+    return std::exchange(latest, {});
+}
+
+void Session::send(Input event) {
+    QMutexLocker lock(&mutex);
+    if (stopping()) return;
+    if (event.kind == Input::Move && !inputs.empty() && inputs.last().kind == Input::Move)
+        inputs.last() = event;
+    else if (inputs.size() < 512)
+        inputs.append(event);
+    else
+        stop.request_stop();
+    changed.wakeOne();
+}
+
+QList<Input> Session::pending(int delayMs) {
+    QMutexLocker lock(&mutex);
+    if (inputs.empty() && !stopping()) changed.wait(&mutex, delayMs);
+    return std::exchange(inputs, {});
+}
+
+void Session::run() {
+    try {
+        rdp();
+    } catch (const QString &error) {
+        if (!stopping()) {
+            emit status(error);
+            return;
+        }
+    }
+    emit status("Disconnected");
+}

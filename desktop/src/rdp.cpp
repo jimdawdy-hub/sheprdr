@@ -1,0 +1,110 @@
+#include "session.h"
+#include <sheprdr_rdp.h>
+#include <freerdp/input.h>
+#include <freerdp/error.h>
+
+namespace {
+void transmit(SheprdrRDPSession *rdp, const Input &event) {
+    auto pointer = [&](int flags) {
+        sheprdr_rdp_pointer(rdp, flags, event.position.x(), event.position.y());
+    };
+    switch (event.kind) {
+    case Input::Key:
+        sheprdr_rdp_virtual_key(rdp, event.code & 255, event.code & 0x100, event.down, event.repeat);
+        break;
+    case Input::Move:
+        pointer(PTR_FLAGS_MOVE);
+        break;
+    case Input::Button: {
+        static constexpr int buttons[] = {0, PTR_FLAGS_BUTTON1, PTR_FLAGS_BUTTON3, PTR_FLAGS_BUTTON2};
+        pointer(buttons[event.code] | (event.down ? PTR_FLAGS_DOWN : 0));
+        break;
+    }
+    case Input::Wheel:
+        if (int y = event.scroll.y()) pointer(PTR_FLAGS_WHEEL | (qBound(-255, y, 255) & WheelRotationMask));
+        if (int x = event.scroll.x()) pointer(PTR_FLAGS_HWHEEL | (qBound(-255, x, 255) & WheelRotationMask));
+        break;
+    }
+}
+
+QImage wrapFrame(SheprdrFrame *frame) {
+    return QImage(sheprdr_frame_pixels(frame), int(sheprdr_frame_width(frame)),
+                  int(sheprdr_frame_height(frame)), sheprdr_frame_stride(frame),
+                  QImage::Format_RGB32, [](void *ptr) {
+                      sheprdr_frame_release(static_cast<SheprdrFrame *>(ptr));
+                  }, frame);
+}
+}
+
+void Session::rdp() {
+    const auto token = stop.get_token();
+    const QString endpoint = QString("rdp/%1/%2").arg(profile.host.toLower()).arg(profile.port);
+    const QString account = endpoint + "/" + profile.username;
+    auto pin = store.read(endpoint, token);
+    if (!profile.pin.isEmpty()) {
+        if (!pin.isEmpty() && pin != profile.pin) throw QString("The configured certificate changed.");
+        pin = profile.pin;
+    }
+    QByteArray host = profile.host.toUtf8(), user = profile.username.toUtf8(), password;
+    bool entered = false;
+    while (!stopping()) {
+        if (!pin.isEmpty() && !user.isEmpty() && password.isEmpty()) {
+            password = store.read(account, token);
+            if (password.isEmpty()) {
+                password = ask("Password for " + profile.username, "Sign in", true);
+                entered = true;
+            }
+        }
+        if (stopping()) return;
+        SheprdrRDPOptions options{};
+        options.host = host.constData();
+        options.port = profile.port;
+        options.width = profile.size.width();
+        options.height = profile.size.height();
+        options.generation = 1;
+        options.username = user.isEmpty() ? nullptr : user.constData();
+        options.password = password.isEmpty() ? nullptr : password.constData();
+        options.certificate_sha256 = pin.isEmpty() ? nullptr : pin.constData();
+        using Handle = std::unique_ptr<SheprdrRDPSession, decltype(&sheprdr_rdp_destroy)>;
+        Handle handle(sheprdr_rdp_start_tile(&options), sheprdr_rdp_destroy);
+        if (!handle) throw QString("Could not start FreeRDP.");
+
+        quint64 revision = 0;
+        bool ready = false;
+        while (!stopping()) {
+            auto state = sheprdr_rdp_status(handle.get());
+            if (state.phase == SHEPRDR_RDP_FAILED || state.phase == SHEPRDR_RDP_STOPPED) {
+                const auto failure = sheprdr_rdp_certificate_failure(handle.get());
+                if (failure.certificate_changed) throw QString("RDP certificate changed. Connection blocked.");
+                if (failure.certificate_outside_validity) throw QString("RDP certificate is outside its validity period.");
+                if (failure.first_use_sha256 && pin.isEmpty()) {
+                    pin = failure.first_use_sha256;
+                    handle.reset();
+                    trust(QByteArray::fromHex(pin));
+                    store.write(endpoint, pin, token);
+                    break;
+                }
+                if (!ready && !user.isEmpty() && !entered &&
+                    (state.protocol_error == FREERDP_ERROR_AUTHENTICATION_FAILED ||
+                     state.protocol_error == FREERDP_ERROR_CONNECT_LOGON_FAILURE)) {
+                    handle.reset();
+                    password = ask("Sign-in failed. Enter the password for " + profile.username, "Sign in", true);
+                    entered = true;
+                    break;
+                }
+                if (state.protocol_error == FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS)
+                    throw QString("This server requires a username in config.toml.");
+                throw QString("RDP disconnected. Check the server and sign-in details.");
+            }
+            if (state.phase == SHEPRDR_RDP_READY) {
+                if (!ready && entered) store.write(account, password, token);
+                ready = true;
+                if (auto frame = sheprdr_rdp_snapshot(handle.get(), revision)) {
+                    revision = sheprdr_frame_revision(frame);
+                    publish(wrapFrame(frame));
+                }
+            }
+            for (const auto &input : pending(12)) transmit(handle.get(), input);
+        }
+    }
+}

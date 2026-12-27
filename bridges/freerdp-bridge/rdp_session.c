@@ -444,6 +444,12 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
         (options->password == NULL || freerdp_settings_set_string(settings, FreeRDP_Password, options->password));
 }
 
+static bool configure_tile(freerdp *instance, const SheprdrRDPOptions *options) {
+    return configure(instance, options) &&
+        freerdp_settings_set_bool(instance->context->settings, FreeRDP_ExternalCertificateManagement, TRUE) &&
+        freerdp_settings_set_bool(instance->context->settings, FreeRDP_RedirectClipboard, FALSE);
+}
+
 static bool take_input(SheprdrRDPSession *session, InputEvent *event) {
     pthread_mutex_lock(&session->input_lock);
     const bool pending = session->input_count != 0 && !atomic_load(&session->stopping);
@@ -567,7 +573,8 @@ static void *transport_worker(void *value) {
     return NULL;
 }
 
-SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options) {
+static SheprdrRDPSession *start_session(const SheprdrRDPOptions *options,
+                                        bool (*setup)(freerdp *, const SheprdrRDPOptions *)) {
     if (options == NULL || options->host == NULL || options->host[0] == '\0' ||
         options->port == 0 || options->generation == 0 ||
         !valid_desktop_size(options->width, options->height) ||
@@ -609,7 +616,7 @@ SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options) {
     instance->LoadChannels = freerdp_client_load_channels;
     instance->VerifyX509Certificate = verify_certificate;
     instance->AuthenticateEx = authenticate;
-    if (!freerdp_context_new(instance) || !configure(instance, options)) {
+    if (!freerdp_context_new(instance) || !setup(instance, options)) {
         sheprdr_rdp_destroy(session);
         return NULL;
     }
@@ -620,6 +627,14 @@ SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options) {
     }
     session->worker_created = true;
     return session;
+}
+
+SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options) {
+    return start_session(options, configure);
+}
+
+SheprdrRDPSession *sheprdr_rdp_start_tile(const SheprdrRDPOptions *options) {
+    return start_session(options, configure_tile);
 }
 
 void sheprdr_rdp_begin_stop(SheprdrRDPSession *session) {

@@ -56,6 +56,8 @@ typedef struct {
 
 // Start copies the options and connects on a transport worker.
 SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options);
+// Always require an explicit certificate pin and omit the clipboard channel.
+SheprdrRDPSession *sheprdr_rdp_start_tile(const SheprdrRDPOptions *options);
 // Revoke queued input and clipboard access without waiting for the worker.
 // The owner must still call Stop or Destroy off the UI thread.
 void sheprdr_rdp_begin_stop(SheprdrRDPSession *session);

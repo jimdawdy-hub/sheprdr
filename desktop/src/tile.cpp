@@ -1,0 +1,236 @@
+#include "tile.h"
+#include "session.h"
+#include <QBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPushButton>
+#include <QTimer>
+
+class Screen final : public QWidget {
+public:
+    explicit Screen(Session *&session) : session(session) {
+        setObjectName("screen");
+        setFocusPolicy(Qt::ClickFocus);
+        setMouseTracking(true);
+        setMinimumSize(180, 120);
+        setAttribute(Qt::WA_OpaquePaintEvent);
+    }
+
+    void present(QImage frame) {
+        image = std::move(frame);
+        update();
+    }
+
+    void releaseAll() {
+        for (int key : std::exchange(keys, {})) session->send({Input::Key, key});
+        for (int button : std::exchange(buttons, {}))
+            session->send({Input::Button, button, false, false, 0, last});
+    }
+
+private:
+    QRect content() const {
+        QSize size = image.size().scaled(this->size(), Qt::KeepAspectRatio);
+        return QRect((width() - size.width()) / 2, (height() - size.height()) / 2,
+                     size.width(), size.height());
+    }
+
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.fillRect(rect(), QColor("#090e14"));
+        if (!image.isNull()) {
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.drawImage(content(), image);
+        }
+        if (hasFocus()) {
+            painter.setPen(QPen(QColor("#50d9be"), 2));
+            painter.drawRect(rect().adjusted(1, 1, -1, -1));
+        }
+    }
+
+    void focusInEvent(QFocusEvent *) override { update(); }
+    void focusOutEvent(QFocusEvent *) override {
+        releaseAll();
+        update();
+    }
+
+    bool event(QEvent *event) override {
+        if (!session || !isVisible() || image.isNull()) return QWidget::event(event);
+        auto type = event->type();
+        if (hasFocus() && type == QEvent::ShortcutOverride) {
+            event->accept();
+            return true;
+        }
+        if (hasFocus() && (type == QEvent::KeyPress || type == QEvent::KeyRelease)) {
+            auto key = static_cast<QKeyEvent *>(event);
+            int code = physicalKey(key->nativeScanCode());
+            bool down = type == QEvent::KeyPress;
+            if (!code || (key->isAutoRepeat() && !down)) return true;
+            if (down) keys.insert(code);
+            else if (!keys.remove(code)) return true;
+            session->send({Input::Key, code, down, key->isAutoRepeat()});
+            return true;
+        }
+        return QWidget::event(event);
+    }
+
+    bool locate(QPoint point) {
+        auto area = content();
+        if (!area.isValid() || (!area.contains(point) && buttons.isEmpty())) return false;
+        point -= area.topLeft();
+        last = {qBound(0, point.x() * image.width() / area.width(), image.width()-1),
+                qBound(0, point.y() * image.height() / area.height(), image.height()-1)};
+        return true;
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override {
+        if (hasFocus() && locate(event->position().toPoint()))
+            session->send({Input::Move, 0, false, false, 0, last});
+    }
+
+    void mousePressEvent(QMouseEvent *event) override { button(event, true); }
+    void mouseReleaseEvent(QMouseEvent *event) override { button(event, false); }
+    void button(QMouseEvent *event, bool down) {
+        int code = 0;
+        switch (event->button()) {
+        case Qt::LeftButton: code = 1; break;
+        case Qt::MiddleButton: code = 2; break;
+        case Qt::RightButton: code = 3; break;
+        default: return;
+        }
+        if (!locate(event->position().toPoint())) return;
+        if (down) {
+            setFocus(Qt::MouseFocusReason);
+            buttons.insert(code);
+        } else if (!buttons.remove(code)) return;
+        session->send({Input::Button, code, down, false, 0, last});
+    }
+
+    void wheelEvent(QWheelEvent *event) override {
+        if (hasFocus() && locate(event->position().toPoint()))
+            session->send({Input::Wheel, 0, false, false, 0, last, event->angleDelta()});
+    }
+
+    Session *&session;
+    QImage image;
+    QSet<int> keys, buttons;
+    QPoint last;
+};
+
+Tile::Tile(Profile p, CredentialStore &credentials)
+    : profile(std::move(p)), store(credentials) {
+    auto layout = new QVBoxLayout(this);
+    auto header = new QHBoxLayout;
+    auto title = new QLabel(profile.label);
+    title->setTextFormat(Qt::PlainText);
+    title->setObjectName("title");
+    title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    title->setToolTip(profile.label.toHtmlEscaped());
+    state = new QLabel("RDP");
+    state->setObjectName("state");
+    action = new QPushButton("Connect");
+    action->setObjectName("connection");
+    header->addWidget(title, 1);
+    header->addWidget(state);
+    header->addWidget(action);
+    layout->addLayout(header);
+
+    notice = new QWidget;
+    notice->setObjectName("notice");
+    auto body = new QVBoxLayout(notice);
+    body->setContentsMargins(24, 24, 24, 24);
+    body->addStretch();
+    message = new QLabel("Ready to connect");
+    message->setTextFormat(Qt::PlainText);
+    message->setWordWrap(true);
+    message->setAlignment(Qt::AlignCenter);
+    message->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    body->addWidget(message);
+    message->setObjectName("message");
+    secret = new QLineEdit;
+    secret->setEchoMode(QLineEdit::Password);
+    secret->setPlaceholderText("Password");
+    secret->setMaxLength(1024);
+    secret->hide();
+    body->addWidget(secret);
+    accept = new QPushButton;
+    accept->setObjectName("accept");
+    accept->hide();
+    body->addWidget(accept, 0, Qt::AlignCenter);
+    body->addStretch();
+    layout->addWidget(notice, 1);
+    screen = new Screen(session);
+    screen->hide();
+    layout->addWidget(screen, 1);
+
+    connect(action, &QPushButton::clicked, this, &Tile::toggle);
+    connect(secret, &QLineEdit::returnPressed, accept, &QPushButton::click);
+    connect(accept, &QPushButton::clicked, this, [this] {
+        auto reply = secret->isVisible() ? secret->text().toUtf8() : QByteArray("approved");
+        if (reply.isEmpty()) return;
+        showStatus("Connecting…");
+        session->answer(reply);
+    });
+    auto timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, [this] {
+        if (!session || !action->isEnabled()) return;
+        auto image = session->takeFrame();
+        if (image.isNull()) return;
+        screen->present(std::move(image));
+        notice->hide();
+        screen->show();
+    });
+    timer->start(16);
+}
+
+Tile::~Tile() {
+    if (session) {
+        screen->releaseAll();
+        session->cancel();
+        session->wait();
+        delete session;
+    }
+}
+
+void Tile::showStatus(QString text) {
+    screen->hide();
+    secret->clear();
+    secret->hide();
+    accept->hide();
+    message->setText(text);
+    notice->show();
+}
+
+void Tile::toggle() {
+    if (session) {
+        screen->releaseAll();
+        action->setEnabled(false);
+        session->cancel();
+        showStatus("Disconnecting…");
+        return;
+    }
+    showStatus("Connecting…");
+    action->setText("Disconnect");
+    session = new Session(profile, store);
+    connect(session, &Session::prompt, this, [this](QString text, QString label, bool password) {
+        if (!action->isEnabled()) return;
+        showStatus(text);
+        secret->setVisible(password);
+        accept->setText(label);
+        accept->show();
+        if (password) secret->setFocus();
+    });
+    connect(session, &Session::status, this, &Tile::showStatus);
+    connect(session, &QThread::finished, this, [this] {
+        screen->releaseAll();
+        screen->hide();
+        screen->present({});
+        notice->show();
+        session->deleteLater();
+        session = nullptr;
+        action->setText("Reconnect");
+        action->setEnabled(true);
+    });
+    session->start();
+}
