@@ -34,6 +34,8 @@ For a Moonlight tile, use `kind = "moonlight"`, `codec = "h264"` and the
 Sunshine app name, width, height and fps. Enter the displayed PIN on the
 Sunshine host and check the fingerprint before approving. The client resumes
 that app if it is already running and refuses to interrupt a different app.
+If Sunshine forgets the client, click Pair again and repeat the PIN check.
+This still requires the same server identity and certificate.
 Sunshine uses the existing isolated Moonlight helper. The desktop decoder
 uses FFmpeg directly and paints a Qt image per tile. No code was copied from
 Moonlight Qt. The SDL window dependency was checked at version 6.2.0,

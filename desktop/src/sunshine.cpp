@@ -16,6 +16,9 @@ extern "C" {
 namespace {
 constexpr int maxReply = 256 * 1024;
 const QString invalid = "Invalid response from Sunshine.";
+struct Unpaired : QString {
+    Unpaired() : QString("Sunshine no longer recognizes this client.") {}
+};
 
 struct Element {
     QString name, text;
@@ -46,8 +49,13 @@ Element parse(const QByteArray &data) {
         if (xml.isDTD()) throw invalid;
         if (xml.isStartElement()) {
             if (++count > 2048 || stack.size() >= 16) throw invalid;
-            if (stack.empty() && (xml.name() != u"root" || xml.attributes().value(u"status_code") != u"200"))
-                throw invalid;
+            if (stack.empty()) {
+                if (xml.name() != u"root") throw invalid;
+                const auto attributes = xml.attributes();
+                const auto status = attributes.value(u"status_code");
+                if (status == u"401") throw Unpaired();
+                if (status != u"200") throw invalid;
+            }
             stack.append(Element{xml.name().toString(), {}, {}});
         } else if (xml.isCharacters() && !stack.empty()) {
             stack.last().text += xml.text();
@@ -101,7 +109,7 @@ ServerInfo serverInfo(const QByteArray &data) {
 
 QByteArray ServerInfo::action(int app, const QByteArray &expectedId) const {
     if (id != expectedId) throw QString("Sunshine identity changed. Connection blocked.");
-    if (!paired) throw QString("Sunshine no longer recognizes this client.");
+    if (!paired) throw Unpaired();
     if (active == app) return "resume";
     if (active || busy) throw QString("Sunshine is running a different application.");
     return "launch";
@@ -183,6 +191,13 @@ Element pairRequest(const SunshineHttp &http, const QByteArray &args, int timeou
     return response;
 }
 
+ServerInfo checkedInfo(const SunshineHttp &tls) {
+    auto info = serverInfo(tls.get("serverinfo"));
+    if (info.id != tls.pairing.serverId) throw QString("Sunshine identity changed. Connection blocked.");
+    if (!info.paired) throw Unpaired();
+    return info;
+}
+
 QByteArray verifyPin(const SunshineHttp &http, const QByteArray &pin, Pairing &p) {
     Bytes bundle, cert;
     p.clientId = randomBytes(8).toHex();
@@ -228,22 +243,34 @@ Stream Session::prepareStream() {
     const auto name = QString("sunshine/%1/%2").arg(profile.host.toLower()).arg(profile.port);
     const auto saved = store.read(name, token);
     Pairing p;
-    if (saved.isNull()) {
+    ServerInfo info;
+    if (!saved.isNull()) {
+        p = Pairing::decode(saved);
+        SunshineHttp pinned{profile.host, p.port, p, token, true};
+        try {
+            info = checkedInfo(pinned);
+        } catch (const Unpaired &error) {
+            ask(error, "Pair again");
+        }
+    }
+    if (!info.paired) {
+        const auto oldId = p.serverId;
+        const auto oldCertificate = p.certificate;
+        p = {};
         const auto pin = QByteArray::number(QRandomGenerator::system()->bounded(10000)).rightJustified(4, '0');
         emit status("Enter PIN " + pin + " in Sunshine on " + profile.host + ".");
         SunshineHttp plain{profile.host, profile.port, p, token, false};
         auto proof = verifyPin(plain, pin, p);
+        if (!saved.isNull() && (oldId != p.serverId || oldCertificate != p.certificate))
+            throw QString("Sunshine identity changed. Connection blocked.");
         trust(sha256(p.certificate));
         pairRequest(plain, "clientpairingsecret=" + proof.toHex());
-    } else {
-        p = Pairing::decode(saved);
+        SunshineHttp paired{profile.host, p.port, p, token, true};
+        pairRequest(paired, "phrase=pairchallenge");
+        info = checkedInfo(paired);
+        store.write(name, p.encode(), token);
     }
     SunshineHttp tls{profile.host, p.port, p, token, true};
-    if (saved.isNull()) pairRequest(tls, "phrase=pairchallenge");
-    auto info = serverInfo(tls.get("serverinfo"));
-    if (info.id != p.serverId) throw QString("Sunshine identity changed. Connection blocked.");
-    if (!info.paired) throw QString("This client is no longer paired with Sunshine.");
-    if (saved.isNull()) store.write(name, p.encode(), token);
     const int app = applicationId(tls.get("applist"), profile.app);
     const auto endpoint = info.action(app, p.serverId);
     const auto key = randomBytes(16);

@@ -4,6 +4,10 @@
 #include "keys.h"
 #include <QLineEdit>
 #include "stream_probe.h"
+#include "sunshine_http.h"
+extern "C" {
+#include <sheprdr_sunshine.h>
+}
 #include <QLabel>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -108,6 +112,38 @@ private slots:
         QVERIFY(screen->isVisible());
         action->click();
         QTRY_VERIFY(action->isEnabled());
+
+        // Keep the server pin but present an identity this server doesn't know.
+        auto &entry = store.values.begin().value();
+        auto saved = Pairing::decode(entry);
+        SheprdrBytes bundle{}, cert{};
+        QVERIFY(sheprdr_sunshine_identity(saved.password.constData(), &bundle, &cert));
+        saved.bundle = QByteArray(reinterpret_cast<char *>(bundle.data), bundle.length);
+        sheprdr_sunshine_bytes_free(&bundle);
+        sheprdr_sunshine_bytes_free(&cert);
+        entry = saved.encode();
+        action->click();
+        QTRY_VERIFY(accept->isVisible() || action->text() == "Reconnect");
+        QVERIFY(accept->isVisible());
+        QCOMPARE(accept->text(), "Pair again");
+        action->click();
+        QTRY_VERIFY(action->isEnabled());
+        QVERIFY(store.values.cbegin().value() == saved.encode());
+        action->click();
+        QTRY_VERIFY(accept->isVisible());
+        accept->click();
+        QTRY_VERIFY(pin.match(message->text()).hasMatch());
+        server.write(pin.match(message->text()).captured(1).toLatin1() + "\n");
+        QTRY_VERIFY(accept->isVisible());
+        QVERIFY(message->text().contains("SHA-256"));
+        accept->click();
+        QTRY_VERIFY_WITH_TIMEOUT(screen->isVisible(), 15000);
+        action->click();
+        QTRY_VERIFY(action->isEnabled());
+        auto updated = Pairing::decode(store.values.cbegin().value());
+        QVERIFY(updated.bundle != saved.bundle);
+        QVERIFY(updated.certificate == saved.certificate);
+        QCOMPARE(updated.serverId, saved.serverId);
     }
 
     void bothTiles() {
