@@ -5,6 +5,36 @@
 class ProfileTest : public QObject {
     Q_OBJECT
 private slots:
+    void clipboardOptions() {
+        const QByteArray tile = "\n[[tiles]]\nid='studio'\nlabel='Studio'\nkind='moonlight'\n"
+            "host='studio.example'\napp='Desktop'\ncodec='h264'\nwidth=800\nheight=600\nfps=30\n";
+        for (const auto &option : {"mode='invalid'", "mode=1", "max_bytes=0",
+                                   "max_bytes=1048577", "max_bytes=2.5"})
+            QVERIFY_EXCEPTION_THROWN(profiles(QByteArray("[clipboard]\n") + option + tile), QString);
+        QVERIFY_EXCEPTION_THROWN(profiles("clipboard=false" + tile), QString);
+        for (const auto &option : {"ssh_target='-bad'", "ssh_target='a b'", "session_type='bad'",
+                                   "clipboard_session='orphan'", "ssh_target='lab'\nclipboard_session='-'"})
+            QVERIFY_EXCEPTION_THROWN(profiles(tile + option), QString);
+    }
+
+    void readsClipboard() {
+        const QByteArray tile = "\n[[tiles]]\nid='studio'\nlabel='Studio'\nkind='moonlight'\n"
+            "host='studio.example'\napp='Desktop'\ncodec='h264'\nwidth=800\nheight=600\nfps=30\n";
+        auto defaults = profiles(tile).first();
+        QCOMPARE(defaults.clipboardMode, "focused");
+        QCOMPARE(defaults.maxBytes, 1 << 20);
+        QCOMPARE(defaults.sessionType, "wayland");
+        for (auto mode : {"focused", "none", "shared", "mac_to_guest"}) {
+            auto p = profiles(QByteArray("[clipboard]\nmax_bytes=23\nmode='") + mode + "'" + tile +
+                              "ssh_target='lab'\nclipboard_session='c2'\nsession_type='x11'").first();
+            QCOMPARE(p.clipboardMode, mode);
+            QCOMPARE(p.maxBytes, 23);
+            QCOMPARE(p.sshTarget, "lab");
+            QCOMPARE(p.clipboardSession, "c2");
+            QCOMPARE(p.sessionType, "x11");
+        }
+    }
+
     void readsWorkspace() {
         auto tiles = profiles(R"(
             [window]

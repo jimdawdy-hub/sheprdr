@@ -10,6 +10,9 @@ struct Profile {
     QByteArray pin;
     QString app;
     int fps = 0;
+    QString clipboardMode = "focused";
+    int maxBytes = 1 << 20;
+    QString sshTarget, clipboardSession, sessionType;
 };
 
 QList<Profile> profiles(const QByteArray &toml);
