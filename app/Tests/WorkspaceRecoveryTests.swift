@@ -356,23 +356,17 @@ extension NativeWorkspaceShellTests {
                 saved = password == "test-only" && tile.id == card.tile.id && user == "fixture"
                 return 0
             }
-            let login = Timer(timeInterval: 0.15, repeats: false) { _ in
-                MainActor.assumeIsolated {
-                    func input<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
-                        if let found = view as? T { return found }
-                        return view.subviews.compactMap { input(type, in: $0) }.first
-                    }
-                    if let panel = NSApp.modalWindow, let content = panel.contentView,
-                       let password = input(NSSecureTextField.self, in: content),
-                       let remember = buttons("Save in Keychain", in: panel).first {
-                        password.stringValue = "test-only"
-                        remember.state = .on
-                    }
-                    NSApp.stopModal(withCode: .alertFirstButtonReturn)
+            shell.presentAlert = { alert in
+                guard let controls = alert.accessoryView?.setupViews,
+                      let password = controls.compactMap({ $0 as? NSSecureTextField }).first,
+                      let remember = controls.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Save in Keychain" }) else {
+                    Issue.record("Missing RDP sign-in controls")
+                    return .alertSecondButtonReturn
                 }
+                password.stringValue = "test-only"
+                remember.state = .on
+                return .alertFirstButtonReturn
             }
-            RunLoop.main.add(login, forMode: .modalPanel)
-            defer { login.invalidate() }
             card.primary.performClick(nil)
             #expect(saved == approved)
             if !approved {

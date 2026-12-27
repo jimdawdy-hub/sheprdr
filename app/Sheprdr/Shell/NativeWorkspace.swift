@@ -1593,6 +1593,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     var lookupPassword: (WorkspaceConfig.Tile, String) -> String? = RDPCredentials.password
     var savePassword: (String, WorkspaceConfig.Tile, String) -> OSStatus = RDPCredentials.save
+    var presentAlert: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
 
     private func rdpLogin(for tile: WorkspaceConfig.Tile, promptForSignIn: Bool)
         -> (WorkspaceConfig.Tile, (username: String?, password: String?), Bool)? {
@@ -1624,7 +1625,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         alert.addButton(withTitle: "Connect")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = username.stringValue.isEmpty ? username : password
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        guard presentAlert(alert) == .alertFirstButtonReturn else { return nil }
         let login = username.stringValue.isEmpty ? nil : username.stringValue
         let secret = password.stringValue.isEmpty ? nil : password.stringValue
         var profile = tile
@@ -1783,7 +1784,7 @@ extension NativeWorkspace {
         Remove disconnects a desktop and keeps it hidden across launches. Use Add Back in the sidebar to restore it.
         Open Settings to set up VMs, test a connection, or edit keybindings. Shift–Control–Option–Q detaches a focused Moonlight stream.
         """
-        alert.runModal()
+        _ = presentAlert(alert)
     }
 }
 #endif

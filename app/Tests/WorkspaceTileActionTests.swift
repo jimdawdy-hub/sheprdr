@@ -145,22 +145,19 @@ extension NativeWorkspaceShellTests {
             }
             card.doctorButton.performClick(nil)
             let retry = try doctorButton("Retry")
+            let shell = try #require(window.delegate as? NativeWorkspace)
             var logins = 0
-            let cancel = Timer(timeInterval: 0.15, repeats: true) { _ in
-                MainActor.assumeIsolated {
-                    if NSApp.modalWindow != nil { logins += 1 }
-                    NSApp.abortModal()
-                }
+            shell.presentAlert = { alert in
+                #expect(alert.messageText == "Connect to \(card.tile.label)")
+                logins += 1
+                return .alertSecondButtonReturn
             }
-            RunLoop.main.add(cancel, forMode: .modalPanel)
-            defer { cancel.invalidate() }
             retry.performClick(nil)
             #expect(logins == 1)
             let live = try attachReady(card, to: window)
             try perform("Connection Doctor", on: card)
             try doctorButton("Retry").performClick(nil)
             #expect(live.disconnected && logins == 2)
-            cancel.invalidate()
             try perform("Connection Doctor", on: card)
             try doctorButton("Edit Profile").performClick(nil)
             let editor = try #require(NSApp.windows.first { $0.isVisible && $0.title == "VM Setup" })
@@ -196,11 +193,11 @@ extension NativeWorkspaceShellTests {
             let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
                 .first { $0.tile.id == "vm100" })
             try #require(card.tile.host == "127.0.0.1" && card.tile.username == nil)
-            let connect = Timer(timeInterval: 0.15, repeats: false) { _ in
-                MainActor.assumeIsolated { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            shell.presentAlert = { _ in
+                Issue.record("An invalid desktop size should be rejected before sign-in")
+                return .alertSecondButtonReturn
             }
-            RunLoop.main.add(connect, forMode: .modalPanel)
-            defer { connect.invalidate() }
             card.primary.performClick(nil)
             #expect(!card.doctorButton.isHidden)
             #expect(card.status.stringValue.contains("8192") && card.status.stringValue.contains("VM Setup"))
@@ -370,21 +367,15 @@ extension NativeWorkspaceShellTests {
             let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
             let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
                 .first { $0.tile.host == "127.0.0.1" })
+            let shell = try #require(window.delegate as? NativeWorkspace)
             for rejected in [false, true] {
                 if rejected { card.showEnded(.signInRequired) }
                 var prompt = ""
-                let cancel = Timer(timeInterval: 0.15, repeats: false) { _ in
-                    MainActor.assumeIsolated {
-                        func labels(_ view: NSView) -> [String] {
-                            let field = view as? NSTextField
-                            return [field?.stringValue ?? "", field?.placeholderString ?? ""] + view.subviews.flatMap(labels)
-                        }
-                        if let content = NSApp.modalWindow?.contentView { prompt = labels(content).joined(separator: " ") }
-                        NSApp.abortModal()
-                    }
+                shell.presentAlert = { alert in
+                    let fields = alert.accessoryView?.setupViews.compactMap { $0 as? NSTextField } ?? []
+                    prompt = ([alert.informativeText] + fields.compactMap(\.placeholderString)).joined(separator: " ")
+                    return .alertSecondButtonReturn
                 }
-                RunLoop.main.add(cancel, forMode: .modalPanel)
-                defer { cancel.invalidate() }
                 card.primary.performClick(nil)
                 #expect(prompt.contains("Windows") && prompt.contains("GNOME") && prompt.contains("KDE"))
                 #expect(prompt.contains(#"DOMAIN\user"#) && prompt.contains("user@domain"))

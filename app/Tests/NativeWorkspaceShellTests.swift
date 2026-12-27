@@ -610,15 +610,12 @@ struct NativeWorkspaceShellTests {
             drawer.performClick(nil)
             #expect(buttons("Remove", in: window).isEmpty)
             let connect = try #require(buttons("Connect", in: window).first { $0.identifier?.rawValue == "vm104" })
+            let shell = try #require(window.delegate as? NativeWorkspace)
             var presented = false
-            let cancel = Timer(timeInterval: 0.15, repeats: false) { _ in
-                MainActor.assumeIsolated {
-                    presented = NSApp.modalWindow != nil
-                    NSApp.abortModal()
-                }
+            shell.presentAlert = { alert in
+                presented = alert.messageText.hasPrefix("Connect to ") && alert.accessoryView != nil
+                return .alertSecondButtonReturn
             }
-            RunLoop.main.add(cancel, forMode: .modalPanel)
-            defer { cancel.invalidate() }
             connect.performClick(nil)
             #expect(presented)
             #expect(buttons("Remove", in: window).count == 3)
