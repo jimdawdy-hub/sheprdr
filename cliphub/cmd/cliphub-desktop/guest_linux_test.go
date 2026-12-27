@@ -95,6 +95,7 @@ func driveDesktopSend(t *testing.T, ui net.Conn, report func(host.Status)) {
 	for {
 		var msg struct {
 			host.Status
+			ID       int64
 			Explicit bool
 		}
 		if input.Decode(&msg) != nil {
@@ -103,7 +104,7 @@ func driveDesktopSend(t *testing.T, ui net.Conn, report func(host.Status)) {
 		var reply any
 		switch msg.State {
 		case "read":
-			sample := map[string]any{"kind": "sample", "revision": 7}
+			sample := map[string]any{"kind": "sample", "id": msg.ID, "revision": 7}
 			if msg.Explicit {
 				sample["text"] = "new"
 			}

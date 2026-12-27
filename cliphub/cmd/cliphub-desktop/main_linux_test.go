@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jimdawdy-hub/sheprdr/cliphub/internal/host"
@@ -42,6 +43,7 @@ func TestDesktopLease(t *testing.T) {
 	next := func() (string, int64) {
 		for {
 			var msg struct {
+				ID       int64
 				State    string
 				Revision int64
 				Explicit bool
@@ -51,7 +53,7 @@ func TestDesktopLease(t *testing.T) {
 				t.Fatal("missing status or board request")
 			}
 			if msg.State == "read" {
-				sample := map[string]any{"kind": "sample", "revision": 7}
+				sample := map[string]any{"kind": "sample", "id": msg.ID, "revision": 7}
 				if msg.Explicit {
 					sample["text"] = value
 				}
@@ -62,7 +64,7 @@ func TestDesktopLease(t *testing.T) {
 				if msg.Revision != 7 || msg.Text != value {
 					t.Fatal("wrong write or revision")
 				}
-				send(map[string]any{"kind": "written", "revision": 8, "applied": true})
+				send(map[string]any{"kind": "written", "id": msg.ID, "revision": 8, "applied": true})
 			}
 			return msg.State, msg.Revision
 		}
@@ -101,6 +103,7 @@ func TestDesktopLease(t *testing.T) {
 	send(map[string]any{"kind": "send_at", "target": "desk", "revision": 7})
 	// Answer the synchronous read before waiting for the delivery on the other pipe.
 	var req struct {
+		ID       int64
 		State    string
 		Explicit bool
 	}
@@ -108,7 +111,7 @@ func TestDesktopLease(t *testing.T) {
 		if output.Decode(&req) != nil || req.State != "read" {
 			t.Fatal("expected board request")
 		}
-		send(map[string]any{"kind": "sample", "revision": 7, "text": value})
+		send(map[string]any{"kind": "sample", "id": req.ID, "revision": 7, "text": value})
 	}
 	if p := read(); p.Kind != clipboard.Deliver || p.Update.Text != value {
 		t.Fatal("missing delivery")
@@ -145,4 +148,34 @@ func TestInvalidDestination(t *testing.T) {
 	if run(t.Context(), []string{"--id", "desk", "--target", "-bad", "--kind", "x11"}, nil, io.Discard, nil) == nil {
 		t.Fatal("accepted invalid SSH target")
 	}
+}
+
+func TestLateSample(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hostSide, ui := net.Pipe()
+		defer hostSide.Close()
+		defer ui.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		b := board{ctx: ctx, output: json.NewEncoder(hostSide), replies: make(chan message, 1)}
+		go b.read(hostSide, "desk", 64, make(chan host.Command), cancel)
+		go func() {
+			defer ui.Close()
+			dec, enc := json.NewDecoder(ui), json.NewEncoder(ui)
+			var first, second struct{ ID int64 }
+			if dec.Decode(&first) != nil || dec.Decode(&second) != nil {
+				return
+			}
+			enc.Encode(map[string]any{"kind": "sample", "id": first.ID, "revision": 1})
+			enc.Encode(map[string]any{"kind": "sample", "id": second.ID, "revision": 2})
+			<-ctx.Done()
+		}()
+		if _, err := b.Read(64, false); err == nil {
+			t.Fatal("first read did not time out")
+		}
+		sample, err := b.Read(64, false)
+		if err != nil || sample.Revision != 2 {
+			t.Fatalf("second read used revision %d, want 2", sample.Revision)
+		}
+	})
 }

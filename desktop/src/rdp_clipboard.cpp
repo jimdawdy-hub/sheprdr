@@ -99,7 +99,7 @@ public:
     RdpClipboard(const Profile &p, Session &s, QPushButton &b) : Clipboard(p, s, b) {
         connect(&timer, &QTimer::timeout, this, [this] { poll(); });
         connect(board, &QClipboard::dataChanged, this, [this] {
-            if (writing) return;
+            if (repeatedSelection() || writing) return;
             if (sending && !pressed) finish(false);
             if (!automatic() || !connected) return;
             pending = {};

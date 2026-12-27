@@ -29,6 +29,7 @@ func main() {
 
 type message struct {
 	host.Command
+	ID      int64
 	Text    string
 	Applied bool
 }
@@ -37,23 +38,36 @@ type board struct {
 	ctx     context.Context
 	output  *json.Encoder
 	replies chan message
+	nextID  int64
 }
 
 var unavailable = errors.New("desktop clipboard unavailable")
 
-func (b *board) request(payload any, kind string) (message, error) {
+func (b *board) request(payload map[string]any, kind string) (message, error) {
+	b.nextID++
+	payload["id"] = b.nextID
 	if b.output.Encode(payload) != nil {
 		return message{}, unavailable
 	}
-	select {
-	case m := <-b.replies:
-		if m.Kind == kind && m.Revision != nil && *m.Revision >= 0 {
-			return m, nil
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case m := <-b.replies:
+			// Qt may still be reading a selection after an earlier timeout.
+			if m.ID != b.nextID {
+				continue
+			}
+			if m.Kind == kind && m.Revision != nil && *m.Revision >= 0 {
+				return m, nil
+			}
+			return message{}, unavailable
+		case <-b.ctx.Done():
+			return message{}, unavailable
+		case <-timeout.C:
+			return message{}, unavailable
 		}
-	case <-b.ctx.Done():
-	case <-time.After(3 * time.Second):
 	}
-	return message{}, unavailable
 }
 
 func (b *board) Read(limit int, explicit bool) (host.Sample, error) {
@@ -90,7 +104,7 @@ func (b *board) read(input io.Reader, id string, limit int, commands chan<- host
 		case "sample", "written":
 			select {
 			case b.replies <- m:
-			default:
+			case <-b.ctx.Done():
 				return
 			}
 		case "focus", "send_at":

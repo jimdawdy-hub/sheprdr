@@ -334,11 +334,24 @@ private slots:
             QVERIFY(copy.waitForReadyRead(2000));
             auto expected = copy.readAllStandardOutput();
             QTRY_VERIFY(hash(board->text()) == expected);
+            QTest::qWait(400);
+            bool guestStillOwns = copy.state() == QProcess::Running;
             QCOMPARE(peer.offers.load(), 0);
             QTest::mouseClick(left, Qt::LeftButton);
             board->setText(QUuid::createUuid().toString());
             QTRY_COMPARE(peer.transfers.load(), 1);
             QTest::qWait(250);
+            auto selection = QUuid::createUuid().toString();
+            {
+                QMutexLocker lock(&peer.clipboardLock);
+                peer.outgoing = QByteArray(reinterpret_cast<const char *>(selection.utf16()),
+                                           (selection.size()+1)*2);
+                peer.announce = true;
+            }
+            QTRY_VERIFY(board->text() == selection);
+            QTest::qWait(400);
+            QCOMPARE(peer.offers.load(), 1);
+            QVERIFY(guestStillOwns);
             QVERIFY(remote() == expected);
             QTest::mouseClick(right, Qt::LeftButton);
             QTRY_VERIFY(buttons.last()->isEnabled());

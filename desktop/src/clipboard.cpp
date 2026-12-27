@@ -1,10 +1,23 @@
 #include "clipboard.h"
 #include "session.h"
 #include <QMimeData>
+#include <QApplication>
+#include <QClipboard>
 #include <QPushButton>
 
 Clipboard::Clipboard(const Profile &p, Session &s, QPushButton &b)
     : profile(p), session(s), button(b) {}
+
+// Wayland may announce a selection again after the synchronous Qt change.
+// Each setText/setImage installs a new QMimeData object. Remember only its
+// identity, so copying the same value again still counts as a new selection.
+bool Clipboard::repeatedSelection() {
+    auto board = QApplication::clipboard();
+    auto current = board->ownsClipboard() ? board->mimeData() : nullptr;
+    bool repeat = current && current == ownedSelection;
+    ownedSelection = current;
+    return repeat;
+}
 
 bool Clipboard::automatic() const {
     return profile.clipboardMode == "shared" || profile.clipboardMode == "mac_to_guest" ||
@@ -21,9 +34,11 @@ void Clipboard::status(const QString &text, bool enabled) {
 }
 
 bool Clipboard::allowed(const QMimeData *mime, bool explicitCopy) {
-    if (!mime || mime->hasUrls()) return false;
+    if (!mime) return false;
+    const auto formats = mime->formats();
+    if (formats.isEmpty() || formats.contains("text/uri-list")) return false;
     if (explicitCopy) return true;
-    for (const auto &format : mime->formats()) {
+    for (const auto &format : formats) {
         auto type = format.toLower();
         if (type.contains("passwordmanagerhint") || type.contains("keepassxc") ||
             type == "application/x-secret" || type == "org.nspasteboard.concealedtype" ||

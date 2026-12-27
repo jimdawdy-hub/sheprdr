@@ -1,6 +1,7 @@
 #pragma once
 #include "profile.h"
 #include <QObject>
+#include <QPointer>
 
 class Session;
 class QPushButton;
@@ -21,9 +22,12 @@ protected:
     QPushButton &button;
     bool selected = false;
 
+    bool repeatedSelection();
     bool automatic() const;
     bool receives() const;
     void status(const QString &text, bool enabled = true);
     static bool allowed(const QMimeData *mime, bool explicitCopy);
     QString plain(const QMimeData *mime) const;
+private:
+    QPointer<const QMimeData> ownedSelection;
 };

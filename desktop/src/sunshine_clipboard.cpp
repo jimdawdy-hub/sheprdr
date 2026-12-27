@@ -27,6 +27,7 @@ public:
         status("No clipboard", false);
         if (profile.sshTarget.isEmpty()) return;
         connect(board, &QClipboard::dataChanged, this, [this] {
+            if (repeatedSelection()) return;
             ++revision;
             if (!automatic()) sampled = revision;
         });
@@ -102,7 +103,7 @@ private:
             helper.write(line) != line.size()) stop();
     }
 
-    void sample(bool manual) {
+    void sample(qint64 id, bool manual) {
         auto before = revision;
         QString text;
         if ((manual && push && !push->cancelled && push->revision == before) ||
@@ -112,10 +113,10 @@ private:
         }
         if (revision != before) text.clear();
         if (!manual) sampled = before;
-        write({{"kind", "sample"}, {"revision", before}, {"text", text}});
+        write({{"kind", "sample"}, {"id", id}, {"revision", before}, {"text", text}});
     }
 
-    void apply(qint64 expected, const QString &text) {
+    void apply(qint64 id, qint64 expected, const QString &text) {
         bool valid = receives() && connected && (armed || profile.clipboardMode == "shared") &&
                      revision == expected && !text.isEmpty() && !text.contains(QChar::Null) &&
                      text.toUtf8().size() <= profile.maxBytes;
@@ -123,7 +124,7 @@ private:
             board->setText(text);
             sampled = revision;
         }
-        write({{"kind", "written"}, {"revision", revision}, {"applied", valid}});
+        write({{"kind", "written"}, {"id", id}, {"revision", revision}, {"applied", valid}});
     }
 
     void keys(bool terminal) {
@@ -140,8 +141,9 @@ private:
     void handle(const QJsonObject &message) {
         auto state = message.value("state").toString();
         auto copy = message.value("revision").toInteger(-1);
-        if (state == "read") return sample(message.value("explicit").toBool());
-        if (state == "write") return apply(copy, message.value("text").toString());
+        auto id = message.value("id").toInteger();
+        if (state == "read") return sample(id, message.value("explicit").toBool());
+        if (state == "write") return apply(id, copy, message.value("text").toString());
         if (message.value("target").toString() != profile.id) return;
         if (state == "connected" || state == "focused") {
             if (!connected) sampled = revision;

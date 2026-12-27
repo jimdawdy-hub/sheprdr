@@ -27,6 +27,10 @@ int main(int argc, char **argv) {
         fwrite(hash.constData(), 1, hash.size(), stdout);
         fflush(stdout);
         if (!app.arguments().contains("--copy")) return 0;
+        // Losing the selection means a return offer replaced the original guest data.
+        QObject::connect(board, &QClipboard::dataChanged, &app, [&] {
+            if (!board->ownsClipboard()) app.exit(2);
+        });
         QTimer::singleShot(5000, &app, &QApplication::quit);
         return app.exec();
     }

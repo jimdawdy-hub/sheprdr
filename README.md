@@ -9,7 +9,7 @@ Linux version coming very soon.
 
 **Upgrading from v0.1.0** — Your desktops and settings stay in place. Enter each saved RDP password once more. RDP desktops now keep their configured size when enlarged, unless you select **Fit resolution to zoom, Hero and pop-out windows** in VM Setup. For older versions, read the [changelog](CHANGELOG.md).
 
-A separate [Linux prototype](desktop/README.md) puts one RDP desktop and one Sunshine desktop side by side in a Qt 6 window. It supports [text and image clipboard sharing](desktop/README.md#copy-and-paste). Linux still requires a source build and manual configuration. The Mac setup window, additional desktops, layouts, audio controls, session tools and host tools are pending.
+A separate [Linux prototype](desktop/README.md) puts one RDP desktop and one Sunshine desktop side by side in a Qt 6 window.
 
 ## Install on the Mac
 
@@ -264,6 +264,8 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 - Clipboard transfers support UTF-8 plain text up to the configured `max_bytes` limit of at most 1 MiB.
 
 ## Known issues and limits
+
+The Linux prototype supports [text and image clipboard sharing](desktop/README.md#copy-and-paste). Linux still requires a source build and manual configuration. The Mac setup window, layouts, audio controls, session tools and host tools are pending.
 
 - v0.2.0 was used on an Intel Mac and an M1 MacBook Air, both with macOS 14. Automated tests run on macOS 15 on both types of Mac. Sound, reconnecting after sleep and saved passwords have not been checked on Apple Silicon. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
 - macOS may ask for your Mac login password before Sheprdr reads a saved RDP password or Sunshine identity. **Allow** covers one read. **Always Allow** covers that entry for the installed build. Builds are ad-hoc signed, so macOS asks again after you install a new one. If a Sunshine stream times out while the prompt is open, approve it in the foreground and reconnect.
