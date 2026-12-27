@@ -4,23 +4,62 @@
 
 Sheprdr puts RDP and Sunshine desktops in one Mac workspace. Switch layouts, move a desktop to another monitor, and paste text into the focused guest. Cotal is optional and off by default.
 
-**[v0.1.0 for Intel Mac](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0)** requires macOS 14 or later. See the [changelog](CHANGELOG.md) and [Windows and Linux setup](#connect-to-a-windows-or-linux-desktop).
+**[Download v0.2.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.2.0)** for Apple Silicon and Intel Macs with macOS 14 or later. See [how to install it](#install-on-the-mac), the [changelog](CHANGELOG.md) and [Windows and Linux setup](#connect-to-a-windows-or-linux-desktop).
 
-**Upgrading from v.0.0.2** — Keep your existing profile. All four clipboard modes still work, including disabled sharing. Check **Settings → Clipboard** before connecting. In Shared mode, connected RDP desktops can now receive new copies without SSH. New workspaces use Focused mode. Enable Cotal under **Settings → Integrations** to restore the agent roster.
+**Upgrading from v0.1.0** — Your desktops and settings stay in place. Enter each saved RDP password once more. RDP desktops now keep their configured size when enlarged, unless you select **Fit resolution to zoom, Hero and pop-out windows** in VM Setup. For older versions, read the [changelog](CHANGELOG.md).
 
 A separate [Linux prototype](desktop/README.md) puts one RDP desktop and one Sunshine desktop side by side in a Qt 6 window.
 
 ## Install on the Mac
 
-Download `Sheprdr-v0.1.0-macOS-x86_64.zip` and `SHA256SUMS` from the [release page](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0). In the download directory, compare the ZIP checksum with the published value, extract the app and verify the bundle.
+### 1. Choose your download
+
+Open the Apple menu and choose **About This Mac**.
+
+| About This Mac shows | Your Mac | Download |
+| --- | --- | --- |
+| **Chip**: Apple M1, M2 or later | Apple Silicon | [`Sheprdr-v0.2.0-macOS-arm64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.2.0/Sheprdr-v0.2.0-macOS-arm64.zip) |
+| **Processor**: Intel | Intel | [`Sheprdr-v0.2.0-macOS-x86_64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.2.0/Sheprdr-v0.2.0-macOS-x86_64.zip) |
+
+Both have the same features. The Apple Silicon version does not open on an Intel Mac.
+
+### 2. Check the download
+
+Sheprdr is not notarized, so Apple has not scanned it. Check that your copy matches the one published here before you tell macOS to trust it. Also download [`SHA256SUMS`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.2.0/SHA256SUMS) to the same folder, then run these commands in Terminal.
 
 ```sh
-shasum -a 256 Sheprdr-v0.1.0-macOS-x86_64.zip
-ditto -x -k Sheprdr-v0.1.0-macOS-x86_64.zip Sheprdr-v0.1.0
-codesign --verify --deep --strict Sheprdr-v0.1.0/Sheprdr.app
+cd ~/Downloads
+shasum -a 256 --ignore-missing -c SHA256SUMS
 ```
 
-This Intel build is ad-hoc signed and has no Apple notarization. macOS may block opening a downloaded build. You can build from source using the instructions below. Quit the previous version before opening the new app so only one copy manages the clipboard.
+The ZIP file's name must be followed by `OK`. If it says `FAILED`, delete the file and download it again. If your browser already unzipped the download, turn that off or use another browser, because the check needs the ZIP file.
+
+### 3. Install
+
+1. Quit Sheprdr if an older version is open. Only one copy can manage the clipboard.
+2. Double-click the ZIP file.
+3. Drag **Sheprdr** to your **Applications** folder. If you are upgrading, choose **Replace**.
+
+### 4. Allow it to open
+
+The first time, macOS says that it can't check Sheprdr for malicious software. This is expected. Removing that message needs a paid Apple Developer account, which this project does not have.
+
+1. Open Sheprdr from **Applications**. When the message appears, click **Done** or **Cancel**. Do not move the app to the Trash.
+2. Open **System Settings → Privacy & Security** and scroll down to **Security**.
+3. Next to the message about Sheprdr, click **Open Anyway**. The button stays for about an hour after you try to open the app.
+4. Enter your Mac password, then confirm that you want to open it.
+
+You do this once for each version you install. If **Open Anyway** does not appear, you can remove the download mark in Terminal instead. This skips the macOS check for Sheprdr only, so do it only after step 2 reports `OK`.
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Sheprdr.app
+```
+
+A Mac managed by a company or school can block both methods. Ask its administrator.
+
+### 5. Keychain prompts after an update
+
+If you saved passwords, macOS asks for your Mac login password when a new version first reads each one. Choose **Always Allow** so it does not ask again until the next update.
 
 ### Build from source
 
@@ -36,7 +75,7 @@ make package-mac
 codesign --verify --deep --strict app/.build/Sheprdr.app
 ```
 
-`make native-deps` builds the pinned FreeRDP and Moonlight dependencies. Rerun it when upgrading to pick up self-contained Windows sign-in support and the audio and display channels. `make package-mac` produces the ad-hoc-signed Intel bundle at `app/.build/Sheprdr.app` with the Mac clipboard helper, a signed Moonlight helper and the runtime libraries.
+`make native-deps` builds the pinned FreeRDP and Moonlight dependencies. Rerun it when upgrading to pick up self-contained Windows sign-in support and the audio and display channels. `make package-mac` produces an ad-hoc-signed bundle at `app/.build/Sheprdr.app` for the type of Mac that builds it, with the Mac clipboard helper, a signed Moonlight helper and the runtime libraries.
 
 ### Configure and launch
 
@@ -73,7 +112,7 @@ In **VM Setup**, choose **RDP** and enter the host and port shown by the compute
 
 When prompted, compare the full SHA-256 fingerprint with a trusted copy from the host before choosing **Trust & Connect**. GNOME shows it under **Verify Encryption**. Sheprdr saves the fingerprint for that profile and blocks a changed certificate. After verifying a replacement independently, use **Forget Certificate** in VM Setup, save and reconnect.
 
-**Unreleased Mac build.** Password sign-ins require first-use approval even if the certificate has a trusted issuer. If you select Keychain saving in VM Setup or at sign-in, Sheprdr keeps the password in memory until you approve the certificate. A saved password only works for the same host, port, user and certificate. Enter it again after upgrading from v0.1.0 or replacing a certificate. Sheprdr leaves older entries in Keychain. You can remove obsolete `org.sheprdr.rdp` entries in Keychain Access after checking the account name.
+**v0.2.0 and later.** Password sign-ins require first-use approval even if the certificate has a trusted issuer. If you select Keychain saving in VM Setup or at sign-in, Sheprdr keeps the password in memory until you approve the certificate. A saved password only works for the same host, port, user and certificate. Enter it again after upgrading from v0.1.0 or replacing a certificate. Sheprdr leaves older entries in Keychain. You can remove obsolete `org.sheprdr.rdp` entries in Keychain Access after checking the account name.
 
 If you need to correct a password while the tile is waiting for approval, choose **Edit Profile** on the tile to open VM Setup. Enter the new password for the same account, choose whether to **Save password in Keychain** and click **Save Profile**. After you verify the fingerprint, **Trust & Connect** uses the new password and your latest save choice.
 
@@ -223,7 +262,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 
 ## Known issues and limits
 
-- The v0.1.0 download is for Intel Macs. Build from source on Apple Silicon. The earlier acceptance run covered macOS 14.8.7. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
+- v0.2.0 was used on an Intel Mac and an M1 MacBook Air, both with macOS 14. Automated tests run on macOS 15 on both types of Mac. Sound, reconnecting after sleep and saved passwords have not been checked on Apple Silicon. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
 - macOS may ask for your Mac login password before Sheprdr reads a saved RDP password or Sunshine identity. **Allow** covers one read. **Always Allow** covers that entry for the installed build. Builds are ad-hoc signed, so macOS asks again after you install a new one. If a Sunshine stream times out while the prompt is open, approve it in the foreground and reconnect.
 - Sunshine clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
 - Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
@@ -246,4 +285,4 @@ The new Linux client in `desktop/` uses [GPLv3](desktop/LICENSE).
 
 Sheprdr's original source is available under the [MIT License](LICENSE). Third-party dependencies and generated Wayland protocol files retain their own licenses and notices. The Mac bundle ships the application and dependency notices in `Contents/Resources/Licenses`, including the [GPLv3 license for the pinned Moonlight common library](https://github.com/moonlight-stream/moonlight-common-c/blob/f900dd4767759c7b9d0e93bcea666b55c69ea62f/LICENSE.txt).
 
-The [Intel release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0) includes `Sheprdr-0.1.0-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.
+The [release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.2.0) includes `Sheprdr-0.2.0-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.
