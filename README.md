@@ -3,6 +3,7 @@
 <img src="assets/icon/sheprdr-256.png" width="96" alt="Sheprdr icon: a shepherd's crook hooking a computer screen">
 
 Sheprdr puts RDP and Sunshine desktops in one Mac workspace. Switch layouts, move a desktop to another monitor, and paste text into the focused guest. Cotal is optional and off by default.
+Linux version coming very soon.
 
 **[v0.1.0 for Intel Mac](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0)** requires macOS 14 or later. See the [changelog](CHANGELOG.md) and [Windows and Linux setup](#connect-to-a-windows-or-linux-desktop).
 
@@ -168,6 +169,8 @@ Each upload uses a hidden `.sheprdr-<id>.part` file in the destination folder. S
 If you change the desktop address, protocol, RDP port, user or Sunshine app while connected, reconnect the tile to resume input and clipboard sharing. Renaming the tile leaves the connection and any uploads running.
 
 ### Enable Cotal
+
+Cotal (https://github.com/Cotal-AI/Cotal) is a mesh network for AI agents that allows instant messaging between agents.  An agent on 1 VM (Eg. Mac-Codex) can instantly request an agent on another VM (Eg. Omarchy-Claude) to review code, take actions (if previously authorized by the user) and assist in any task.  It is a powerful system with a number of features.
 
 The `[cotal]` section is optional. Existing configurations without `enabled = true` keep the watcher off and hide the mesh and agent status.
 
