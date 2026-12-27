@@ -6,6 +6,8 @@
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>Sheprdr</string>
+    <key>CFBundleIconFile</key>
+    <string>Sheprdr</string>
     <key>CFBundleIdentifier</key>
     <string>com.jimdawdy.sheprdr</string>
     <key>CFBundleInfoDictionaryVersion</key>

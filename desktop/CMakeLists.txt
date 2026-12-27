@@ -52,6 +52,15 @@ target_link_libraries(tiles PUBLIC Qt6::Widgets Qt6::Network PRIVATE sheprdr_rdp
     sheprdr_moonlight video Qt6::GuiPrivate PkgConfig::WAYLAND)
 add_executable(sheprdr src/main.cpp src/linux/credentials.cpp)
 target_link_libraries(sheprdr PRIVATE tiles PkgConfig::SECRET)
+set(icons "${CMAKE_CURRENT_SOURCE_DIR}/../assets/icon")
+qt_add_resources(sheprdr icon PREFIX / BASE "${icons}" FILES "${icons}/sheprdr-256.png")
+# The menu entry starts this build from the repository root, where config.toml lives.
+get_filename_component(repository "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+configure_file(sheprdr.desktop.in sheprdr.desktop @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sheprdr.desktop" DESTINATION share/applications COMPONENT menu)
+install(FILES "${icons}/sheprdr.svg" DESTINATION share/icons/hicolor/scalable/apps COMPONENT menu)
+install(FILES "${icons}/sheprdr-256.png" RENAME sheprdr.png
+    DESTINATION share/icons/hicolor/256x256/apps COMPONENT menu)
 set_target_properties(sheprdr-moonlight-helper PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 add_dependencies(sheprdr sheprdr-moonlight-helper)
 

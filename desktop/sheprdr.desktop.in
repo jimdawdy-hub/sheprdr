@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sheprdr
+Comment=Use two remote desktops side by side
+Exec="@CMAKE_CURRENT_BINARY_DIR@/sheprdr" %f
+Path=@repository@
+Icon=sheprdr
+Categories=Network;RemoteAccess;
+Terminal=false

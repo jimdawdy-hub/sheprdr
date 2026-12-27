@@ -51,6 +51,13 @@ height = 720
 fps = 30
 ```
 
+To add Sheprdr to your app menu, run the following from the repository root.
+The entry starts this build and reads `config.toml` in the repository root.
+
+```sh
+cmake --install desktop/build --component menu --prefix ~/.local
+```
+
 ## Use the two desktops
 
 Use the existing workspace format. Sheprdr shows the first RDP and first
