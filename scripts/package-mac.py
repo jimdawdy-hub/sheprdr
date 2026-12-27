@@ -157,6 +157,7 @@ def bundle(prefix, destination, executable, helper, swift_checkout):
         for directory in (macos, helpers, frameworks, licenses):
             directory.mkdir(parents=True)
         shutil.copy2(ROOT / "app" / "Info.plist", contents / "Info.plist")
+        shutil.copy2(ROOT / "assets" / "icon" / "Sheprdr.icns", contents / "Resources" / "Sheprdr.icns")
         app_executable = macos / "Sheprdr"
         app_helper = macos / "cliphub-mac"
         moonlight = helpers / "sheprdr-moonlight-helper"

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="88 88 848 848">
+  <!-- Run scripts/build-icons.py on a Mac after editing. No clipPath: Qt's SVG renderer ignores it. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#A9C4D6"/>
+  <path d="M654 700v60M572 776h164" stroke="#26323B" stroke-width="36" stroke-linecap="round"/>
+  <rect x="474" y="458" width="360" height="260" rx="40" fill="#26323B"/>
+  <rect x="504" y="488" width="300" height="200" rx="16" fill="#F7F9FA"/>
+  <path d="M350 492.5V350A150 150 0 0 1 575 220.1A150 150 0 0 1 639.1 406.2C615.5 464.6 645.1 511.2 705.1 496.2" stroke="#A9C4D6" stroke-width="130" transform="rotate(16 512 512)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M328.6 439.1L196.2 900.9A186 186 0 0 0 261.6 922.4L394.7 458.1Z" fill="#6B4023"/>
+  <path d="M350 492.5V350A150 150 0 0 1 575 220.1A150 150 0 0 1 639.1 406.2C615.5 464.6 645.1 511.2 705.1 496.2" stroke="#6B4023" stroke-width="80" transform="rotate(16 512 512)" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="300.4" y="468.5" width="99.2" height="49.6" rx="8" transform="rotate(16 512 512)" fill="#D8A53A"/>
+</svg>

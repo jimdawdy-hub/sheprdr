@@ -1,11 +1,14 @@
 #include "workspace.h"
 #include <QApplication>
 #include <QFile>
+#include <QIcon>
 #include <QMessageBox>
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setApplicationName("Sheprdr");
+    app.setDesktopFileName("sheprdr");
+    app.setWindowIcon(QIcon(":/sheprdr-256.png"));
     auto store = systemCredentials();
     try {
         QFile file(app.arguments().value(1, "config.toml"));

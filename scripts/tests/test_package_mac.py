@@ -26,6 +26,11 @@ class ReleaseBundleTests(unittest.TestCase):
         self.assertTrue(notice.is_file(), notice)
         self.assertEqual(notice.read_bytes(), source.read_bytes())
 
+    def test_icon_named_in_info_plist_is_included(self):
+        info = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
+        icon = bundle / "Contents/Resources" / f'{info["CFBundleIconFile"]}.icns'
+        self.assertEqual(icon.read_bytes(), (root / "assets/icon/Sheprdr.icns").read_bytes())
+
     def test_nla_needs_no_external_openssl_module(self):
         # A clean Mac has no Homebrew OpenSSL provider for Windows logins.
         winpr = (bundle / "Contents/Frameworks/libwinpr3.3.dylib").read_bytes()
