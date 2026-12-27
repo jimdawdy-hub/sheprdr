@@ -8,6 +8,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class Screen;
+class Clipboard;
 
 class Tile final : public QWidget {
     Q_OBJECT
@@ -18,6 +19,11 @@ public:
 signals:
     void routingChanged(bool selected, bool shortcuts);
 private:
+    friend class Screen;
+    void paste(bool terminal);
+    void closeClipboard();
+    Clipboard *clipboard = nullptr;
+    QPushButton *copy;
     void toggle(bool replacePassword = false);
     void showStatus(QString text);
     const Profile profile;

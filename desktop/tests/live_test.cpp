@@ -3,6 +3,8 @@
 #include "rdp_peer.h"
 #include "keys.h"
 #include <QLineEdit>
+#include <QClipboard>
+#include <QMimeData>
 #include "stream_probe.h"
 #include "sunshine_http.h"
 extern "C" {
@@ -17,6 +19,7 @@ extern "C" {
 #include <QElapsedTimer>
 #include <QTimer>
 #include <time.h>
+#include <csignal>
 
 static qint64 cpuTime(clockid_t clock) {
     timespec value{};
@@ -158,6 +161,10 @@ private slots:
         QTRY_COMPARE(probe.releases.load(), 1);
         QCOMPARE(probe.presses.load(), 1);
         QCOMPARE(probe.lastKey.load(), 0x8041);
+        QApplication::clipboard()->setText(QUuid::createUuid().toString());
+        QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(probe.typed.load(), 1, 1200);
+        QCOMPARE(probe.presses.load(), 1);
         QWheelEvent wheel(screen->rect().center(), {}, {}, QPoint(120, 0), {}, {}, Qt::NoScrollPhase, false);
         QApplication::sendEvent(screen, &wheel);
         QTRY_COMPARE_WITH_TIMEOUT(probe.scroll.load(), -120, 1000);
@@ -213,7 +220,25 @@ private slots:
         rdp.size = QSize(1280, 720);
         rdp.pin = peer.identity.pin();
         rdp.username = "alex";
-        Workspace window({rdp, stream}, store);
+        Profile studio = stream;
+        bool fixture = QFile::exists("/client/cliphub-linux");
+        QProcess owner;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("DISPLAY", ":72");
+        env.insert("XDG_SESSION_TYPE", "x11");
+        env.insert("XDG_SESSION_ID", "fixture");
+        env.insert("QT_QPA_PLATFORM", "xcb");
+        env.remove("WAYLAND_DISPLAY");
+        if (fixture) {
+            studio.id = "studio";
+            studio.sshTarget = "studio.example";
+            studio.sessionType = "x11";
+            studio.clipboardSession = "fixture";
+            owner.setProcessEnvironment(env);
+            owner.start("/client/cliphub-linux", {"owner", "x11"});
+            QVERIFY(owner.waitForStarted());
+        }
+        Workspace window({rdp, studio}, store);
         window.show();
         window.activateWindow();
         auto screens = window.findChildren<QWidget *>("screen");
@@ -268,6 +293,69 @@ private slots:
             QCOMPARE(probe.modifiers.load(), 0);
             QTest::mouseClick(right, Qt::LeftButton);
             QTRY_VERIFY(keyboard->text().contains("Shortcuts remote"));
+        }
+        if (fixture) {
+            auto buttons = window.findChildren<QPushButton *>("clipboard");
+            QCOMPARE(buttons.size(), 2);
+            QTRY_VERIFY_WITH_TIMEOUT(buttons.last()->isEnabled(), 3000);
+            auto board = QApplication::clipboard();
+            auto hash = [](QString text) {
+                return QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256);
+            };
+            auto remote = [&]() -> QByteArray {
+                QProcess observer;
+                observer.setProcessEnvironment(env);
+                observer.start("/client/pattern", {"--clipboard"});
+                if (!observer.waitForFinished(2000)) return {};
+                return observer.readAllStandardOutput();
+            };
+            auto token = QUuid::createUuid().toString();
+            board->setText(token);
+            QTRY_VERIFY(remote() == hash(token));
+            QCOMPARE(peer.offers.load(), 0);
+            auto data = new QMimeData;
+            auto privateCopy = QUuid::createUuid().toString();
+            data->setText(privateCopy);
+            data->setData("x-kde-passwordManagerHint", "secret");
+            board->setMimeData(data);
+            QTest::qWait(300);
+            QVERIFY(remote() == hash(token));
+            auto before = probe.presses.load();
+            buttons.last()->click();
+            QTRY_VERIFY(buttons.last()->text().contains("Copied"));
+            QVERIFY(remote() == hash(privateCopy));
+            QCOMPARE(probe.presses.load(), before);
+            QTest::keyClick(right, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
+            QTRY_COMPARE(probe.releases.load(), before + 2);
+            QCOMPARE(probe.modifiers.load(), 0);
+            QProcess copy;
+            copy.setProcessEnvironment(env);
+            copy.start("/client/pattern", {"--clipboard", "--copy"});
+            QVERIFY(copy.waitForReadyRead(2000));
+            auto expected = copy.readAllStandardOutput();
+            QTRY_VERIFY(hash(board->text()) == expected);
+            QCOMPARE(peer.offers.load(), 0);
+            QTest::mouseClick(left, Qt::LeftButton);
+            board->setText(QUuid::createUuid().toString());
+            QTRY_COMPARE(peer.transfers.load(), 1);
+            QTest::qWait(250);
+            QVERIFY(remote() == expected);
+            QTest::mouseClick(right, Qt::LeftButton);
+            QTRY_VERIFY(buttons.last()->isEnabled());
+            QTest::qWait(150);
+            QVERIFY(owner.processId() > 0 && ::kill(owner.processId(), SIGSTOP) == 0);
+            QTest::keyClick(right, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier);
+            QTRY_VERIFY(!buttons.last()->isEnabled());
+            QTest::mouseClick(left, Qt::LeftButton);
+            QVERIFY(owner.processId() > 0 && ::kill(owner.processId(), SIGCONT) == 0);
+            QTest::qWait(350);
+            QCOMPARE(probe.presses.load(), before + 2);
+            QCOMPARE(peer.presses.load(), 0);
+            QTest::mouseClick(right, Qt::LeftButton);
+            copy.kill();
+            copy.waitForFinished();
+            owner.kill();
+            owner.waitForFinished();
         }
         auto presses = probe.presses.load(), releases = probe.releases.load();
         sendKey(37, true);

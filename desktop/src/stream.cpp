@@ -38,6 +38,8 @@ int modifier(int key) {
 }
 
 bool transmit(SheprdrMoonlightSession *session, const Input &input, QSet<int> &held) {
+    if (input.kind == Input::Text)
+        return sheprdr_moonlight_text(session, input.text.constData(), input.text.size());
     if (input.kind == Input::Key) {
         if (input.down) held.insert(input.code);
         else held.remove(input.code);

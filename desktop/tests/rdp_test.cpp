@@ -2,6 +2,9 @@
 #include "workspace.h"
 #include "keys.h"
 #include <QLabel>
+#include <QBuffer>
+#include <QClipboard>
+#include <QMimeData>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTest>
@@ -10,6 +13,180 @@
 class RdpTest : public QObject {
     Q_OBJECT
 private slots:
+    void clipboard_data() {
+        QTest::addColumn<QString>("mode");
+        for (auto mode : {"focused", "shared", "mac_to_guest", "none"})
+            QTest::newRow(mode) << QString(mode);
+    }
+
+    void clipboard() {
+        QFETCH(QString, mode);
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        p.clipboardMode = mode;
+        p.maxBytes = 64;
+        Tile tile(p, store);
+        tile.show();
+        tile.activateWindow();
+        auto screen = tile.findChild<QWidget *>("screen");
+        auto board = QApplication::clipboard();
+        auto sample = [] { return QUuid::createUuid().toString() + QChar(0x2603); };
+        board->setText(sample());
+        tile.findChild<QPushButton *>("connection")->click();
+        QTRY_VERIFY(screen->isVisible());
+        if (mode == "none") {
+            screen->setFocus();
+            board->setText(sample());
+            QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
+            QTest::qWait(150);
+            QVERIFY(!peer.clipboard && !peer.offers && !peer.presses);
+            return;
+        }
+        QTRY_VERIFY(peer.clipboard.load());
+        QTest::qWait(100);
+        QCOMPARE(peer.offers.load(), 0);
+        board->setText(sample());
+        if (mode == "focused") {
+            QTest::qWait(120);
+            QCOMPARE(peer.offers.load(), 0);
+        } else QTRY_COMPARE(peer.transfers.load(), 1);
+        screen->setFocus();
+        QTRY_VERIFY(screen->hasFocus());
+        int start = peer.transfers;
+        auto text = sample() + "\n";
+        board->setText(text);
+        QTRY_COMPARE(peer.transfers.load(), start + 1);
+        {
+            QMutexLocker lock(&peer.clipboardLock);
+            auto lines = text.trimmed() + "\r\n" + QChar::Null;
+            QVERIFY(peer.incoming == QByteArray(reinterpret_cast<const char *>(lines.utf16()), lines.size() * 2));
+        }
+        board->setText(QString(65, 'x'));
+        auto guest = sample();
+        {
+            QMutexLocker lock(&peer.clipboardLock);
+            peer.outgoing = QByteArray(reinterpret_cast<const char *>(guest.utf16()), (guest.size()+1)*2);
+            peer.announce = true;
+        }
+        if (mode == "mac_to_guest") {
+            QTest::qWait(200);
+            QCOMPARE(peer.requests.load(), 0);
+        } else QTRY_VERIFY(board->text() == guest);
+        QTest::qWait(100);
+        QCOMPARE(peer.offers.load(), start + 1);
+    }
+
+    void explicitPaste() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        Tile tile(p, store);
+        tile.show();
+        tile.activateWindow();
+        auto screen = tile.findChild<QWidget *>("screen");
+        tile.findChild<QPushButton *>("connection")->click();
+        QTRY_VERIFY(screen->isVisible());
+        screen->setFocus();
+        QTRY_VERIFY(screen->hasFocus());
+        auto button = tile.findChild<QPushButton *>("clipboard");
+        QVERIFY(button);
+        QTRY_VERIFY(button->isEnabled());
+        for (auto marker : {"x-kde-passwordManagerHint", "application/x-keepassxc",
+                            "application/x-kde-passwordManagerHint", "text/uri-list"}) {
+            auto data = new QMimeData;
+            data->setText(QUuid::createUuid().toString());
+            data->setData(marker, "secret");
+            QApplication::clipboard()->setMimeData(data);
+            QTest::qWait(80);
+            QCOMPARE(peer.offers.load(), 0);
+        }
+        auto data = new QMimeData;
+        data->setText(QUuid::createUuid().toString());
+        data->setData("x-kde-passwordManagerHint", "secret");
+        QApplication::clipboard()->setMimeData(data);
+        peer.holdAck = true;
+        button->click();
+        QTRY_COMPARE(peer.offers.load(), 1);
+        QVERIFY(!button->text().contains("Copied"));
+        peer.holdAck = false;
+        QTRY_COMPARE(peer.transfers.load(), 1);
+        QTRY_VERIFY(button->text().contains("Copied"));
+        QCOMPARE(peer.presses.load(), 0);
+        peer.holdAck = true;
+        QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_COMPARE(peer.offers.load(), 2);
+        QTest::qWait(100);
+        QCOMPARE(peer.presses.load(), 0);
+        peer.holdAck = false;
+        QTRY_COMPARE(peer.releases.load(), 2);
+        QCOMPARE(peer.keyUps[0x2f].load(), 1);
+        peer.holdAck = true;
+        QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(peer.offers.load(), 3);
+        // A new copy made before the response cannot take the old paste's place.
+        QApplication::clipboard()->setText(QUuid::createUuid().toString());
+        peer.holdAck = false;
+        QTest::qWait(300);
+        QCOMPARE(peer.releases.load(), 2);
+        peer.holdAck = true;
+        auto offers = peer.offers.load();
+        QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(peer.offers.load() > offers || !button->isEnabled());
+        tile.setFocus();
+        peer.holdAck = false;
+        QTest::qWait(180);
+        QCOMPARE(peer.releases.load(), 2);
+    }
+
+    void images() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        Tile tile(p, store);
+        tile.show();
+        tile.activateWindow();
+        auto screen = tile.findChild<QWidget *>("screen");
+        tile.findChild<QPushButton *>("connection")->click();
+        QTRY_VERIFY(screen->isVisible());
+        screen->setFocus();
+        QTRY_VERIFY(screen->hasFocus());
+        QImage image(3, 2, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        image.setPixelColor(0, 1, Qt::red);
+        auto board = QApplication::clipboard();
+        auto reflected = image;
+        reflected.setPixelColor(0, 0, Qt::red);
+        reflected.setPixelColor(0, 1, Qt::blue);
+        board->setImage(image);
+        QTRY_COMPARE(peer.transfers.load(), 1);
+        {
+            QMutexLocker lock(&peer.clipboardLock);
+            QVERIFY(QImage::fromData(peer.incoming, "PNG").convertToFormat(image.format()) == image);
+            peer.format = 8;
+            QBuffer bmp(&peer.outgoing);
+            QVERIFY(bmp.open(QIODevice::WriteOnly));
+            QVERIFY(reflected.save(&bmp, "BMP"));
+            peer.outgoing.remove(0, 14);
+            peer.announce = true;
+        }
+        QTRY_VERIFY(board->image().convertToFormat(image.format()) == reflected);
+        QTest::qWait(150);
+        QCOMPARE(peer.offers.load(), 1);
+    }
+
     void declineBeforeSignIn() {
         MemoryStore store;
         RdpPeer peer;

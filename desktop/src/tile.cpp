@@ -1,4 +1,5 @@
 #include "tile.h"
+#include "clipboard.h"
 #include "session.h"
 #include "shortcuts.h"
 #include <QBoxLayout>
@@ -79,6 +80,16 @@ private:
             auto key = static_cast<QKeyEvent *>(event);
             bool down = type == QEvent::KeyPress;
             int code = physicalKey(key->nativeScanCode());
+            auto mods = key->modifiers();
+            if (key->key() == Qt::Key_V &&
+                (mods == (Qt::ControlModifier | Qt::AltModifier) ||
+                 mods == (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier))) {
+                if (down && !key->isAutoRepeat()) {
+                    releaseAll();
+                    tile->paste(mods.testFlag(Qt::ShiftModifier));
+                }
+                return true;
+            }
             // Use the labelled Z on layouts such as QWERTZ. When the layout
             // produces no ASCII character, also recognize the physical US Z.
             const bool physicalZ = code == 'Z' && (key->key() == 0 || key->key() > Qt::Key_AsciiTilde);
@@ -173,6 +184,19 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     newPassword->setObjectName("newPassword");
     newPassword->setVisible(!profile.username.isEmpty());
     header->addWidget(newPassword);
+    copy = new QPushButton("Clipboard");
+    copy->setObjectName("clipboard");
+    copy->setFocusPolicy(Qt::NoFocus);
+    copy->setToolTip("Send clipboard without pasting. Ctrl+Alt+V to paste, add Shift for terminals.");
+    copy->setEnabled(false);
+    copy->setVisible(profile.clipboardMode != "none");
+    header->addWidget(copy);
+    connect(copy, &QPushButton::clicked, this, [this] {
+        if (clipboard) clipboard->send(Clipboard::Copy);
+    });
+    connect(this, &Tile::routingChanged, this, [this](bool active, bool) {
+        if (clipboard) clipboard->focus(active);
+    });
     header->addWidget(action);
     layout->addLayout(header);
 
@@ -222,6 +246,11 @@ Tile::Tile(Profile p, CredentialStore &credentials)
         screen->present(std::move(picture.image));
         notice->hide();
         screen->show();
+        if (!clipboard && profile.clipboardMode != "none") {
+            clipboard = profile.app.isEmpty() ? Clipboard::rdp(profile, *session, *copy)
+                                              : Clipboard::sunshine(profile, *session, *copy);
+            clipboard->focus(screen->hasFocus());
+        }
     });
     timer->start(16);
 }
@@ -230,7 +259,18 @@ quint64 Tile::presentedFrames() const {
     return screen->presented;
 }
 
+void Tile::paste(bool terminal) {
+    if (clipboard) clipboard->send(terminal ? Clipboard::Terminal : Clipboard::Paste);
+}
+
+void Tile::closeClipboard() {
+    delete std::exchange(clipboard, nullptr);
+    copy->setEnabled(false);
+    copy->setText("Clipboard");
+}
+
 Tile::~Tile() {
+    closeClipboard();
     if (session) {
         screen->releaseAll();
         session->cancel();
@@ -240,6 +280,7 @@ Tile::~Tile() {
 }
 
 void Tile::showStatus(QString text) {
+    closeClipboard();
     // Qt otherwise tabs to a neighbouring connection button when a focused
     // widget disappears. Never take focus from another active desktop.
     if (isAncestorOf(window()->focusWidget())) setFocus();
@@ -273,6 +314,7 @@ void Tile::toggle(bool replacePassword) {
     });
     connect(session, &Session::status, this, &Tile::showStatus);
     connect(session, &QThread::finished, this, [this] {
+        closeClipboard();
         screen->releaseAll();
         screen->hide();
         screen->present({});
