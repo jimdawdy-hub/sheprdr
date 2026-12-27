@@ -1,6 +1,6 @@
 # Sheprdr changelog
 
-## [v0.2.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.2.0) (2026-12-27)
+## [v.0.2.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.2.0) (2026-12-27)
 
 ### Upgrading
 
