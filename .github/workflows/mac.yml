@@ -57,4 +57,4 @@ jobs:
         run: |
           make test-native 2>&1 | tee test.log
           # The test program can quit early with a success status, so require its final count.
-          grep -E 'Test run with [0-9]+ tests.* passed' test.log
+          grep -E 'Test run with [1-9][0-9]* tests.* passed' test.log
