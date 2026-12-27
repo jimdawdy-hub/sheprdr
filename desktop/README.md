@@ -77,7 +77,10 @@ Click Connect, compare the SHA-256 fingerprint with the server and approve
 it only if it matches. You can set `certificate_sha256` in the RDP profile.
 The client asks for a password if the profile names a `username`. Omit it
 for servers with their own login screen. Click New password to replace a
-saved login. The client uses libsecret to save passwords, approvals and
+saved login. Each saved RDP password belongs to one host, port, certificate
+and username. Enter the password again after changing the certificate or
+upgrading from an earlier prototype that saved passwords without a fingerprint.
+The client uses libsecret to save passwords, approvals and
 Sunshine pairing keys in the system keyring. Leave secrets out of the
 workspace file. Tests use an in-memory store and disposable loopback peers.
 

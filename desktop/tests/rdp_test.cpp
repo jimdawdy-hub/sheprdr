@@ -63,6 +63,33 @@ private slots:
         }
     }
 
+    void newCertificateNeedsFreshLogin() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = "127.0.0.1";
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.username = "alex";
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            p.pin = peer.identity.pin();
+            Tile tile(p, store);
+            tile.show();
+            auto field = tile.findChild<QLineEdit *>();
+            auto screen = tile.findChild<QWidget *>("screen");
+            auto action = tile.findChild<QPushButton *>("connection");
+            action->click();
+            QTRY_VERIFY(field->isVisible() || screen->isVisible());
+            QVERIFY(field->isVisible());
+            field->setText(QUuid::createUuid().toString());
+            tile.findChild<QPushButton *>("accept")->click();
+            QTRY_VERIFY(screen->isVisible());
+            action->click();
+            QTRY_VERIFY(action->isEnabled());
+            peer.identity = TestIdentity();
+        }
+    }
+
     void heldKeys() {
         MemoryStore store;
         RdpPeer peer;

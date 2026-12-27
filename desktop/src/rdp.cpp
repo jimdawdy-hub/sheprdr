@@ -40,7 +40,6 @@ QImage wrapFrame(SheprdrFrame *frame) {
 void Session::rdp() {
     const auto token = stop.get_token();
     const QString endpoint = QString("rdp/%1/%2").arg(profile.host.toLower()).arg(profile.port);
-    const QString account = endpoint + "/" + profile.username;
     auto pin = store.read(endpoint, token);
     if (!profile.pin.isEmpty()) {
         if (!pin.isEmpty() && pin != profile.pin) throw QString("The configured certificate changed.");
@@ -49,6 +48,7 @@ void Session::rdp() {
     QByteArray host = profile.host.toUtf8(), user = profile.username.toUtf8(), password;
     bool entered = false;
     while (!stopping()) {
+        const QString account = "login/" + endpoint + "/" + pin + "/" + profile.username;
         if (!pin.isEmpty() && !user.isEmpty() && password.isEmpty()) {
             if (!replacePassword) password = store.read(account, token);
             if (password.isEmpty()) {
