@@ -60,7 +60,8 @@ QList<Input> Session::pending(int delayMs) {
 
 void Session::run() {
     try {
-        rdp();
+        if (profile.app.isEmpty()) rdp();
+        else sunshine();
     } catch (const QString &error) {
         if (!stopping()) {
             emit status(error);

@@ -136,7 +136,7 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     title->setObjectName("title");
     title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     title->setToolTip(profile.label.toHtmlEscaped());
-    state = new QLabel("RDP");
+    state = new QLabel(profile.app.isEmpty() ? "RDP" : "Sunshine");
     state->setObjectName("state");
     action = new QPushButton("Connect");
     action->setObjectName("connection");

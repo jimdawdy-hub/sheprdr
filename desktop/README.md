@@ -4,8 +4,8 @@ This Qt 6 client is a prototype. Files in this directory use GPL-3.0-only.
 The existing Sheprdr bridges and Mac app retain their original licenses.
 
 Build from the repository root with CMake 3.22+, a C++20 compiler, Qt 6.5+
-Widgets, Network and Test, libsecret, pkg-config, OpenSSL 3, Opus and the
-native bridge build dependencies. CMake downloads the hash-checked toml++
+Widgets, Network and Test, libsecret, pkg-config, OpenSSL 3, Opus, FFmpeg with libavcodec,
+libavutil and libswscale, and the native bridge build dependencies. CMake downloads the hash-checked toml++
 3.4.0 header on first configure.
 
 ```sh
@@ -16,10 +16,33 @@ ctest --test-dir desktop/build --output-on-failure
 desktop/build/sheprdr config.toml
 ```
 
-Use the existing workspace format. This build shows the first RDP tile.
+Use the existing workspace format. This build shows the first RDP or Moonlight tile.
 Click Connect, compare the SHA-256 fingerprint with the server and approve
 it only if it matches. You can set `certificate_sha256` in the RDP profile.
 The client asks for a password if the profile names a `username`. Omit it
-for servers with their own login screen. The client stores new approvals and
+for servers with their own login screen. Click New password to replace a saved login. The client stores new approvals and
 passwords in the system keyring. Tests use an in-memory store and a disposable
 loopback server. No test needs a real desktop or a keyring.
+
+For a Moonlight tile, use `kind = "moonlight"`, `codec = "h264"` and the
+Sunshine app name, width, height and fps. Enter the displayed PIN on the
+Sunshine host and check the fingerprint before approving. The client resumes
+that app if it is already running and refuses to interrupt a different app.
+Sunshine uses the existing isolated Moonlight helper. The desktop decoder
+uses FFmpeg directly and paints a Qt image per tile. No code was copied from
+Moonlight Qt. The SDL window dependency was checked at version 6.2.0,
+commit `de2467e433821664cdd2224aad8c89a625be1ad9`.
+
+A changed certificate blocks connection. After independently verifying a
+planned certificate replacement, remove only the old approval in the
+keyring. Look for the Sheprdr item whose account is `rdp/guest.example/3389`
+or `sunshine/studio.example/47989`. Update any RDP fingerprint in the
+workspace too. The next connection requires approval or pairing again.
+
+The optional integration test uses a separate Sunshine process, two virtual
+displays, a private network namespace with only loopback, a temporary home
+and an in-memory credential store. It requires an Arch-style filesystem,
+Bubblewrap, Xvfb, xdpyinfo, iproute2, Sunshine with X11 and software encoding,
+and unprivileged user namespaces. From the repository root run
+`desktop/tests/isolated.sh`. The test checks Moonlight input at the bridge
+boundary. It has no access to the system input devices.

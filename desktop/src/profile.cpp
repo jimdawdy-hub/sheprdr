@@ -34,7 +34,8 @@ QList<Profile> profiles(const QByteArray &text) {
         for (const auto &entry : *tiles) {
             if (!entry.is_table()) throw QString("Expected [[tiles]] in the workspace.");
             const auto &tile = *entry.as_table();
-            if (field(tile, "kind") != "rdp") continue;
+            const auto kind = field(tile, "kind");
+            if (kind != "rdp" && kind != "moonlight") continue;
             if (tile.contains("password")) throw QString("Remove passwords from config.toml.");
             Profile p;
             p.id = field(tile, "id");
@@ -46,6 +47,14 @@ QList<Profile> profiles(const QByteArray &text) {
             if (p.host.size() > 253 || (!dns.match(p.host).hasMatch() && QHostAddress(p.host).isNull()))
                 throw QString("Expected a DNS name or IP address.");
             p.size = QSize(number(tile, "width", 8192), number(tile, "height", 8192));
+            if (kind == "moonlight") {
+                if (field(tile, "codec") != "h264") throw QString("Sunshine requires H.264.");
+                p.port = 47989;
+                p.app = field(tile, "app");
+                p.fps = number(tile, "fps", 65535);
+                result << p;
+                continue;
+            }
             p.port = number(tile, "port", 65535);
             p.username = field(tile, "username", true);
             const auto pin = field(tile, "certificate_sha256", true);

@@ -8,6 +8,8 @@ struct Profile {
     quint16 port = 0;
     QSize size;
     QByteArray pin;
+    QString app;
+    int fps = 0;
 };
 
 QList<Profile> profiles(const QByteArray &toml);
