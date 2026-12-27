@@ -32,7 +32,7 @@ extension NativeWorkspaceShellTests {
             #expect(session.presentations == 2)
             let fresh = session.revisionReads
             #expect(shell.frames?.timeInterval == 1.0 / 60)
-            try await Task.sleep(for: .milliseconds(300))
+            for _ in 0..<100 where session.revisionReads - fresh < 7 { try await Task.sleep(for: .milliseconds(10)) }
             #expect(session.revisionReads - fresh >= 7)
             window.orderOut(nil)
             session.revision = 9
