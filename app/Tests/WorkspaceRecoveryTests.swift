@@ -307,6 +307,7 @@ extension NativeWorkspaceShellTests {
             profile.host = "127.0.0.1"
             profile.port = port
             profile.username = "fixture"
+            profile.certificateSHA256 = String(repeating: "ab", count: 32)
             try store.save(profile: profile)
         }) { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
@@ -328,7 +329,8 @@ extension NativeWorkspaceShellTests {
         }
     }
 
-    @Test func anExplicitlyRememberedPasswordIsAvailableForTheFirstRetry() async throws {
+    @Test(arguments: [true, false])
+    func anExplicitlyRememberedPasswordIsAvailableForTheFirstRetry(approved: Bool) async throws {
         let (fd, port) = try closedPort()
         defer { close(fd) }
         try await withWorkspace(configure: { file in
@@ -337,6 +339,7 @@ extension NativeWorkspaceShellTests {
             profile.host = "127.0.0.1"
             profile.port = port
             profile.username = "fixture"
+            if approved { profile.certificateSHA256 = String(repeating: "ab", count: 32) }
             try store.save(profile: profile)
         }) { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
@@ -345,7 +348,10 @@ extension NativeWorkspaceShellTests {
             let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
                 .first { $0.tile.host == "127.0.0.1" })
             var saved = false
-            shell.lookupPassword = { _, _ in nil }
+            shell.lookupPassword = { tile, _ in
+                #expect(tile.certificateSHA256 != nil)
+                return nil
+            }
             shell.savePassword = { password, tile, user in
                 saved = password == "test-only" && tile.id == card.tile.id && user == "fixture"
                 return 0
@@ -368,14 +374,22 @@ extension NativeWorkspaceShellTests {
             RunLoop.main.add(login, forMode: .modalPanel)
             defer { login.invalidate() }
             card.primary.performClick(nil)
-            #expect(saved)
+            #expect(saved == approved)
+            if !approved {
+                for _ in 0..<380 where card.primary.title == "Cancel" && !card.status.stringValue.contains("2s") {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                #expect(card.primary.title == "Reconnect")
+                return
+            }
             for _ in 0..<380 where !card.status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(20)) }
             #expect(card.status.stringValue.contains("2s"))
             #expect(card.primary.title == "Cancel")
         }
     }
 
-    @Test func firstTrustKeepsTheSavedLoginEligibleForReconnect() async throws {
+    @Test(arguments: [true, false])
+    func firstTrustKeepsTheSavedLoginEligibleForReconnect(remember: Bool) async throws {
         let (fd, port) = try closedPort()
         defer { close(fd) }
         try await withWorkspace(configure: { file in
@@ -392,14 +406,23 @@ extension NativeWorkspaceShellTests {
             let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
                 .first { $0.tile.host == "127.0.0.1" })
             let pin = String(repeating: "ab", count: 32)
+            var savedPins: [String] = []
+            shell.savePassword = { secret, tile, username in
+                #expect(secret == "test-only" && username == "fixture")
+                savedPins.append(tile.normalizedCertificateSHA256 ?? "missing")
+                return 0
+            }
             let pending = ReadySession(id: card.tile.id)
             pending.status = .needsCertificateTrust(pin)
-            pending.loginForTrustRetry = ("fixture", "test-only")
-            shell.attach(pending, profile: card.tile, reconnect: { Issue.record("Retried an untrusted profile") })
+            pending.loginForTrustRetry = ("fixture", "test-only", remember)
+            shell.attach(pending, profile: card.tile)
             for _ in 0..<80 where card.trustButton.isHidden { try await Task.sleep(for: .milliseconds(20)) }
             try #require(!card.trustButton.isHidden)
+            #expect(savedPins.isEmpty)
             card.trustButton.performClick(nil)
             #expect(pending.disconnected && card.tile.normalizedCertificateSHA256 == pin)
+            #expect(savedPins == (remember ? [pin] : []))
+            if !remember { return }
             for _ in 0..<390 where !card.status.stringValue.contains("2s") { try await Task.sleep(for: .milliseconds(20)) }
             #expect(card.status.stringValue.contains("2s") && card.primary.title == "Cancel")
         }

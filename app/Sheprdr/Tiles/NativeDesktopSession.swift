@@ -45,7 +45,7 @@ protocol NativeDesktopSession: AnyObject {
     var lastDamageTime: TimeInterval? { get }
     func requestResize(width: Int, height: Int)
     func setAudioEnabled(_ enabled: Bool)
-    var loginForTrustRetry: (username: String?, password: String?)? { get }
+    var loginForTrustRetry: (username: String?, password: String?, remember: Bool)? { get }
     var allowsAutomaticReconnect: Bool { get }
     func present(in view: NativeGuestView)
     func paste(_ text: GuestPasteText, terminal: Bool) async throws
@@ -60,7 +60,7 @@ extension NativeDesktopSession {
     var lastDamageTime: TimeInterval? { nil }
     func requestResize(width: Int, height: Int) {}
     func setAudioEnabled(_ enabled: Bool) {}
-    var loginForTrustRetry: (username: String?, password: String?)? { nil }
+    var loginForTrustRetry: (username: String?, password: String?, remember: Bool)? { nil }
     var allowsAutomaticReconnect: Bool { false }
 }
 #endif

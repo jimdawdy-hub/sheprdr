@@ -15,7 +15,7 @@ struct NativeWorkspaceShellTests {
         let target: DesktopInputTarget
         var status = NativeDesktopStatus.ready
         var allowsAutomaticReconnect = false
-        var loginForTrustRetry: (username: String?, password: String?)?
+        var loginForTrustRetry: (username: String?, password: String?, remember: Bool)?
         var keys: [String] = []
         init(id: String = "test", generation: UInt64 = 1, transport: DesktopInputTarget.Transport = .rdp) {
             target = DesktopInputTarget(id: id, generation: generation, transport: transport)

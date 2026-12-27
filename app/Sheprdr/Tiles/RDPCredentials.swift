@@ -6,7 +6,7 @@ enum RDPCredentials {
     private static let service = "org.sheprdr.rdp"
 
     static func password(for tile: WorkspaceConfig.Tile, username: String) -> String? {
-        var query = identity(tile, username: username)
+        guard var query = identity(tile, username: username) else { return nil }
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -16,7 +16,7 @@ enum RDPCredentials {
     }
 
     static func save(_ password: String, for tile: WorkspaceConfig.Tile, username: String) -> OSStatus {
-        let query = identity(tile, username: username)
+        guard let query = identity(tile, username: username) else { return errSecParam }
         let value = [kSecValueData as String: Data(password.utf8)]
         var item = query
         item[kSecValueData as String] = value[kSecValueData as String]
@@ -27,11 +27,13 @@ enum RDPCredentials {
         return status
     }
 
-    private static func identity(_ tile: WorkspaceConfig.Tile, username: String) -> [String: Any] {
-        [
+    static func identity(_ tile: WorkspaceConfig.Tile, username: String) -> [String: Any]? {
+        guard let pin = tile.normalizedCertificateSHA256 else { return nil }
+        // The prefix keeps legacy host:port/user accounts separate even for usernames containing a slash.
+        return [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: "\(tile.host ?? ""):\(tile.port ?? 3389)/\(username)",
+            kSecAttrAccount as String: "\(pin)/\(tile.host ?? ""):\(tile.port ?? 3389)/\(username)",
         ]
     }
 }

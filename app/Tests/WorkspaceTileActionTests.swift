@@ -301,7 +301,7 @@ extension NativeWorkspaceShellTests {
             let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
                 .first { $0.tile.width == 65536 })
             let peer = ReadySession(id: card.tile.id)
-            peer.loginForTrustRetry = (nil, nil)
+            peer.loginForTrustRetry = (nil, nil, false)
             peer.status = .needsCertificateTrust(String(repeating: "12", count: 32))
             shell.attach(peer, profile: card.tile)
             for _ in 0..<80 where card.trustButton.isHidden { try await Task.sleep(for: .milliseconds(20)) }
@@ -324,6 +324,7 @@ extension NativeWorkspaceShellTests {
             var profile = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .rdp }))
             profile.host = "synthetic.invalid"
             profile.username = "fixture"
+            profile.certificateSHA256 = String(repeating: "ab", count: 32)
             try store.save(profile: profile)
         }, prepare: { shell in
             shell.savePassword = { secret, tile, user in
