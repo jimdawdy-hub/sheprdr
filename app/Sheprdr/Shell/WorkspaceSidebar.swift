@@ -36,7 +36,8 @@ final class WorkspaceSidebar: NSStackView, NSTextFieldDelegate {
         addArrangedSubview(title)
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
+        // A scroll bar that comes and goes leaves rows laid out at the old width, under the bar.
+        scroll.autohidesScrollers = false
         scroll.drawsBackground = false
         rows.orientation = .vertical
         rows.alignment = .leading

@@ -19,7 +19,7 @@ struct MeshInspectorTests {
         let inspector = MeshInspector()
         defer { inspector.close() }
         var roster = CotalRoster(connected: true, availability: .current,
-                                 lastSnapshotAt: Date(timeIntervalSince1970: 1_767_225_600.123))
+                                 lastSnapshotAt: Date(timeIntervalSince1970: 1_767_225_600.125))
         inspector.show(roster: roster, space: "lab", relativeTo: anchor) { restarts += 1 }
         try #require(inspector.popover.isShown)
         let content = try #require(inspector.popover.contentViewController?.view)
@@ -29,7 +29,7 @@ struct MeshInspectorTests {
         }
         #expect(text().contains("Healthy"))
         #expect(text().contains("lab"))
-        #expect(text().contains("2026-01-01T00:00:00.123Z"))
+        #expect(text().contains("2026-01-01T00:00:00.125Z"))
         roster.warningReported = true
         inspector.update(roster: roster, space: "lab")
         #expect(text().contains("Degraded") && text().contains("warning"))
