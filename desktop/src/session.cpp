@@ -1,6 +1,7 @@
 #include "session.h"
 
-Session::Session(Profile p, CredentialStore &credentials) : profile(std::move(p)), store(credentials) {}
+Session::Session(Profile p, CredentialStore &credentials, bool replace)
+    : profile(std::move(p)), store(credentials), replacePassword(replace) {}
 
 void Session::cancel() {
     stop.request_stop();

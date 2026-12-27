@@ -10,6 +10,7 @@ void transmit(SheprdrRDPSession *rdp, const Input &event) {
     };
     switch (event.kind) {
     case Input::Key:
+        if (event.locks >= 0) sheprdr_rdp_sync_keys(rdp, event.locks);
         sheprdr_rdp_virtual_key(rdp, event.code & 255, event.code & 0x100, event.down, event.repeat);
         break;
     case Input::Move:
@@ -22,7 +23,7 @@ void transmit(SheprdrRDPSession *rdp, const Input &event) {
     }
     case Input::Wheel:
         if (int y = event.scroll.y()) pointer(PTR_FLAGS_WHEEL | (qBound(-255, y, 255) & WheelRotationMask));
-        if (int x = event.scroll.x()) pointer(PTR_FLAGS_HWHEEL | (qBound(-255, x, 255) & WheelRotationMask));
+        if (int x = event.scroll.x()) pointer(PTR_FLAGS_HWHEEL | (-qBound(-255, x, 255) & WheelRotationMask));
         break;
     }
 }
@@ -49,7 +50,7 @@ void Session::rdp() {
     bool entered = false;
     while (!stopping()) {
         if (!pin.isEmpty() && !user.isEmpty() && password.isEmpty()) {
-            password = store.read(account, token);
+            if (!replacePassword) password = store.read(account, token);
             if (password.isEmpty()) {
                 password = ask("Password for " + profile.username, "Sign in", true);
                 entered = true;
@@ -86,6 +87,7 @@ void Session::rdp() {
                 }
                 if (!ready && !user.isEmpty() && !entered &&
                     (state.protocol_error == FREERDP_ERROR_AUTHENTICATION_FAILED ||
+                     state.protocol_error == FREERDP_ERROR_CONNECT_WRONG_PASSWORD ||
                      state.protocol_error == FREERDP_ERROR_CONNECT_LOGON_FAILURE)) {
                     handle.reset();
                     password = ask("Sign-in failed. Enter the password for " + profile.username, "Sign in", true);

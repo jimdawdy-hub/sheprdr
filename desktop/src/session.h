@@ -11,7 +11,7 @@
 class Session final : public QThread {
     Q_OBJECT
 public:
-    Session(Profile profile, CredentialStore &store);
+    Session(Profile profile, CredentialStore &store, bool replacePassword);
     void cancel();
     void answer(QByteArray value);
     void send(Input event);
@@ -30,6 +30,7 @@ private:
 
     const Profile profile;
     CredentialStore &store;
+    const bool replacePassword;
     std::stop_source stop;
     QMutex mutex;
     QWaitCondition changed;

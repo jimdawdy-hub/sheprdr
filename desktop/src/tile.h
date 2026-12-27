@@ -14,7 +14,7 @@ public:
     Tile(Profile profile, CredentialStore &store);
     ~Tile() override;
 private:
-    void toggle();
+    void toggle(bool replacePassword = false);
     void showStatus(QString text);
     const Profile profile;
     CredentialStore &store;
@@ -25,5 +25,6 @@ private:
     QLineEdit *secret;
     QPushButton *action;
     QPushButton *accept;
+    QPushButton *newPassword;
     QWidget *notice;
 };

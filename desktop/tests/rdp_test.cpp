@@ -31,6 +31,36 @@ private slots:
         QCOMPARE(peer.frames.load(), 0);
     }
 
+    void replaceSavedPassword() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = "127.0.0.1";
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        p.username = "alex";
+        Tile tile(p, store);
+        tile.show();
+        auto action = tile.findChild<QPushButton *>("connection");
+        auto accept = tile.findChild<QPushButton *>("accept");
+        auto field = tile.findChild<QLineEdit *>();
+        auto screen = tile.findChild<QWidget *>("screen");
+        auto edit = tile.findChild<QPushButton *>("newPassword");
+        QVERIFY(edit);
+        for (int i = 0; i < 2; ++i) {
+            (i == 0 ? action : edit)->click();
+            QTRY_VERIFY(field->isVisible());
+            auto value = QUuid::createUuid().toString();
+            field->setText(value);
+            accept->click();
+            QTRY_VERIFY(screen->isVisible());
+            action->click();
+            QTRY_VERIFY(action->isEnabled());
+            QVERIFY(store.values.values().contains(value.toUtf8()));
+        }
+    }
+
     void liveTile() {
         MemoryStore store;
         RdpPeer peer;
@@ -71,12 +101,16 @@ private slots:
         QVERIFY(qAbs(peer.x.load() - 400) < 4 && qAbs(peer.y.load() - 300) < 4);
         QVERIFY(screen->hasFocus());
         for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
-            QKeyEvent event(type, Qt::Key_A, {}, 38, 0, 0);
+            QKeyEvent event(type, Qt::Key_A, {}, 38, 0, 0x12);
             QApplication::sendEvent(screen, &event);
         }
         QTRY_COMPARE(peer.releases.load(), 1);
         QCOMPARE(peer.presses.load(), 1);
         QCOMPARE(peer.lastKey.load(), 0x1e);
+        QWheelEvent wheel(screen->rect().center(), {}, {}, QPoint(120, 0), {}, {}, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(screen, &wheel);
+        QTRY_COMPARE(peer.locks.load(), 6);
+        QTRY_COMPARE(peer.wheel.load(), (-120 & 0x1ff));
 
         action->click();
         QTRY_VERIFY(!screen->isVisible() && action->isEnabled());

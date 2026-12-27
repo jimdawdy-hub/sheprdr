@@ -26,7 +26,7 @@ public:
     void releaseAll() {
         for (int key : std::exchange(keys, {})) session->send({Input::Key, key});
         for (int button : std::exchange(buttons, {}))
-            session->send({Input::Button, button, false, false, 0, last});
+            session->send({Input::Button, button, false, false, last});
     }
 
 private:
@@ -49,7 +49,10 @@ private:
         }
     }
 
-    void focusInEvent(QFocusEvent *) override { update(); }
+    void focusInEvent(QFocusEvent *) override {
+        syncLocks = true;
+        update();
+    }
     void focusOutEvent(QFocusEvent *) override {
         releaseAll();
         update();
@@ -69,7 +72,12 @@ private:
             if (!code || (key->isAutoRepeat() && !down)) return true;
             if (down) keys.insert(code);
             else if (!keys.remove(code)) return true;
-            session->send({Input::Key, code, down, key->isAutoRepeat()});
+            Input input{Input::Key, code, down, key->isAutoRepeat()};
+            if (syncLocks) {
+                input.locks = keyboardLocks(key->nativeModifiers());
+                syncLocks = false;
+            }
+            session->send(input);
             return true;
         }
         return QWidget::event(event);
@@ -86,7 +94,7 @@ private:
 
     void mouseMoveEvent(QMouseEvent *event) override {
         if (hasFocus() && locate(event->position().toPoint()))
-            session->send({Input::Move, 0, false, false, 0, last});
+            session->send({Input::Move, 0, false, false, last});
     }
 
     void mousePressEvent(QMouseEvent *event) override { button(event, true); }
@@ -104,17 +112,18 @@ private:
             setFocus(Qt::MouseFocusReason);
             buttons.insert(code);
         } else if (!buttons.remove(code)) return;
-        session->send({Input::Button, code, down, false, 0, last});
+        session->send({Input::Button, code, down, false, last});
     }
 
     void wheelEvent(QWheelEvent *event) override {
         if (hasFocus() && locate(event->position().toPoint()))
-            session->send({Input::Wheel, 0, false, false, 0, last, event->angleDelta()});
+            session->send({Input::Wheel, 0, false, false, last, event->angleDelta()});
     }
 
     Session *&session;
     QImage image;
     QSet<int> keys, buttons;
+    bool syncLocks = true;
     QPoint last;
 };
 
@@ -133,6 +142,10 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     action->setObjectName("connection");
     header->addWidget(title, 1);
     header->addWidget(state);
+    newPassword = new QPushButton("New password");
+    newPassword->setObjectName("newPassword");
+    newPassword->setVisible(!profile.username.isEmpty());
+    header->addWidget(newPassword);
     header->addWidget(action);
     layout->addLayout(header);
 
@@ -164,7 +177,8 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     screen->hide();
     layout->addWidget(screen, 1);
 
-    connect(action, &QPushButton::clicked, this, &Tile::toggle);
+    connect(action, &QPushButton::clicked, this, [this] { toggle(); });
+    connect(newPassword, &QPushButton::clicked, this, [this] { toggle(true); });
     connect(secret, &QLineEdit::returnPressed, accept, &QPushButton::click);
     connect(accept, &QPushButton::clicked, this, [this] {
         auto reply = secret->isVisible() ? secret->text().toUtf8() : QByteArray("approved");
@@ -202,7 +216,7 @@ void Tile::showStatus(QString text) {
     notice->show();
 }
 
-void Tile::toggle() {
+void Tile::toggle(bool replacePassword) {
     if (session) {
         screen->releaseAll();
         action->setEnabled(false);
@@ -212,7 +226,8 @@ void Tile::toggle() {
     }
     showStatus("Connecting…");
     action->setText("Disconnect");
-    session = new Session(profile, store);
+    newPassword->hide();
+    session = new Session(profile, store, replacePassword);
     connect(session, &Session::prompt, this, [this](QString text, QString label, bool password) {
         if (!action->isEnabled()) return;
         showStatus(text);
@@ -229,6 +244,7 @@ void Tile::toggle() {
         notice->show();
         session->deleteLater();
         session = nullptr;
+        newPassword->setVisible(!profile.username.isEmpty());
         action->setText("Reconnect");
         action->setEnabled(true);
     });

@@ -28,6 +28,7 @@ static BOOL keyboard(rdpInput *input, UINT16 flags, UINT8 code) {
 
 static BOOL mouse(rdpInput *input, UINT16 flags, UINT16 x, UINT16 y) {
     auto &server = owner(input);
+    if (flags & PTR_FLAGS_HWHEEL) server.wheel = flags & WheelRotationMask;
     if ((flags & PTR_FLAGS_BUTTON1) && (flags & PTR_FLAGS_DOWN)) {
         server.x = x;
         server.y = y;
@@ -66,6 +67,10 @@ void RdpPeer::incomingConnection(qintptr socket) {
             !freerdp_settings_set_uint32(s, FreeRDP_ColorDepth, 32))
             qFatal("Cannot configure test peer");
         ctx->input->KeyboardEvent = keyboard;
+        ctx->input->SynchronizeEvent = [](rdpInput *input, UINT32 flags) -> BOOL {
+            owner(input).locks = int(flags);
+            return TRUE;
+        };
         ctx->input->MouseEvent = mouse;
         auto next = std::chrono::steady_clock::now();
         if (peer->Initialize(peer)) {
