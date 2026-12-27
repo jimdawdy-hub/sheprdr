@@ -53,8 +53,14 @@ jobs:
         with:
           name: Sheprdr-${{ matrix.name }}
           path: Sheprdr-macOS-*.zip
-      - name: make test-native
+      # Swift ends the test program with a success status if its main run loop stops. On macOS 15
+      # that happens partway through the full suite, so run two halves and require each final count.
+      - name: Test the workspace window
         run: |
-          make test-native 2>&1 | tee test.log
-          # The test program can quit early with a success status, so require its final count.
-          grep -E 'Test run with [1-9][0-9]* tests.* passed' test.log
+          make test-native SWIFT_FLAGS="--filter NativeWorkspaceShellTests" 2>&1 | tee window.log
+          grep -E 'Test run with [1-9][0-9]* tests.* passed' window.log
+      - name: Test everything else
+        if: ${{ !cancelled() }}
+        run: |
+          make test-native SWIFT_FLAGS="--skip NativeWorkspaceShellTests" 2>&1 | tee rest.log
+          grep -E 'Test run with [1-9][0-9]* tests.* passed' rest.log
