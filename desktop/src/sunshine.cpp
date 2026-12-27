@@ -103,7 +103,9 @@ ServerInfo serverInfo(const QByteArray &data) {
     info.codecs = modes.isEmpty() ? 0 : number(modes);
     info.paired = status == "1";
     info.active = number(root.value("currentgame"));
-    info.busy = root.value("state").endsWith("_SERVER_BUSY");
+    const auto state = root.value("state");
+    info.busy = state.endsWith("_SERVER_BUSY");
+    if (!info.busy && !state.endsWith("_SERVER_FREE")) throw invalid;
     return info;
 }
 

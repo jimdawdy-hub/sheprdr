@@ -62,6 +62,7 @@ private slots:
         QCOMPARE(info.id, "abc");
         QCOMPARE(info.port, 51384);
         QCOMPARE(info.action(7, "abc"), "launch");
+        QVERIFY_EXCEPTION_THROWN(serverInfo(QByteArray(valid).replace("FREE", "UNKNOWN")).action(7, "abc"), QString);
         QVERIFY_EXCEPTION_THROWN(info.action(7, "other"), QString);
         auto busy = serverInfo(QByteArray(valid).replace("FREE", "BUSY").replace(">0<", ">8<"));
         QCOMPARE(busy.action(8, "abc"), "resume");
