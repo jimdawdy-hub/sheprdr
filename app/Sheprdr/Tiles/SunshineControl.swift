@@ -138,7 +138,9 @@ struct SunshineServerInfo {
         let port = try root.value("HttpsPort", required: false)
         let codecs = try root.value("ServerCodecModeSupport", required: false)
         let state = try root.value("state")
+        let busy = state.hasSuffix("_SERVER_BUSY")
         guard !id.isEmpty, id.utf8.count <= 128, pairStatus == "0" || pairStatus == "1",
+              busy || state.hasSuffix("_SERVER_FREE"),
               Self.validVersion(appVersion), gfeVersion.isEmpty || Self.validVersion(gfeVersion),
               let active = Int(try root.value("currentgame")), (0...Int(Int32.max)).contains(active),
               let parsedPort = UInt16(port.isEmpty || port == "0" ? "47984" : port), parsedPort != 0,
@@ -153,7 +155,7 @@ struct SunshineServerInfo {
         self.codecModes = capabilities
         self.activeApp = active
         self.isSunshine = state == "SUNSHINE_SERVER_BUSY" || state == "SUNSHINE_SERVER_FREE"
-        self.busy = state.hasSuffix("_SERVER_BUSY")
+        self.busy = busy
     }
 
     func streamAction(appNamed: String, list: Data, expectedHost: String) throws -> StreamAction {
