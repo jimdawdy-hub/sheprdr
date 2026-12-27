@@ -1305,7 +1305,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let id = sender.identifier?.rawValue, let card = card(id),
               let session = sessions[id], session.target.transport == .rdp,
               case let .needsCertificateTrust(fingerprint) = session.status,
-              let original = connectionProfiles[id], let login = session.loginForTrustRetry else { return }
+              let original = connectionProfiles[id], let attempted = session.loginForTrustRetry else { return }
         guard card.trustFingerprint == fingerprint else {
             card.showTrustRequest(for: original, fingerprint: fingerprint)
             return
@@ -1313,6 +1313,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         disconnect(id)
         do {
             let updated = try store.trustRDP(fingerprint, for: original)
+            // A VM Setup edit made while approval was pending still belongs to the unpinned profile.
+            let login = settings.takeRDPCredentials(for: original) ?? attempted
             applySettings(updated)
             guard let tile = updated.tiles.first(where: { $0.id == id }) else { return }
             var saved = false

@@ -73,6 +73,8 @@ When prompted, compare the full SHA-256 fingerprint with a trusted copy from the
 
 **Unreleased Mac build.** Password sign-ins require first-use approval even if the certificate has a trusted issuer. If you select Keychain saving in VM Setup or at sign-in, Sheprdr keeps the password in memory until you approve the certificate. A saved password only works for the same host, port, user and certificate. Enter it again after upgrading from v0.1.0 or replacing a certificate. Sheprdr leaves older entries in Keychain. You can remove obsolete `org.sheprdr.rdp` entries in Keychain Access after checking the account name.
 
+If you need to correct a password while the tile is waiting for approval, choose **Edit Profile** on the tile to open VM Setup. Enter the new password for the same account, choose whether to **Save password in Keychain** and click **Save Profile**. After you verify the fingerprint, **Trust & Connect** uses the new password and your latest save choice.
+
 After a rejected login, choose **Sign In…** on the tile to try another password. To update a saved password, choose **Edit Profile**, enter the new password, check **Save password in Keychain** and click **Save Profile**. Choose **Reconnect** when you’re ready to try again.
 
 The native client supports TLS and NLA. The bundled build omits Kerberos. On disposable Debian VMs, the native client connected to xrdp, GNOME Remote Desktop 48.1 and KDE KRdp 6.7.4. All three accepted keyboard input and produced full-size screenshots. The xrdp tests also covered live resizing and two-way clipboard text.

@@ -382,8 +382,8 @@ extension NativeWorkspaceShellTests {
         }
     }
 
-    @Test(arguments: [true, false])
-    func firstTrustKeepsTheSavedLoginEligibleForReconnect(remember: Bool) async throws {
+    @Test(arguments: [true, false], [false, true])
+    func firstTrustKeepsTheSavedLoginEligibleForReconnect(remember: Bool, editInSetup: Bool) async throws {
         let (fd, port) = try closedPort()
         defer { close(fd) }
         try await withWorkspace(configure: { file in
@@ -402,16 +402,30 @@ extension NativeWorkspaceShellTests {
             let pin = String(repeating: "ab", count: 32)
             var savedPins: [String] = []
             shell.savePassword = { secret, tile, username in
-                #expect(secret == "test-only" && username == "fixture")
+                #expect(secret == (editInSetup ? "replacement" : "test-only"))
+                #expect(username == "fixture")
                 savedPins.append(tile.normalizedCertificateSHA256 ?? "missing")
                 return 0
             }
             let pending = ReadySession(id: card.tile.id)
             pending.status = .needsCertificateTrust(pin)
-            pending.loginForTrustRetry = ("fixture", "test-only", remember)
+            pending.loginForTrustRetry = ("fixture", "test-only", editInSetup || remember)
             shell.attach(pending, profile: card.tile)
             for _ in 0..<80 where card.trustButton.isHidden { try await Task.sleep(for: .milliseconds(20)) }
             try #require(!card.trustButton.isHidden)
+            if editInSetup {
+                let menu = try #require(card.makeMenu?())
+                let edit = try #require(menu.item(withTitle: "Edit Profile"))
+                menu.performActionForItem(at: menu.index(of: edit))
+                let editor = try #require(NSApp.windows.first { $0.isVisible && $0.title == "VM Setup" })
+                defer { editor.close() }
+                let password = try #require(editor.contentView?.setupViews
+                    .first { $0.identifier?.rawValue == "vm.password" } as? NSSecureTextField)
+                password.stringValue = "replacement"
+                let save = try #require(buttons("Save password in Keychain", in: editor).first)
+                save.state = remember ? .on : .off
+                try #require(buttons("Save Profile", in: editor).first).performClick(nil)
+            }
             #expect(savedPins.isEmpty)
             card.trustButton.performClick(nil)
             #expect(pending.disconnected && card.tile.normalizedCertificateSHA256 == pin)
