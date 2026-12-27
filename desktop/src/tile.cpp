@@ -69,7 +69,7 @@ private:
             auto key = static_cast<QKeyEvent *>(event);
             int code = physicalKey(key->nativeScanCode());
             bool down = type == QEvent::KeyPress;
-            if (!code || (key->isAutoRepeat() && !down)) return true;
+            if (!code || (key->isAutoRepeat() && (!down || !keys.contains(code)))) return true;
             if (down) keys.insert(code);
             else if (!keys.remove(code)) return true;
             Input input{Input::Key, code, down, key->isAutoRepeat()};
@@ -234,7 +234,7 @@ void Tile::toggle(bool replacePassword) {
         secret->setVisible(password);
         accept->setText(label);
         accept->show();
-        if (password) secret->setFocus();
+        if (password && action->hasFocus()) secret->setFocus();
     });
     connect(session, &Session::status, this, &Tile::showStatus);
     connect(session, &QThread::finished, this, [this] {

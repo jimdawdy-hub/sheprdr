@@ -16,11 +16,17 @@ ctest --test-dir desktop/build --output-on-failure
 desktop/build/sheprdr config.toml
 ```
 
-Use the existing workspace format. This build shows the first RDP or Moonlight tile.
+Use the existing workspace format. Sheprdr shows the first RDP and first
+Moonlight tile in file order. It ignores unrelated sections. Connect each
+tile separately. Click its picture to direct keyboard and pointer input to
+it. The green outline shows which tile has focus. Click outside the picture
+to stop typing into that tile.
+
 Click Connect, compare the SHA-256 fingerprint with the server and approve
 it only if it matches. You can set `certificate_sha256` in the RDP profile.
 The client asks for a password if the profile names a `username`. Omit it
-for servers with their own login screen. Click New password to replace a saved login. The client stores new approvals and
+for servers with their own login screen. Click New password to replace a
+saved login. The client stores new approvals and
 passwords in the system keyring. Tests use an in-memory store and a disposable
 loopback server. No test needs a real desktop or a keyring.
 

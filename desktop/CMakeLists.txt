@@ -28,7 +28,7 @@ file(DOWNLOAD
     EXPECTED_HASH SHA256=6b5172ad4dd6519aec67b919181fa7a38a2234131e5b2afa232dfe444819783e TLS_VERIFY ON)
 
 set(CMAKE_AUTOMOC ON)
-add_library(tiles STATIC src/profile.cpp src/linux/keys.cpp src/session.cpp src/rdp.cpp src/tile.cpp
+add_library(tiles STATIC src/profile.cpp src/linux/keys.cpp src/session.cpp src/rdp.cpp src/tile.cpp src/workspace.cpp
     src/sunshine.cpp src/sunshine_http.cpp src/stream.cpp src/linux/video.cpp)
 target_include_directories(tiles PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/deps")
 target_compile_options(tiles PRIVATE -Wall -Wextra -Wpedantic)
@@ -61,8 +61,8 @@ add_dependencies(sheprdr sheprdr-moonlight-helper)
 if(BUILD_TESTING)
     add_executable(pattern tests/pattern.cpp)
     target_link_libraries(pattern PRIVATE Qt6::Widgets)
-    add_executable(live_test tests/live_test.cpp)
-    target_link_libraries(live_test PRIVATE tiles Qt6::Test sheprdr_moonlight)
+    add_executable(live_test tests/live_test.cpp tests/rdp_peer.cpp)
+    target_link_libraries(live_test PRIVATE tiles Qt6::Test sheprdr_moonlight freerdp winpr)
     target_link_options(live_test PRIVATE -Wl,--wrap=sheprdr_moonlight_key -Wl,--wrap=sheprdr_moonlight_pointer
         -Wl,--wrap=sheprdr_moonlight_button -Wl,--wrap=sheprdr_moonlight_scroll)
     add_dependencies(live_test pattern sheprdr-moonlight-helper)

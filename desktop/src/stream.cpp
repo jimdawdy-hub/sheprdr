@@ -78,5 +78,6 @@ void Session::sunshine() {
             if (!transmit(session.get(), input, held)) throw QString("Sunshine input connection closed.");
         }
     }
+    for (const auto &input : pending(0)) transmit(session.get(), input, held);
     sheprdr_moonlight_begin_stop(session.get());
 }

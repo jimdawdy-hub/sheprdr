@@ -9,7 +9,7 @@ exec bwrap --unshare-all --die-with-parent --new-session --clearenv \
     --setenv LANG C.UTF-8 --setenv QT_QPA_PLATFORM xcb --setenv LIBGL_ALWAYS_SOFTWARE 1 \
     --setenv __EGL_VENDOR_LIBRARY_FILENAMES /usr/share/glvnd/egl_vendor.d/50_mesa.json \
     --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin \
-    --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ssl/certs /etc/ssl/certs \
+    --ro-bind /etc/ssl/openssl.cnf /etc/ssl/openssl.cnf --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ssl/certs /etc/ssl/certs \
     --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind /etc/localtime /etc/localtime \
     --proc /proc --dev /dev --tmpfs /dev/shm --tmpfs /tmp --dir /run --dir /var \
     --dir /tmp/guest --dir /tmp/session --ro-bind "$prefix" "$prefix" \
@@ -32,5 +32,5 @@ exec bwrap --unshare-all --die-with-parent --new-session --clearenv \
         touch /run/sheprdr-test
         DISPLAY=:72 /client/pattern >/dev/null 2>&1 &
         export DISPLAY=:71
-        exec timeout 90s /client/live_test
-    '
+        exec timeout 120s /client/live_test "$@"
+    ' sandbox "${@:2}"

@@ -29,7 +29,7 @@
 
 enum { input_capacity = 512, pin_size = 32, max_certificate_chain = 1 << 20, resize_interval_ms = 500 };
 
-typedef enum { send_key, send_pointer, sync_keys, paste_keys } InputKind;
+typedef enum { send_key, send_pointer, sync_keys, paste_keys, finish_input } InputKind;
 
 typedef struct {
     InputKind kind;
@@ -62,7 +62,7 @@ struct SheprdrRDPSession {
     DisplayControl display; // Protected by input_lock, shared with the channel callbacks.
     RDPPasteboard clipboard;
     SheprdrRDPAudio audio;
-    HANDLE wake;
+    HANDLE wake, input_finished;
     size_t dequeue_index, input_count;
     InputEvent input[input_capacity];
     atomic_bool stopping;
@@ -465,6 +465,8 @@ static bool take_input(SheprdrRDPSession *session, InputEvent *event) {
 
 static bool transmit(rdpInput *input, InputEvent event) {
     switch (event.kind) {
+        case finish_input:
+            return SetEvent(((SessionContext *)input->context)->owner->input_finished);
         case send_key:
             return freerdp_input_send_keyboard_event_ex(input, event.down, event.repeat, event.code);
         case send_pointer:
@@ -659,6 +661,7 @@ void sheprdr_rdp_destroy(SheprdrRDPSession *session) {
         freerdp_free(session->instance);
     }
     if (session->wake != NULL) CloseHandle(session->wake);
+    if (session->input_finished != NULL) CloseHandle(session->input_finished);
     sheprdr_frame_store_destroy(session->frames);
     pthread_mutex_destroy(&session->input_lock);
     rdp_clipboard_detach(&session->clipboard);
@@ -804,6 +807,13 @@ static bool enqueue(SheprdrRDPSession *session, InputEvent event) {
     }
     pthread_mutex_unlock(&session->input_lock);
     return accepted;
+}
+
+bool sheprdr_rdp_finish_input(SheprdrRDPSession *session) {
+    if (session->input_finished) return false;
+    session->input_finished = CreateEvent(NULL, TRUE, FALSE, NULL);
+    return session->input_finished && enqueue(session, (InputEvent){.kind = finish_input}) &&
+        WaitForSingleObject(session->input_finished, 250) == WAIT_OBJECT_0;
 }
 
 bool sheprdr_rdp_key(SheprdrRDPSession *session, uint32_t scan_code, bool down, bool repeat) {

@@ -55,6 +55,11 @@ void Session::send(Input event) {
 QList<Input> Session::pending(int delayMs) {
     QMutexLocker lock(&mutex);
     if (inputs.empty() && !stopping()) changed.wait(&mutex, delayMs);
+    if (stopping()) {
+        inputs.removeIf([](const Input &input) {
+            return input.down || (input.kind != Input::Key && input.kind != Input::Button);
+        });
+    }
     return std::exchange(inputs, {});
 }
 

@@ -108,5 +108,9 @@ void Session::rdp() {
             }
             for (const auto &input : pending(12)) transmit(handle.get(), input);
         }
+        if (ready && stopping()) {
+            for (const auto &input : pending(0)) transmit(handle.get(), input);
+            sheprdr_rdp_finish_input(handle.get());
+        }
     }
 }

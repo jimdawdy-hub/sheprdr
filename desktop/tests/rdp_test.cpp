@@ -1,5 +1,6 @@
 #include "rdp_peer.h"
-#include "tile.h"
+#include "workspace.h"
+#include "keys.h"
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -59,6 +60,51 @@ private slots:
             QTRY_VERIFY(action->isEnabled());
             QVERIFY(store.values.values().contains(value.toUtf8()));
         }
+    }
+
+    void heldKeys() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = "127.0.0.1";
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        Tile tile(p, store);
+        tile.resize(480, 360);
+        tile.show();
+        tile.activateWindow();
+        auto action = tile.findChild<QPushButton *>("connection");
+        auto screen = tile.findChild<QWidget *>("screen");
+        action->click();
+        QTRY_VERIFY(screen->isVisible());
+        QTest::mouseClick(screen, Qt::LeftButton);
+        sendKey(37, true);
+        QTRY_COMPARE(peer.presses.load(), 1);
+        action->setFocus();
+        QTRY_COMPARE(peer.releases.load(), 1);
+        QTest::mouseClick(screen, Qt::LeftButton);
+        sendKey(37, true, true);
+        sendKey(37, false);
+        sendKey(38, true);
+        QTRY_VERIFY(peer.lastKey.load() == 0x1e);
+        QCOMPARE(peer.presses.load(), 2);
+        action->click();
+        QTRY_VERIFY(action->isEnabled());
+        QTRY_COMPARE_WITH_TIMEOUT(peer.releases.load(), 2, 500);
+    }
+
+    void bothKinds() {
+        MemoryStore store;
+        Profile a, b;
+        a.label = "First";
+        b.app = "Desktop";
+        b.label = "Second";
+        Workspace window({a,a,b}, store);
+        QCOMPARE(window.findChildren<QWidget *>("screen").size(), 2);
+        auto titles = window.findChildren<QLabel *>("title");
+        QCOMPARE(titles.size(), 2);
+        QCOMPARE(titles.last()->text(), "Second");
     }
 
     void liveTile() {

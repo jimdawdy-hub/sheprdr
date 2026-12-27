@@ -1,5 +1,8 @@
 #include "fakes.h"
-#include "tile.h"
+#include "workspace.h"
+#include "rdp_peer.h"
+#include "keys.h"
+#include <QLineEdit>
 #include "stream_probe.h"
 #include <QLabel>
 #include <QPushButton>
@@ -107,7 +110,111 @@ private slots:
         QTRY_VERIFY(action->isEnabled());
     }
 
+    void bothTiles() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile rdp;
+        rdp.label = "Lab";
+        rdp.host = "127.0.0.1";
+        rdp.port = peer.serverPort();
+        rdp.size = QSize(1280, 720);
+        rdp.pin = peer.identity.pin();
+        rdp.username = "alex";
+        Workspace window({rdp, stream}, store);
+        window.show();
+        window.activateWindow();
+        auto screens = window.findChildren<QWidget *>("screen");
+        auto connect = window.findChildren<QPushButton *>("connection");
+        auto accept = window.findChildren<QPushButton *>("accept");
+        auto messages = window.findChildren<QLabel *>("message");
+        QCOMPARE(screens.size(), 2);
+        auto left = screens.first(), right = screens.last();
+        connect.last()->click();
+        QRegularExpression pin(R"(PIN (\d{4}))");
+        QTRY_VERIFY(pin.match(messages.last()->text()).hasMatch());
+        server.write(pin.match(messages.last()->text()).captured(1).toLatin1() + "\n");
+        QTRY_VERIFY(accept.last()->isVisible());
+        accept.last()->click();
+        QTRY_VERIFY_WITH_TIMEOUT(right->isVisible(), 15000);
+        QTest::mouseClick(right, Qt::LeftButton);
+        QVERIFY(right->hasFocus());
+        connect.first()->click();
+        auto secret = window.findChild<QLineEdit *>();
+        QTRY_VERIFY(secret->isVisible());
+        QVERIFY(right->hasFocus());
+        secret->setText(QUuid::createUuid().toString());
+        accept.first()->click();
+        QTRY_VERIFY(left->isVisible());
+        QVERIFY(right->hasFocus());
+        auto presses = probe.presses.load(), releases = probe.releases.load();
+        sendKey(37, true);
+        QTRY_COMPARE(probe.presses.load(), presses + 1);
+        QCOMPARE(probe.modifiers.load(), 2);
+        QCOMPARE(peer.presses.load(), 0);
+        QTest::mouseClick(left, Qt::LeftButton);
+        QTRY_COMPARE(probe.releases.load(), releases + 1);
+        QCOMPARE(probe.modifiers.load(), 0);
+        QVERIFY(left->hasFocus());
+        sendKey(37, true, true);
+        sendKey(37, false);
+        sendKey(38, true);
+        QTRY_COMPARE(peer.presses.load(), 1);
+        QCOMPARE(peer.lastKey.load(), 0x1e);
+        QTest::mouseClick(right, Qt::LeftButton);
+        QTRY_COMPARE(peer.releases.load(), 1);
+        sendKey(38, true, true);
+        sendKey(38, false);
+        sendKey(56, true);
+        QTRY_COMPARE(probe.presses.load(), presses + 2);
+        QCOMPARE(probe.lastKey.load(), 0x8042);
+        sendKey(56, false);
+        QTRY_COMPARE(probe.releases.load(), releases + 2);
+        QCOMPARE(peer.presses.load(), 1);
+        QTest::mouseClick(left, Qt::LeftButton);
+        sendKey(50, true);
+        QTRY_COMPARE(peer.presses.load(), 2);
+        peer.drop = true;
+        QTRY_VERIFY(!left->isVisible());
+        QTest::mouseClick(right, Qt::LeftButton);
+        sendKey(50, false);
+        sendKey(38, true);
+        QTRY_COMPARE(probe.presses.load(), presses + 3);
+        QCOMPARE(probe.modifiers.load(), 0);
+        peer.drop = false;
+        QTRY_COMPARE(connect.first()->text(), "Reconnect");
+        connect.first()->click();
+        QTRY_VERIFY(left->isVisible());
+        connect.last()->click();
+        QTRY_COMPARE(probe.releases.load(), releases + 3);
+        QTRY_VERIFY(!right->isVisible());
+        QTest::mouseClick(left, Qt::LeftButton);
+        sendKey(38, true);
+        sendKey(38, false);
+        QTRY_COMPARE(peer.releases.load(), 2);
+        QCOMPARE(peer.presses.load(), 3);
+        auto frame = peer.frames.load();
+        QTRY_VERIFY(peer.frames.load() >= frame + 5);
+        QTRY_VERIFY(connect.last()->isEnabled());
+        connect.last()->click();
+        QTRY_VERIFY_WITH_TIMEOUT(right->isVisible(), 15000);
+        QTest::mouseClick(right, Qt::LeftButton);
+        sendKey(37, true);
+        QTRY_COMPARE(probe.presses.load(), presses + 4);
+        server.kill();
+        server.waitForFinished();
+        QTRY_VERIFY_WITH_TIMEOUT(!right->isVisible(), 20000);
+        QTest::mouseClick(left, Qt::LeftButton);
+        sendKey(37, true, true);
+        sendKey(37, false);
+        sendKey(56, true);
+        sendKey(56, false);
+        QTRY_COMPARE(peer.releases.load(), 3);
+        QCOMPARE(peer.presses.load(), 4);
+        QCOMPARE(peer.lastKey.load(), 0x30);
+    }
+
     void cleanupTestCase() {
+        if (server.state() == QProcess::NotRunning) return;
         server.terminate();
         if (!server.waitForFinished(3000)) {
             server.kill();
