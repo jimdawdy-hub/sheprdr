@@ -1,5 +1,7 @@
 # Sheprdr
 
+<img src="assets/icon/sheprdr-256.png" width="96" alt="Sheprdr icon: a shepherd's crook hooking a computer screen">
+
 Sheprdr puts RDP and Sunshine desktops in one Intel Mac workspace. Switch layouts, move a desktop to another monitor, and paste text into the focused guest. Cotal is optional and off by default.
 
 **[v0.1.0 for Intel Mac](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0)** requires macOS 14 or later. See the [changelog](CHANGELOG.md) and [Windows and Linux setup](#connect-to-a-windows-or-linux-desktop).
@@ -218,7 +220,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 ## Known issues and limits
 
 - This release targets Intel Macs. The earlier acceptance run covered macOS 14.8.7. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
-- A saved Sunshine identity may prompt for Keychain access. If the stream times out while the prompt is open, approve it in the foreground and reconnect.
+- macOS may ask for your Mac login password before Sheprdr reads a saved RDP password or Sunshine identity. **Allow** covers one read. **Always Allow** covers that entry for the installed build. Builds are ad-hoc signed, so macOS asks again after you install a new one. If a Sunshine stream times out while the prompt is open, approve it in the foreground and reconnect.
 - Sunshine clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
 - Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
 - The optional Thincast companion can miss the first keystroke after an xrdp desktop reconnects. Click inside the guest terminal first when using that companion. The native xrdp route passed the reconnect check. [Companion findings](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7254012154)
