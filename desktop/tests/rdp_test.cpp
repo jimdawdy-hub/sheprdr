@@ -108,6 +108,75 @@ private slots:
         QCOMPARE(titles.last()->text(), "Second");
     }
 
+    void localEscape() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile profile;
+        profile.host = "127.0.0.1";
+        profile.port = peer.serverPort();
+        profile.size = QSize(1280, 720);
+        profile.pin = peer.identity.pin();
+        Workspace window({profile}, store);
+        window.show();
+        window.activateWindow();
+        window.findChild<QPushButton *>("connection")->click();
+        auto screen = window.findChild<QWidget *>("screen");
+        QTRY_VERIFY(screen->isVisible());
+        QTest::mousePress(screen, Qt::LeftButton);
+        QVERIFY(screen->hasFocus());
+        sendKey(37, true);
+        sendKey(50, true);
+        QTRY_COMPARE(peer.presses.load(), 2);
+        QKeyEvent escape(QEvent::KeyPress, Qt::Key_Space, Qt::ControlModifier | Qt::ShiftModifier,
+                         65, 0, 0);
+        QApplication::sendEvent(screen, &escape);
+        QVERIFY(!screen->hasFocus());
+        QTRY_COMPARE(peer.releases.load(), 2);
+        QTRY_COMPARE(peer.buttonUps.load(), 1);
+        QTest::mouseRelease(screen, Qt::LeftButton);
+        sendKey(65, false);
+        sendKey(37, false);
+        sendKey(50, false);
+        sendKey(38, true);
+        sendKey(38, false);
+        auto keyboard = window.findChild<QLabel *>("keyboard");
+        QVERIFY(keyboard && keyboard->text().contains("Local"));
+        QTest::mouseClick(screen, Qt::LeftButton);
+        QVERIFY(keyboard->text().contains("Ctrl+Shift+Space"));
+        sendKey(56, true);
+        sendKey(56, false);
+        QTRY_COMPARE(peer.lastKey.load(), 0x30);
+        QCOMPARE(peer.presses.load(), 3);
+        QCOMPARE(peer.releases.load(), 3);
+        QCOMPARE(peer.buttonUps.load(), 2);
+    }
+
+    void leaveWindow() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = "127.0.0.1";
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        Workspace window({p}, store);
+        window.show();
+        window.activateWindow();
+        window.findChild<QPushButton *>("connection")->click();
+        auto screen = window.findChild<QWidget *>("screen");
+        QTRY_VERIFY(screen->isVisible());
+        QTest::mousePress(screen, Qt::LeftButton);
+        sendKey(64, true);
+        QTRY_COMPARE(peer.presses.load(), 1);
+        QWidget other;
+        other.show();
+        other.activateWindow();
+        QTRY_VERIFY(other.isActiveWindow());
+        QTRY_COMPARE(peer.releases.load(), 1);
+        QTRY_COMPARE(peer.buttonUps.load(), 1);
+        QVERIFY(window.findChild<QLabel *>("keyboard")->text().contains("Local"));
+    }
+
     void focusAfterDrop() {
         MemoryStore store;
         RdpPeer peer;

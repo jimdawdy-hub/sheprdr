@@ -1,5 +1,6 @@
 #include "tile.h"
 #include "session.h"
+#include "shortcuts.h"
 #include <QBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -10,7 +11,7 @@
 
 class Screen final : public QWidget {
 public:
-    explicit Screen(Session *&session) : session(session) {
+    Screen(Tile *tile, Session *&session) : QWidget(tile), tile(tile), session(session) {
         setObjectName("screen");
         setFocusPolicy(Qt::ClickFocus);
         setMouseTracking(true);
@@ -56,10 +57,14 @@ private:
 
     void focusInEvent(QFocusEvent *) override {
         syncLocks = true;
+        emit tile->routingChanged(true, false);
+        if (capture) capture->select(window()->windowHandle());
         update();
     }
     void focusOutEvent(QFocusEvent *) override {
         releaseAll();
+        if (capture) capture->select(nullptr);
+        emit tile->routingChanged(false, false);
         update();
     }
 
@@ -72,8 +77,13 @@ private:
         }
         if (hasFocus() && (type == QEvent::KeyPress || type == QEvent::KeyRelease)) {
             auto key = static_cast<QKeyEvent *>(event);
-            int code = physicalKey(key->nativeScanCode());
             bool down = type == QEvent::KeyPress;
+            if (down && key->key() == Qt::Key_Space &&
+                key->modifiers().testFlags(Qt::ControlModifier | Qt::ShiftModifier)) {
+                tile->setFocus();
+                return true;
+            }
+            int code = physicalKey(key->nativeScanCode());
             if (!code || (key->isAutoRepeat() && (!down || !keys.contains(code)))) return true;
             if (down) keys.insert(code);
             else if (!keys.remove(code)) return true;
@@ -128,7 +138,11 @@ private:
             session->send({Input::Wheel, 0, false, false, last, event->angleDelta()});
     }
 
+    Tile *tile;
     Session *&session;
+    std::unique_ptr<ShortcutCapture> capture = createCapture([this](bool active) {
+        if (hasFocus()) emit tile->routingChanged(true, active);
+    });
     QImage image;
     qint64 painted = 0;
     QSet<int> keys, buttons;
@@ -183,7 +197,7 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     body->addWidget(accept, 0, Qt::AlignCenter);
     body->addStretch();
     layout->addWidget(notice, 1);
-    screen = new Screen(session);
+    screen = new Screen(this, session);
     screen->hide();
     layout->addWidget(screen, 1);
 

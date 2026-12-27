@@ -93,6 +93,9 @@ private slots:
         config.close();
         auto env = QProcessEnvironment::systemEnvironment();
         env.insert("DISPLAY", ":72");
+        env.remove("WAYLAND_DISPLAY");
+        env.insert("QT_QPA_PLATFORM", "xcb");
+        env.insert("XDG_SESSION_TYPE", "x11");
         server.setProcessEnvironment(env);
         server.setStandardOutputFile(QProcess::nullDevice());
         server.setStandardErrorFile(QProcess::nullDevice());
@@ -236,6 +239,32 @@ private slots:
         accept.first()->click();
         QTRY_VERIFY(left->isVisible());
         QVERIFY(right->hasFocus());
+        if (QGuiApplication::platformName() == "wayland") {
+            auto keyboard = window.findChild<QLabel *>("keyboard");
+            QTRY_VERIFY(keyboard->text().contains("Shortcuts remote"));
+            auto before = probe.releases.load();
+            QCOMPARE(shortcut({"key", "Super_L"}), 0);
+            QTRY_COMPARE(probe.releases.load(), before + 1);
+            QCOMPARE(probe.lastKey.load(), 0x805b);
+            QCOMPARE(shortcut({"keydown", "Alt_L", "key", "Tab"}), 0);
+            QTRY_COMPARE(probe.releases.load(), before + 2);
+            QCOMPARE(probe.lastKey.load(), 0x8009);
+            QCOMPARE(probe.modifiers.load(), 4);
+            QCOMPARE(shortcut({"keyup", "Alt_L"}), 0);
+            QTRY_COMPARE(probe.releases.load(), before + 3);
+            QCOMPARE(peer.presses.load(), 0);
+            for (int i = 0; i < 8; ++i) {
+                QTest::mouseClick(left, Qt::LeftButton);
+                QTest::mouseClick(right, Qt::LeftButton);
+            }
+            QTRY_VERIFY(keyboard->text().contains("Shortcuts remote"));
+            QCOMPARE(shortcut({"key", "ctrl+shift+space"}), 0);
+            QTRY_VERIFY(!right->hasFocus());
+            QTRY_COMPARE(probe.releases.load(), before + 5);
+            QCOMPARE(probe.modifiers.load(), 0);
+            QTest::mouseClick(right, Qt::LeftButton);
+            QTRY_VERIFY(keyboard->text().contains("Shortcuts remote"));
+        }
         auto presses = probe.presses.load(), releases = probe.releases.load();
         sendKey(37, true);
         QTRY_COMPARE(probe.presses.load(), presses + 1);

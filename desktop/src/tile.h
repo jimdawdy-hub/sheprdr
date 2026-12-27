@@ -15,6 +15,8 @@ public:
     Tile(Profile profile, CredentialStore &store);
     ~Tile() override;
     quint64 presentedFrames() const;
+signals:
+    void routingChanged(bool selected, bool shortcuts);
 private:
     void toggle(bool replacePassword = false);
     void showStatus(QString text);

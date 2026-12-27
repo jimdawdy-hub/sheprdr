@@ -29,6 +29,7 @@ static BOOL keyboard(rdpInput *input, UINT16 flags, UINT8 code) {
 static BOOL mouse(rdpInput *input, UINT16 flags, UINT16 x, UINT16 y) {
     auto &server = owner(input);
     if (flags & PTR_FLAGS_HWHEEL) server.wheel = flags & WheelRotationMask;
+    if ((flags & PTR_FLAGS_BUTTON1) && !(flags & PTR_FLAGS_DOWN)) ++server.buttonUps;
     if ((flags & PTR_FLAGS_BUTTON1) && (flags & PTR_FLAGS_DOWN)) {
         server.x = x;
         server.y = y;
