@@ -1,0 +1,36 @@
+name: Mac
+on:
+  pull_request:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Apple Silicon, runner: macos-15 }
+          - { name: Intel, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cliphub/go.mod
+          cache-dependency-path: cliphub/go.sum
+      - run: brew install opus libusb json-c openssl@3
+      - run: make native-deps
+      - run: make test-native
+      - run: make package-mac
+      - run: ditto -c -k --keepParent app/.build/Sheprdr.app "Sheprdr-macOS-$(uname -m).zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sheprdr-${{ matrix.name }}
+          path: Sheprdr-macOS-*.zip

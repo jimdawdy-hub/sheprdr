@@ -1,5 +1,6 @@
 """Integration checks on the actual staged app, including helper launch without a stream."""
 from pathlib import Path
+import platform
 import plistlib
 import re
 import subprocess
@@ -16,7 +17,7 @@ class ReleaseBundleTests(unittest.TestCase):
     def test_swift_product_linked_after_the_native_archives(self):
         # Re-signing the bundle updates its timestamp even when SwiftPM reused a stale executable.
         for name in ("rdp", "moonlight"):
-            archive = sdk / f"Sheprdr-{name}.xcframework/macos-x86_64/libsheprdr_{name}_xc.a"
+            archive = sdk / f"Sheprdr-{name}.xcframework/macos-{platform.machine()}/libsheprdr_{name}_xc.a"
             self.assertGreaterEqual(product.stat().st_mtime_ns, archive.stat().st_mtime_ns,
                                     f"SwiftPM did not relink {product.name} with {archive.name}")
 

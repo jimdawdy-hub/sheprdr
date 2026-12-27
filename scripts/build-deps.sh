@@ -42,7 +42,7 @@ openssl_root=${OPENSSL_ROOT_DIR:-}
 c_flags=${CFLAGS:-}
 cxx_flags=${CXXFLAGS:-}
 if [[ $(uname -s) == Darwin ]]; then
-    platform_flags+=(-DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0)
+    platform_flags+=("-DCMAKE_OSX_ARCHITECTURES=$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0)
     # Use WinPR's built-in NLA support on Macs without Homebrew's legacy provider.
     platform_flags+=(-DWITH_INTERNAL_MD4=ON -DWITH_INTERNAL_RC4=ON)
     # FreeRDP uses the system VideoToolbox decoder on the Mac.
