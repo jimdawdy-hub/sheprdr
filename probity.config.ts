@@ -5,6 +5,7 @@ export default defineConfig({
     {
       files: [
         'app/Sheprdr/**/*.swift',
+        'desktop/**/*.{c,cc,cpp,h,hpp}',
         'bridges/*/**/*.{c,cc,cpp,h,hpp,m,mm}',
         'cliphub/**/*.{go,c,h,m}',
         '!app/Sheprdr/Shell/Layout/**',

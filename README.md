@@ -6,6 +6,8 @@ Sheprdr puts RDP and Sunshine desktops in one Intel Mac workspace. Switch layout
 
 **Upgrading from v.0.0.2** — Keep your existing profile. All four clipboard modes still work, including disabled sharing. Check **Settings → Clipboard** before connecting. In Shared mode, connected RDP desktops can now receive new copies without SSH. New workspaces use Focused mode. Enable Cotal under **Settings → Integrations** to restore the agent roster.
 
+A separate [Linux prototype](desktop/README.md) puts one RDP desktop and one Sunshine desktop side by side in a Qt 6 window.
+
 ## Install on the Mac
 
 Download `Sheprdr-v0.1.0-macOS-x86_64.zip` and `SHA256SUMS` from the [release page](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0). In the download directory, compare the ZIP checksum with the published value, extract the app and verify the bundle.
@@ -233,6 +235,8 @@ Set `SHEPRDR_FRAME_STATS=1` before launching from a terminal to emit opt-in JSON
 The optional companion can select existing Thincast and Moonlight windows. Run `make companion-trial`, grant the needed macOS Accessibility access, then use `app/.build/companion/SheprdrCompanion --list-windows` to set each `window_title` in the configuration. [Companion acceptance](https://github.com/jimdawdy-hub/sheprdr/pull/2#issuecomment-7259689679)
 
 ## License
+
+The new Linux client in `desktop/` uses [GPLv3](desktop/LICENSE).
 
 Sheprdr's original source is available under the [MIT License](LICENSE). Third-party dependencies and generated Wayland protocol files retain their own licenses and notices. The Mac bundle ships the application and dependency notices in `Contents/Resources/Licenses`, including the [GPLv3 license for the pinned Moonlight common library](https://github.com/moonlight-stream/moonlight-common-c/blob/f900dd4767759c7b9d0e93bcea666b55c69ea62f/LICENSE.txt).
 

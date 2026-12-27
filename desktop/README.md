@@ -1,0 +1,159 @@
+# Sheprdr for Linux
+
+This Qt 6 client is a prototype. Files in this directory use GPL-3.0-only.
+The existing Sheprdr bridges and Mac app retain their original licenses.
+
+## Build and run
+
+Build from the repository root. Use CMake 3.22+, a C++20 compiler,
+[Qt 6.5+](https://doc.qt.io/qt-6/qnativeinterface-qwaylandapplication.html)
+with Widgets, Network, Test and the Wayland plugin, libsecret, pkg-config,
+OpenSSL 3, Opus, FFmpeg with libavcodec, libavutil and libswscale, and the
+native bridge build dependencies. The Wayland adapter needs wayland-client,
+wayland-protocols, wayland-scanner and matching Qt GUI private headers to get
+the window surface. Rebuild after upgrading Qt.
+
+`make native-deps` builds the pinned FreeRDP 3.33.1 and Moonlight libraries.
+CMake downloads the hash-checked toml++ 3.4.0 header on first configure.
+
+```sh
+make native-deps
+cmake -S desktop -B desktop/build -DCMAKE_BUILD_TYPE=Release
+cmake --build desktop/build --parallel 4
+ctest --test-dir desktop/build --output-on-failure
+QT_QPA_PLATFORM=wayland desktop/build/sheprdr config.toml
+```
+
+On X11, omit `QT_QPA_PLATFORM=wayland`. Keep `sheprdr-moonlight-helper`
+beside `sheprdr`. Pass a path to your existing workspace or start with the
+following `config.toml` and replace the example hosts and username.
+
+```toml
+[[tiles]]
+id = "lab"
+label = "Lab"
+kind = "rdp"
+host = "lab.example"
+username = "alex"
+port = 3389
+width = 1280
+height = 720
+
+[[tiles]]
+id = "studio"
+label = "Studio"
+kind = "moonlight"
+host = "studio.example"
+app = "Desktop"
+codec = "h264"
+width = 1280
+height = 720
+fps = 30
+```
+
+## Use the two desktops
+
+Use the existing workspace format. Sheprdr shows the first RDP and first
+Moonlight tile in file order. It ignores unrelated sections. Connect each
+tile separately. Click its picture to direct keyboard and pointer input to
+it. The green outline shows which tile has focus.
+
+**Ctrl+Alt+Shift+Z returns control to the local computer.** On a non-Latin
+layout, use the physical position of Z on a US keyboard. Ctrl+Shift+Space
+goes to the selected desktop. Adding Super to the release shortcut sends
+the whole combination to the desktop when shortcut forwarding is active.
+You can also click outside the picture. Changing focus releases held keys
+and buttons.
+If the network has already failed, the client can only clear its local
+state. Click Reconnect to create a fresh session.
+
+On native Wayland, Sheprdr asks the compositor to forward shortcuts such as
+Super and Alt+Tab to the focused tile through
+`zwp_keyboard_shortcuts_inhibit_manager_v1`. The footer shows **Shortcuts
+remote** when the compositor confirms. Compositor policy can reserve keys.
+On X11 or if the protocol is unavailable, system shortcuts stay local.
+
+Click Connect, compare the SHA-256 fingerprint with the server and approve
+it only if it matches. You can set `certificate_sha256` in the RDP profile.
+The client asks for a password if the profile names a `username`. Omit it
+for servers with their own login screen. Click New password to replace a
+saved login. Each saved RDP password belongs to one host, port, certificate
+and username. Enter the password again after changing the certificate or
+upgrading from an earlier prototype that saved passwords without a fingerprint.
+The client uses libsecret to save passwords, approvals and
+Sunshine pairing keys in the system keyring. Leave secrets out of the
+workspace file. Tests use an in-memory store and disposable loopback peers.
+
+For a Moonlight tile, use `kind = "moonlight"`, `codec = "h264"` and the
+Sunshine app name, width, height and fps. Like the Mac app, Sheprdr uses
+Sunshine's default discovery port. The `port`, `username` and
+`certificate_sha256` fields apply only to RDP. Enter the displayed PIN on the
+Sunshine host and check the fingerprint before approving. The client resumes
+that app if it is already running and refuses to interrupt a different app.
+If Sunshine forgets the client, click Pair again and repeat the PIN check.
+This still requires the same server identity and certificate.
+Sunshine uses the existing isolated Moonlight helper. The desktop decoder
+uses FFmpeg directly and paints a Qt image per tile. No code was copied from
+Moonlight Qt. The SDL window dependency was checked at version 6.2.0,
+commit `de2467e433821664cdd2224aad8c89a625be1ad9`.
+
+The tile header identifies the decoder that produced the picture. For H.264,
+Sheprdr tries NVIDIA NVDEC and VA-API on accessible render devices. It falls
+back to software if initialization, decoding or transfer to system memory
+fails. Reconnecting tries hardware again. RDP uses the pinned FreeRDP
+software graphics pipeline.
+
+A changed certificate blocks connection. After independently verifying a
+planned certificate replacement, remove only the old approval in the
+keyring. Look for the Sheprdr item whose account is `rdp/guest.example/3389`
+or `sunshine/studio.example/47989`. Update any RDP fingerprint in the
+workspace too. The next connection requires approval or pairing again.
+
+## Tests and measurements
+
+The desktop tests need the OpenSSL and FFmpeg commands, including libx264
+encoding. To check the decoder separately with a synthetic red frame, run
+
+```sh
+ffmpeg -v error -f lavfi -i color=red:s=1280x720 -frames:v 1 -c:v libx264 \
+  -tune zerolatency -f h264 -y desktop/build/red.h264
+desktop/build/decoder_smoke desktop/build/red.h264
+```
+
+When the first picture is hardware decoded, the test forces a transfer error
+on the second picture and requires software output for the next two pictures.
+Append `'NVIDIA NVDEC'` to require an actual NVIDIA frame on the first pass.
+
+The optional integration test uses a separate Sunshine process, two virtual
+displays, a private network namespace with only loopback, a temporary home
+and an in-memory credential store. It requires an Arch-style filesystem,
+Bubblewrap, Xvfb, xdpyinfo, iproute2, Sunshine with X11 and software encoding,
+and unprivileged user namespaces. From the repository root run
+`desktop/tests/isolated.sh`. The test checks Moonlight input at the bridge
+boundary. It has no access to the system input devices.
+
+Run `desktop/tests/wayland.sh kwin` for a nested KDE test. This also needs
+KWin, dbus-run-session, dbus-uuidgen, xwininfo and xdotool. The input driver
+sends keys to the private Xvfb hosting KWin. Sheprdr runs as a native Wayland
+client inside it. The test checks the keys received by FreeRDP and the
+Moonlight bridge, repeated switches, and the local release shortcut.
+
+For a Hyprland test, use a disposable virtual machine with only loopback,
+a virtual display and a virtual keyboard. The tests also support a guest
+fixture with a `/run/sheprdr-test` marker, no `/dev/uinput`, and a
+`/run/sheprdr-test-keyboard` driver that sends the test's xdotool-style
+key sequences through the hypervisor. Bind Alt+Tab in the guest to
+`touch /tmp/keyboard-local`. Run `wayland_test` under Hyprland. It checks
+that the binding fires only after keyboard release. With a private Xvfb
+on `:72` running `pattern`, run `live_test bothTiles` there as a native
+Wayland client as well. The VM and hypervisor driver are external test
+fixtures. Never point these tests at an existing desktop session.
+
+Run `desktop/tests/isolated.sh desktop/build measure` on Xvfb or
+`desktop/tests/wayland.sh kwin desktop/build measure` under KWin to measure
+RDP only, both tiles, then Sunshine only. Each stage warms up for two seconds and
+samples five times for five seconds. The client counts new frames painted
+in each Qt widget. CPU includes the Qt test process and its Moonlight helper.
+One busy logical CPU counts as 100%. The servers, virtual displays and
+compositor run in separate processes and are excluded. Both sources target 1280×720
+at 30 fps. RDP changes a 64×64 patch. Sunshine streams a moving rectangle.

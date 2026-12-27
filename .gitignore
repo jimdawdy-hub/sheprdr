@@ -15,6 +15,7 @@ vendor/src/
 vendor/build/
 vendor/xcframeworks/
 bridges/*/build/
+/desktop/build/
 CMakeUserPresets.json
 *.o
 *.a

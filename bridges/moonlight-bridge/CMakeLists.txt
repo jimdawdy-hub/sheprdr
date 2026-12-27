@@ -4,10 +4,17 @@ project(sheprdr_moonlight_bridge LANGUAGES C)
 find_package(OpenSSL 3...<4 REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(OPUS REQUIRED opus)
-find_file(OPUS_STATIC_LIBRARY NAMES libopus.a HINTS "${OPUS_LIBDIR}" NO_DEFAULT_PATH REQUIRED)
+pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Distributions such as Arch ship only the shared Opus library.
+    set(OPUS_LINK PkgConfig::OPUS m)
+else()
+    find_file(OPUS_STATIC_LIBRARY NAMES libopus.a HINTS "${OPUS_LIBDIR}" NO_DEFAULT_PATH REQUIRED)
+    set(OPUS_LINK "${OPUS_STATIC_LIBRARY}")
+endif()
 find_file(OPUS_LICENSE NAMES COPYING LICENSE copyright
     HINTS "${OPUS_PREFIX}" "${OPUS_PREFIX}/share/doc/opus" "${OPUS_PREFIX}/share/doc/libopus-dev"
+          "${OPUS_PREFIX}/share/licenses/opus"
     NO_DEFAULT_PATH REQUIRED)
 include(CTest)
 include(GNUInstallDirs)
@@ -26,7 +33,7 @@ add_library(moonlight_transport INTERFACE)
 target_include_directories(moonlight_transport INTERFACE include "${MOONLIGHT_SOURCE}/src" ${OPUS_INCLUDE_DIRS})
 target_compile_features(moonlight_transport INTERFACE c_std_11)
 target_link_libraries(moonlight_transport INTERFACE
-    "${MOONLIGHT_LIBRARY}" "${MOONLIGHT_ENET}" "${OPUS_STATIC_LIBRARY}" OpenSSL::Crypto Threads::Threads)
+    "${MOONLIGHT_LIBRARY}" "${MOONLIGHT_ENET}" ${OPUS_LINK} OpenSSL::Crypto Threads::Threads)
 if(SHEPRDR_OPENSSL_HEADERS AND IS_DIRECTORY "${SHEPRDR_OPENSSL_HEADERS}/openssl")
     target_include_directories(sheprdr_moonlight BEFORE PRIVATE "${SHEPRDR_OPENSSL_HEADERS}")
     target_include_directories(moonlight_transport BEFORE INTERFACE "${SHEPRDR_OPENSSL_HEADERS}")

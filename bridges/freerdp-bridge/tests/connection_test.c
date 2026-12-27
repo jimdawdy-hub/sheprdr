@@ -91,6 +91,10 @@ static void test_security_offer_matches_discovery(void) {
     assert(freerdp_settings_get_bool(context->settings, FreeRDP_NlaSecurity));
     assert(!freerdp_settings_get_bool(context->settings, FreeRDP_RdpSecurity));
     assert(!freerdp_settings_get_bool(context->settings, FreeRDP_ExtSecurity));
+    // The Linux tile always asks before first use, even for a trusted CA.
+    assert(configure_tile(context->instance, &options));
+    assert(freerdp_settings_get_bool(context->settings, FreeRDP_ExternalCertificateManagement));
+    assert(!freerdp_settings_get_bool(context->settings, FreeRDP_RedirectClipboard));
 }
 
 static void test_account_forms(void) {

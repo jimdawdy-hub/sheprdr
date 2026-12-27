@@ -1,0 +1,34 @@
+#pragma once
+#include "profile.h"
+#include "credentials.h"
+#include <QWidget>
+
+class Session;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class Screen;
+
+class Tile final : public QWidget {
+    Q_OBJECT
+public:
+    Tile(Profile profile, CredentialStore &store);
+    ~Tile() override;
+    quint64 presentedFrames() const;
+signals:
+    void routingChanged(bool selected, bool shortcuts);
+private:
+    void toggle(bool replacePassword = false);
+    void showStatus(QString text);
+    const Profile profile;
+    CredentialStore &store;
+    Session *session = nullptr;
+    Screen *screen;
+    QLabel *message;
+    QLabel *state;
+    QLineEdit *secret;
+    QPushButton *action;
+    QPushButton *accept;
+    QPushButton *newPassword;
+    QWidget *notice;
+};
