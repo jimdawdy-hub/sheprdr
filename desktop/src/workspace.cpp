@@ -3,6 +3,7 @@
 
 Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
     setWindowTitle("Sheprdr");
+    setFocusPolicy(Qt::ClickFocus);
     resize(1360, 540);
     auto layout = new QHBoxLayout(this);
     bool haveRdp = false, haveStream = false;

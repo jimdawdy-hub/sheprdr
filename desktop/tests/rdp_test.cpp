@@ -5,6 +5,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTest>
+#include <QSignalSpy>
 
 class RdpTest : public QObject {
     Q_OBJECT
@@ -105,6 +106,74 @@ private slots:
         auto titles = window.findChildren<QLabel *>("title");
         QCOMPARE(titles.size(), 2);
         QCOMPARE(titles.last()->text(), "Second");
+    }
+
+    void focusAfterDrop() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile first, second;
+        first.host = "127.0.0.1";
+        first.port = peer.serverPort();
+        first.size = QSize(800, 600);
+        first.username = "alex";
+        first.label = "Lab";
+        second.label = "Studio";
+        second.app = "Desktop";
+        Workspace window({first, second}, store);
+        window.show();
+        window.activateWindow();
+        auto buttons = window.findChildren<QPushButton *>("connection");
+        auto accept = window.findChild<QPushButton *>("accept");
+        auto field = window.findChild<QLineEdit *>();
+        auto screen = window.findChild<QWidget *>("screen");
+        auto click = [&](QWidget *target) {
+            QTest::mouseClick(window.windowHandle(), Qt::LeftButton, {},
+                              target->mapTo(&window, target->rect().center()));
+        };
+        QTRY_VERIFY(window.isActiveWindow());
+        click(buttons.first());
+        QTRY_VERIFY(accept->isVisible());
+        click(accept);
+        QTRY_VERIFY(field->isVisible());
+        QVERIFY(field->hasFocus());
+        field->setText(QUuid::createUuid().toString());
+        click(accept);
+        QTRY_VERIFY(screen->isVisible());
+        auto titles = window.findChildren<QLabel *>("title");
+        auto notice = window.findChildren<QLabel *>("message").last();
+        for (auto label : {titles.first(), titles.last(), notice}) {
+            click(screen);
+            QVERIFY(screen->hasFocus());
+            click(label);
+            QVERIFY(!screen->hasFocus());
+            sendKey(38, true);
+            sendKey(38, false);
+        }
+        for (auto position : {QPoint(1, 1), screen->mapTo(&window, QPoint(2, 2))}) {
+            click(screen);
+            QVERIFY(screen->hasFocus());
+            QTest::mouseClick(window.windowHandle(), Qt::LeftButton, {}, position);
+            QVERIFY(!screen->hasFocus());
+        }
+        click(screen);
+        sendKey(56, true);
+        QTRY_COMPARE(peer.lastKey.load(), 0x30);
+        QCOMPARE(peer.presses.load(), 1);
+        peer.drop = true;
+        QTRY_VERIFY(!screen->isVisible());
+        QVERIFY(!buttons.last()->hasFocus());
+        QSignalSpy other(buttons.last(), &QPushButton::clicked);
+        QTest::keyClick(window.windowHandle(), Qt::Key_Space);
+        QCOMPARE(other.count(), 0);
+        peer.drop = false;
+        QTRY_VERIFY(buttons.first()->isEnabled());
+        click(buttons.first());
+        QTRY_VERIFY(screen->isVisible());
+        buttons.first()->setFocus();
+        QTest::keyClick(window.windowHandle(), Qt::Key_Space);
+        QTRY_VERIFY(!screen->isVisible());
+        QTest::keyClick(window.windowHandle(), Qt::Key_Space);
+        QCOMPARE(other.count(), 0);
     }
 
     void liveTile() {

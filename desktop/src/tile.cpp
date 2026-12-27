@@ -112,7 +112,10 @@ private:
         case Qt::RightButton: code = 3; break;
         default: return;
         }
-        if (!locate(event->position().toPoint())) return;
+        if (!locate(event->position().toPoint())) {
+            if (down) parentWidget()->setFocus(Qt::MouseFocusReason);
+            return;
+        }
         if (down) {
             setFocus(Qt::MouseFocusReason);
             buttons.insert(code);
@@ -135,6 +138,7 @@ private:
 
 Tile::Tile(Profile p, CredentialStore &credentials)
     : profile(std::move(p)), store(credentials) {
+    setFocusPolicy(Qt::ClickFocus);
     auto layout = new QVBoxLayout(this);
     auto header = new QHBoxLayout;
     auto title = new QLabel(profile.label);
@@ -218,6 +222,9 @@ Tile::~Tile() {
 }
 
 void Tile::showStatus(QString text) {
+    // Qt otherwise tabs to a neighbouring connection button when a focused
+    // widget disappears. Never take focus from another active desktop.
+    if (isAncestorOf(window()->focusWidget())) setFocus();
     screen->hide();
     secret->clear();
     secret->hide();
@@ -229,9 +236,9 @@ void Tile::showStatus(QString text) {
 void Tile::toggle(bool replacePassword) {
     if (session) {
         screen->releaseAll();
+        showStatus("Disconnecting…");
         action->setEnabled(false);
         session->cancel();
-        showStatus("Disconnecting…");
         return;
     }
     showStatus("Connecting…");
@@ -244,7 +251,7 @@ void Tile::toggle(bool replacePassword) {
         secret->setVisible(password);
         accept->setText(label);
         accept->show();
-        if (password && action->hasFocus()) secret->setFocus();
+        if (password && window()->focusWidget() == this) secret->setFocus();
     });
     connect(session, &Session::status, this, &Tile::showStatus);
     connect(session, &QThread::finished, this, [this] {
