@@ -130,8 +130,8 @@ private slots:
         QTRY_COMPARE(peer.releases.load(), 2);
         QCOMPARE(peer.keyUps[0x2f].load(), 1);
         peer.holdAck = true;
-        QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier);
-        QTRY_COMPARE(peer.offers.load(), 3);
+        QTest::keyClick(screen, Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(peer.offers.load(), 3, 1000);
         // A new copy made before the response cannot take the old paste's place.
         QApplication::clipboard()->setText(QUuid::createUuid().toString());
         peer.holdAck = false;
@@ -139,12 +139,16 @@ private slots:
         QCOMPARE(peer.releases.load(), 2);
         peer.holdAck = true;
         auto offers = peer.offers.load();
-        QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier);
+        QTest::keyClick(screen, Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
         QTRY_VERIFY(peer.offers.load() > offers || !button->isEnabled());
         tile.setFocus();
         peer.holdAck = false;
         QTest::qWait(180);
         QCOMPARE(peer.releases.load(), 2);
+        screen->setFocus();
+        QTest::keyClick(screen, Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_COMPARE(peer.releases.load(), 5);
+        QCOMPARE(peer.keyUps[0x2a].load(), 1);
     }
 
     void images() {

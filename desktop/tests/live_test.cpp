@@ -344,7 +344,7 @@ private slots:
             QTRY_VERIFY(buttons.last()->isEnabled());
             QTest::qWait(150);
             QVERIFY(owner.processId() > 0 && ::kill(owner.processId(), SIGSTOP) == 0);
-            QTest::keyClick(right, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier);
+            QTest::keyClick(right, Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
             QTRY_VERIFY(!buttons.last()->isEnabled());
             QTest::mouseClick(left, Qt::LeftButton);
             QVERIFY(owner.processId() > 0 && ::kill(owner.processId(), SIGCONT) == 0);

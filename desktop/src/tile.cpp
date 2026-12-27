@@ -81,12 +81,11 @@ private:
             bool down = type == QEvent::KeyPress;
             int code = physicalKey(key->nativeScanCode());
             auto mods = key->modifiers();
-            if (key->key() == Qt::Key_V &&
-                (mods == (Qt::ControlModifier | Qt::AltModifier) ||
-                 mods == (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier))) {
+            if ((key->key() == Qt::Key_V || key->key() == Qt::Key_P) &&
+                mods == (Qt::ControlModifier | Qt::AltModifier)) {
                 if (down && !key->isAutoRepeat()) {
                     releaseAll();
-                    tile->paste(mods.testFlag(Qt::ShiftModifier));
+                    tile->paste(key->key() == Qt::Key_P);
                 }
                 return true;
             }
@@ -187,7 +186,7 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     copy = new QPushButton("Clipboard");
     copy->setObjectName("clipboard");
     copy->setFocusPolicy(Qt::NoFocus);
-    copy->setToolTip("Send clipboard without pasting. Ctrl+Alt+V to paste, add Shift for terminals.");
+    copy->setToolTip("Send clipboard without pasting. Ctrl+Alt+V to paste, Ctrl+Alt+P for terminals.");
     copy->setEnabled(false);
     copy->setVisible(profile.clipboardMode != "none");
     header->addWidget(copy);

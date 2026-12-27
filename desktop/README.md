@@ -119,8 +119,13 @@ workspace too. The next connection requires approval or pairing again.
 ## Copy and paste
 
 Click the guest picture. Press **Ctrl+Alt+V** to paste the local clipboard.
-Add **Shift** for a terminal that expects Ctrl+Shift+V. You can copy before
-selecting the tile. **Ctrl+V** still reaches the guest as a normal keystroke.
+Use **Ctrl+Alt+P** for a terminal that expects Ctrl+Shift+V. You can copy
+before selecting the tile. **Ctrl+V** still reaches the guest as a normal keystroke.
+
+When accessing Linux through Moonlight, avoid Ctrl+Alt+Shift+V. The outer
+Moonlight client can type its own computer’s clipboard before Sheprdr sees
+the keys. Click outside the picture to release input if Moonlight intercepts
+the release shortcut.
 
 The **Clipboard** button sends the current copy to that tile without typing.
 **Copied** means the RDP server requested the data or the Sunshine helper
