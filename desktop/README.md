@@ -54,3 +54,11 @@ Bubblewrap, Xvfb, xdpyinfo, iproute2, Sunshine with X11 and software encoding,
 and unprivileged user namespaces. From the repository root run
 `desktop/tests/isolated.sh`. The test checks Moonlight input at the bridge
 boundary. It has no access to the system input devices.
+
+Run `desktop/tests/isolated.sh desktop/build measure` to measure RDP only,
+both tiles, then Sunshine only. Each stage warms up for two seconds and
+samples five times for five seconds. The client counts new frames painted
+in each Qt widget. CPU includes the Qt test process and its Moonlight helper.
+One busy logical CPU counts as 100%. The two servers and both virtual displays
+run in separate processes and are excluded. Both sources target 1280×720
+at 30 fps. RDP changes a 64×64 patch. Sunshine streams a moving rectangle.

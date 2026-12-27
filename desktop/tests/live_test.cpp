@@ -13,6 +13,22 @@ extern "C" {
 #include <QRegularExpression>
 #include <QTcpSocket>
 #include <QTest>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QTimer>
+#include <time.h>
+
+static qint64 cpuTime(clockid_t clock) {
+    timespec value{};
+    if (clock_gettime(clock, &value)) qFatal("Cannot measure process CPU time");
+    return value.tv_sec * 1000000000LL + value.tv_nsec;
+}
+
+static void settle(int ms) {
+    QEventLoop loop;
+    QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+    loop.exec();
+}
 
 class LiveTest : public QObject {
     Q_OBJECT
@@ -23,6 +39,42 @@ class LiveTest : public QObject {
         QTcpSocket socket;
         socket.connectToHost(QHostAddress::LocalHost, stream.port);
         return socket.waitForConnected(100);
+    }
+
+    void sample(Workspace &window, bool rdp, bool sunshine) {
+        const auto tiles = window.findChildren<Tile *>();
+        QCOMPARE(tiles.size(), 2);
+        auto left = tiles.first(), right = tiles.last();
+        clockid_t helper{};
+        if (sunshine) {
+            // The isolated PID namespace contains only this test and its dependencies.
+            for (const auto &dir : QDir("/proc").entryInfoList(QDir::Dirs)) {
+                auto exe = QFileInfo(dir.filePath() + "/exe").symLinkTarget();
+                if (exe.endsWith("/sheprdr-moonlight-helper")) {
+                    QCOMPARE(clock_getcpuclockid(dir.fileName().toInt(), &helper), 0);
+                    break;
+                }
+            }
+            QVERIFY(helper != 0);
+        }
+        const auto clientCpu = [&] {
+            return cpuTime(CLOCK_PROCESS_CPUTIME_ID) + (sunshine ? cpuTime(helper) : 0);
+        };
+        settle(2000);
+        for (int i = 0; i < 5; ++i) {
+            auto l = left->presentedFrames(), r = right->presentedFrames();
+            auto cpu = clientCpu();
+            QElapsedTimer clock;
+            clock.start();
+            settle(5000);
+            auto ns = clock.nsecsElapsed();
+            auto percent = (clientCpu() - cpu) * 100.0 / ns;
+            const double a = (left->presentedFrames() - l) * 1e9 / ns;
+            const double b = (right->presentedFrames() - r) * 1e9 / ns;
+            qInfo("[bench] RDP %.2f fps, Sunshine %.2f fps, CPU %.2f%%", a, b, percent);
+            QCOMPARE(a > 0, rdp);
+            QCOMPARE(b > 0, sunshine);
+        }
     }
 
 private slots:
@@ -247,6 +299,45 @@ private slots:
         QTRY_COMPARE(peer.releases.load(), 3);
         QCOMPARE(peer.presses.load(), 4);
         QCOMPARE(peer.lastKey.load(), 0x30);
+    }
+
+    void measure() {
+        // Keep server work out of this process's CPU time.
+        QProcess source;
+        source.start("/client/rdp_source");
+        QVERIFY(source.waitForReadyRead(5000));
+        auto endpoint = source.readLine().trimmed().split(' ');
+        QCOMPARE(endpoint.size(), 2);
+        Profile rdp;
+        rdp.label = "Lab";
+        rdp.host = "127.0.0.1";
+        rdp.port = endpoint.first().toUShort();
+        rdp.pin = endpoint.last();
+        rdp.size = stream.size;
+        MemoryStore store;
+        Workspace window({rdp, stream}, store);
+        window.show();
+        window.activateWindow();
+        auto screens = window.findChildren<QWidget *>("screen");
+        auto connect = window.findChildren<QPushButton *>("connection");
+        auto accept = window.findChildren<QPushButton *>("accept").last();
+        auto message = window.findChildren<QLabel *>("message").last();
+        connect.first()->click();
+        QTRY_VERIFY(screens.first()->isVisible());
+        sample(window, true, false);
+        connect.last()->click();
+        QRegularExpression pin(R"(PIN (\d{4}))");
+        QTRY_VERIFY(pin.match(message->text()).hasMatch());
+        server.write(pin.match(message->text()).captured(1).toLatin1() + "\n");
+        QTRY_VERIFY(accept->isVisible());
+        accept->click();
+        QTRY_VERIFY_WITH_TIMEOUT(screens.last()->isVisible(), 15000);
+        sample(window, true, true);
+        connect.first()->click();
+        QTRY_VERIFY(connect.first()->isEnabled());
+        source.terminate();
+        QVERIFY(source.waitForFinished(5000));
+        sample(window, false, true);
     }
 
     void cleanupTestCase() {

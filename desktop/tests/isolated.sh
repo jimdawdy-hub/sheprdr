@@ -32,5 +32,6 @@ exec bwrap --unshare-all --die-with-parent --new-session --clearenv \
         touch /run/sheprdr-test
         DISPLAY=:72 /client/pattern >/dev/null 2>&1 &
         export DISPLAY=:71
-        exec timeout 120s /client/live_test "$@"
+        if (( $# == 0 )); then set -- wrongPin pairAndResume bothTiles; fi
+        exec timeout 240s /client/live_test "$@"
     ' sandbox "${@:2}"
