@@ -41,7 +41,7 @@ final class RDPDesktopSession: RDPClipboardSession {
     }
 
     let target: DesktopInputTarget
-    private(set) var loginForTrustRetry: (username: String?, password: String?)?
+    private(set) var loginForTrustRetry: (username: String?, password: String?, remember: Bool)?
     private var handle: Handle?
     private(set) var display: RDPDisplay
     private var pasteInProgress = false
@@ -49,7 +49,7 @@ final class RDPDesktopSession: RDPClipboardSession {
     var cancelPaste: (OpaquePointer) -> Void = sheprdr_rdp_cancel_paste
     private var pendingDelivery: ContinuousClock.Instant?
 
-    init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?) {
+    init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?, remember: Bool = false) {
         let dynamicResolution = tile.dynamicResolution != false
         guard tile.kind == .rdp, let host = tile.host, let port = tile.port,
               let width = tile.width, let height = tile.height,
@@ -75,7 +75,7 @@ final class RDPDesktopSession: RDPClipboardSession {
         self.target = DesktopInputTarget(id: tile.id, generation: generation, transport: .rdp)
         self.display = RDPDisplay(generation: generation, dynamicResolution: dynamicResolution)
         self.handle = Handle(pointer, audio: audio)
-        if tile.certificateSHA256 == nil { loginForTrustRetry = (username, password) }
+        if tile.certificateSHA256 == nil { loginForTrustRetry = (username, password, remember) }
     }
 
     var status: NativeDesktopStatus {

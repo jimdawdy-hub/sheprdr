@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 @testable import SheprdrCompanion
 
@@ -130,6 +131,32 @@ struct WorkspaceSettingsStoreTests {
             #expect(try WorkspaceSettingsStore(url: url).config.tiles.last?.username == login)
         }
     }
+
+    #if canImport(CSheprdrRDP)
+    @Test func rdpPasswordIdentityFollowsTheApprovedCertificate() throws {
+        try withConfig { url in
+            let store = try WorkspaceSettingsStore(url: url)
+            var profile = WorkspaceProfile(host: "desk.test")
+            profile.username = "guest"
+            profile.certificateSHA256 = Array(repeating: "AB", count: 32).joined(separator: ":")
+            let original = try #require(try store.save(profile: profile).tiles.last)
+            func account(_ tile: WorkspaceConfig.Tile, _ user: String = "guest") -> String? {
+                RDPCredentials.identity(tile, username: user)?[kSecAttrAccount as String] as? String
+            }
+            let before = try #require(account(original))
+            #expect(before != "desk.test:3389/guest")
+            #expect(account(original, "other") != before)
+            let forgotten = try #require(try store.forgetRDPCertificate(for: original).tiles.last)
+            #expect(account(forgotten) == nil)
+            let same = try #require(try store.trustRDP(String(repeating: "ab", count: 32), for: forgotten).tiles.last)
+            #expect(account(same) == before)
+            let reset = try #require(try store.forgetRDPCertificate(for: same).tiles.last)
+            let replacement = try #require(try store.trustRDP(String(repeating: "cd", count: 32), for: reset).tiles.last)
+            let after = try #require(account(replacement))
+            #expect(after != before)
+        }
+    }
+    #endif
 
     @Test func trustingAnRDPGuestRemembersOnlyTheApprovedEndpoint() throws {
         try withConfig { url in

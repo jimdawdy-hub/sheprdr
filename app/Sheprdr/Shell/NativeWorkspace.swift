@@ -1243,18 +1243,20 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             card.showEnded(.failed("Set the desktop width and height to 8192 pixels or less in VM Setup."))
             return
         }
-        guard let (profile, credentials, saved) = rdpLogin(for: tile, promptForSignIn: card.needsRDPSignIn) else { return }
-        startRDP(profile, in: card, credentials: credentials, saved: saved)
+        guard let (profile, credentials, remember) = rdpLogin(for: tile, promptForSignIn: card.needsRDPSignIn) else { return }
+        startRDP(profile, in: card, credentials: credentials, remember: remember)
     }
 
     func startRDP(_ tile: WorkspaceConfig.Tile, in card: NativeTileCard,
-                  credentials: (username: String?, password: String?), saved: Bool = false) {
+                  credentials: (username: String?, password: String?), remember: Bool = false) {
         generation += 1
         let connection = RDPDesktopSession(
-            tile: tile, generation: generation, username: credentials.username, password: credentials.password
+            tile: tile, generation: generation, username: credentials.username, password: credentials.password,
+            remember: remember
         )
         if let connection {
             attach(connection, profile: tile)
+            let saved = remember && tile.certificateSHA256 != nil
             if saved || credentials.password == nil, recovery[tile.id] == nil {
                 let username = credentials.username
                 recovery[tile.id] = Recovery(profile: tile) { [weak self, weak card] in
@@ -1265,7 +1267,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         card.showEnded(.signInRequired)
                         return
                     }
-                    startRDP(card.tile, in: card, credentials: (username, password), saved: saved)
+                    startRDP(card.tile, in: card, credentials: (username, password), remember: saved)
                 }
             }
             card.showConnecting()
@@ -1303,18 +1305,23 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let id = sender.identifier?.rawValue, let card = card(id),
               let session = sessions[id], session.target.transport == .rdp,
               case let .needsCertificateTrust(fingerprint) = session.status,
-              let original = connectionProfiles[id], let login = session.loginForTrustRetry else { return }
+              let original = connectionProfiles[id], let attempted = session.loginForTrustRetry else { return }
         guard card.trustFingerprint == fingerprint else {
             card.showTrustRequest(for: original, fingerprint: fingerprint)
             return
         }
-        let saved = login.password != nil && recovery[id] != nil
         disconnect(id)
         do {
             let updated = try store.trustRDP(fingerprint, for: original)
+            // A VM Setup edit made while approval was pending still belongs to the unpinned profile.
+            let login = settings.takeRDPCredentials(for: original) ?? attempted
             applySettings(updated)
             guard let tile = updated.tiles.first(where: { $0.id == id }) else { return }
-            startRDP(tile, in: card, credentials: login, saved: saved)
+            var saved = false
+            if login.remember, let user = login.username, let secret = login.password {
+                saved = saveRDPPassword(secret, for: tile, username: user)
+            }
+            startRDP(tile, in: card, credentials: (login.username, login.password), remember: saved)
         } catch {
             card.status.stringValue = error.localizedDescription
             card.status.toolTip = error.localizedDescription
@@ -1588,11 +1595,15 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     var lookupPassword: (WorkspaceConfig.Tile, String) -> String? = RDPCredentials.password
     var savePassword: (String, WorkspaceConfig.Tile, String) -> OSStatus = RDPCredentials.save
+    var presentAlert: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
 
     private func rdpLogin(for tile: WorkspaceConfig.Tile, promptForSignIn: Bool)
         -> (WorkspaceConfig.Tile, (username: String?, password: String?), Bool)? {
-        if let login = settings.takeRDPCredentials(for: tile) { return (tile, login, false) }
-        if !promptForSignIn, let username = tile.username, let password = lookupPassword(tile, username) {
+        if let login = settings.takeRDPCredentials(for: tile) {
+            return (tile, (login.username, login.password), login.remember)
+        }
+        if !promptForSignIn, tile.certificateSHA256 != nil, let username = tile.username,
+           let password = lookupPassword(tile, username) {
             return (tile, (username, password), true)
         }
         let username = NSTextField(string: tile.username ?? "")
@@ -1616,7 +1627,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         alert.addButton(withTitle: "Connect")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = username.stringValue.isEmpty ? username : password
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        guard presentAlert(alert) == .alertFirstButtonReturn else { return nil }
         let login = username.stringValue.isEmpty ? nil : username.stringValue
         let secret = password.stringValue.isEmpty ? nil : password.stringValue
         var profile = tile
@@ -1630,16 +1641,19 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 NSAlert(error: error).runModal()
                 return nil
             }
-            if savePassword(secret, tile, login) != errSecSuccess {
-                let failure = NSAlert()
-                failure.messageText = "Could not save the RDP password in Keychain."
-                failure.addButton(withTitle: "Continue")
-                failure.runModal()
-            } else {
-                return (profile, (login, secret), true)
-            }
+            let reuse = profile.certificateSHA256 == nil || saveRDPPassword(secret, for: profile, username: login)
+            return (profile, (login, secret), reuse)
         }
         return (profile, (login, secret), false)
+    }
+
+    private func saveRDPPassword(_ secret: String, for profile: WorkspaceConfig.Tile, username: String) -> Bool {
+        if savePassword(secret, profile, username) == errSecSuccess { return true }
+        let failure = NSAlert()
+        failure.messageText = "Could not save the RDP password in Keychain."
+        failure.addButton(withTitle: "Continue")
+        failure.runModal()
+        return false
     }
 
     private func renderRoster() {
@@ -1772,7 +1786,7 @@ extension NativeWorkspace {
         Remove disconnects a desktop and keeps it hidden across launches. Use Add Back in the sidebar to restore it.
         Open Settings to set up VMs, test a connection, or edit keybindings. Shift–Control–Option–Q detaches a focused Moonlight stream.
         """
-        alert.runModal()
+        _ = presentAlert(alert)
     }
 }
 #endif

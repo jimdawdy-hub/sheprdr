@@ -44,7 +44,7 @@ If you enter an address by hand, choose **RDP (Windows, GNOME, xrdp)** or **Suns
 
 The first save creates `~/.config/sheprdr/config.toml`. For manual setup, copy the [portable starter](app/Sheprdr/Config/starter.toml) to that path and edit it. The [example configuration](config.example.toml) shows named RDP and Sunshine profiles, clipboard settings, and agent mappings. If you skip Setup, use **Add VM** or **Settings** in the sidebar at any time.
 
-For Sunshine, enter the displayed PIN on the server during first pairing. For RDP, choose **Save in Keychain** at sign-in to reuse a password.
+For Sunshine, enter the displayed PIN on the server during first pairing. The unreleased Mac build stops before launching or resuming a stream if the server reports an unknown state. For RDP, choose **Save in Keychain** at sign-in to reuse a password.
 
 You can connect several Sunshine desktops at once. Each tile runs a separate signed Moonlight helper over a private local socket. Disconnecting one tile leaves the others running. The number of smooth streams depends on the Mac's video decoder, network capacity and the selected resolutions and frame rates.
 
@@ -69,7 +69,11 @@ In **VM Setup**, choose **RDP** and enter the host and port shown by the compute
 | [KDE Plasma](https://github.com/KDE/krdp) | Enable Remote Desktop in System Settings and use the account and port configured for that service. Use KRdp 6.4 or later with FreeRDP 3. |
 | [xrdp](https://www.xrdp.org/) on Linux | Use the RDP port and Linux login. If your server presents a graphical sign-in screen, you can leave the password blank in Sheprdr and sign in there. |
 
-For a self-signed certificate, compare the full SHA-256 fingerprint with a trusted copy from the host before choosing **Trust & Connect**. GNOME shows it under **Verify Encryption**. Sheprdr saves the fingerprint for that profile and blocks a changed certificate. After verifying a replacement independently, use **Forget Certificate** in VM Setup, save and reconnect.
+When prompted, compare the full SHA-256 fingerprint with a trusted copy from the host before choosing **Trust & Connect**. GNOME shows it under **Verify Encryption**. Sheprdr saves the fingerprint for that profile and blocks a changed certificate. After verifying a replacement independently, use **Forget Certificate** in VM Setup, save and reconnect.
+
+**Unreleased Mac build.** Password sign-ins require first-use approval even if the certificate has a trusted issuer. If you select Keychain saving in VM Setup or at sign-in, Sheprdr keeps the password in memory until you approve the certificate. A saved password only works for the same host, port, user and certificate. Enter it again after upgrading from v0.1.0 or replacing a certificate. Sheprdr leaves older entries in Keychain. You can remove obsolete `org.sheprdr.rdp` entries in Keychain Access after checking the account name.
+
+If you need to correct a password while the tile is waiting for approval, choose **Edit Profile** on the tile to open VM Setup. Enter the new password for the same account, choose whether to **Save password in Keychain** and click **Save Profile**. After you verify the fingerprint, **Trust & Connect** uses the new password and your latest save choice.
 
 After a rejected login, choose **Sign In…** on the tile to try another password. To update a saved password, choose **Edit Profile**, enter the new password, check **Save password in Keychain** and click **Save Profile**. Choose **Reconnect** when you’re ready to try again.
 
