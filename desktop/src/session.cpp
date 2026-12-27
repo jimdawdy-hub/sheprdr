@@ -30,12 +30,12 @@ void Session::trust(const QByteArray &sha256) {
     ask(text, "Trust certificate");
 }
 
-void Session::publish(QImage image) {
+void Session::publish(QImage image, QString decoder) {
     QMutexLocker lock(&mutex);
-    latest = std::move(image);
+    latest = {std::move(image), std::move(decoder)};
 }
 
-QImage Session::takeFrame() {
+Picture Session::takeFrame() {
     QMutexLocker lock(&mutex);
     return std::exchange(latest, {});
 }

@@ -103,7 +103,7 @@ void Session::rdp() {
                 ready = true;
                 if (auto frame = sheprdr_rdp_snapshot(handle.get(), revision)) {
                     revision = sheprdr_frame_revision(frame);
-                    publish(wrapFrame(frame));
+                    publish(wrapFrame(frame), QStringLiteral("Software"));
                 }
             }
             for (const auto &input : pending(12)) transmit(handle.get(), input);

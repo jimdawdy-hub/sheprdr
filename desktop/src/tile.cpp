@@ -199,9 +199,10 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     auto timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, [this] {
         if (!session || !action->isEnabled()) return;
-        auto image = session->takeFrame();
-        if (image.isNull()) return;
-        screen->present(std::move(image));
+        auto picture = session->takeFrame();
+        if (picture.image.isNull()) return;
+        state->setText((profile.app.isEmpty() ? "RDP · " : "Sunshine · ") + picture.decoder);
+        screen->present(std::move(picture.image));
         notice->hide();
         screen->show();
     });
@@ -261,6 +262,7 @@ void Tile::toggle(bool replacePassword) {
         notice->show();
         session->deleteLater();
         session = nullptr;
+        state->setText(profile.app.isEmpty() ? "RDP" : "Sunshine");
         newPassword->setVisible(!profile.username.isEmpty());
         action->setText("Reconnect");
         action->setEnabled(true);

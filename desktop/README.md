@@ -41,6 +41,22 @@ uses FFmpeg directly and paints a Qt image per tile. No code was copied from
 Moonlight Qt. The SDL window dependency was checked at version 6.2.0,
 commit `de2467e433821664cdd2224aad8c89a625be1ad9`.
 
+The tile header identifies the decoder that produced the picture. For H.264,
+Sheprdr tries NVIDIA NVDEC and VA-API on accessible render devices. It falls
+back to software if initialization, decoding or transfer to system memory
+fails. RDP uses the pinned FreeRDP software graphics pipeline. To check the
+video decoder separately with a synthetic red frame, run
+
+```sh
+ffmpeg -v error -f lavfi -i color=red:s=1280x720 -frames:v 1 -c:v libx264 \
+  -tune zerolatency -f h264 -y desktop/build/red.h264
+desktop/build/decoder_smoke desktop/build/red.h264
+```
+
+When the first picture is hardware decoded, the test forces a transfer error
+on the second picture and requires software output for the next two pictures.
+Append `'NVIDIA NVDEC'` to require an actual NVIDIA frame on the first pass.
+
 A changed certificate blocks connection. After independently verifying a
 planned certificate replacement, remove only the old approval in the
 keyring. Look for the Sheprdr item whose account is `rdp/guest.example/3389`

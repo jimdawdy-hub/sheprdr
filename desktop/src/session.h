@@ -8,6 +8,10 @@
 #include <QWaitCondition>
 
 struct Stream;
+struct Picture {
+    QImage image;
+    QString decoder;
+};
 
 // One worker per connection attempt. Only the newest picture crosses to the UI.
 class Session final : public QThread {
@@ -17,7 +21,7 @@ public:
     void cancel();
     void answer(QByteArray value);
     void send(Input event);
-    QImage takeFrame();
+    Picture takeFrame();
 signals:
     void prompt(QString message, QString action, bool password);
     void status(QString message);
@@ -28,7 +32,7 @@ private:
     Stream prepareStream();
     void trust(const QByteArray &sha256);
     QByteArray ask(QString message, QString action, bool password = false);
-    void publish(QImage image);
+    void publish(QImage image, QString decoder);
     QList<Input> pending(int delayMs);
     bool stopping() const { return stop.stop_requested(); }
 
@@ -39,6 +43,6 @@ private:
     QMutex mutex;
     QWaitCondition changed;
     QByteArray response;
-    QImage latest;
+    Picture latest;
     QList<Input> inputs;
 };

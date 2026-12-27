@@ -256,7 +256,7 @@ Stream Session::prepareStream() {
     if (!info.paired) {
         const auto oldId = p.serverId;
         const auto oldCertificate = p.certificate;
-        p = {};
+        p = Pairing();
         const auto pin = QByteArray::number(QRandomGenerator::system()->bounded(10000)).rightJustified(4, '0');
         emit status("Enter PIN " + pin + " in Sunshine on " + profile.host + ".");
         SunshineHttp plain{profile.host, profile.port, p, token, false};

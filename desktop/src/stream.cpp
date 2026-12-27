@@ -72,7 +72,7 @@ void Session::sunshine() {
             auto length = sheprdr_moonlight_frame_size(frame.get());
             auto image = decoder->decode(QByteArrayView(data, qsizetype(length)));
             if (image.isNull()) sheprdr_moonlight_request_keyframe(session.get());
-            else publish(std::move(image));
+            else publish(std::move(image), decoder->name());
         }
         for (const auto &input : pending(frame ? 0 : 5)) {
             if (!transmit(session.get(), input, held)) throw QString("Sunshine input connection closed.");

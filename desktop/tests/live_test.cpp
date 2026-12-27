@@ -139,6 +139,8 @@ private slots:
         accept->click();
         QTRY_VERIFY_WITH_TIMEOUT(screen->isVisible() || action->text() == "Reconnect", 15000);
         QVERIFY(screen->isVisible());
+        // The sandbox contains no render devices. Software must be automatic.
+        QCOMPARE(tile.findChild<QLabel *>("state")->text(), "Sunshine · Software");
         auto image = screen->grab().toImage();
         auto pixel = image.pixelColor(image.width()/2, image.height()/3);
         QVERIFY(pixel.blue() > 150 && pixel.red() < 60);
