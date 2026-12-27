@@ -1,5 +1,10 @@
 # Sheprdr changelog
 
+## Unreleased
+
+- On Mac, saved RDP passwords now belong to the approved server certificate, host, port and user. Reenter your password once after upgrading or replacing the certificate. Sheprdr leaves earlier Keychain entries untouched.
+- The Mac client now rejects unknown Sunshine server states before launching or resuming a stream.
+
 ## [v.0.1.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0) (2026-12-27)
 
 ### Upgrading
