@@ -15,6 +15,7 @@ struct ClipboardHelperCommand: Encodable {
 struct ClipboardHelperStatus: Decodable, Equatable {
     let target: String?
     let state: String
+    var revision: Int?
 }
 
 struct ClipboardHelperStatusStream {

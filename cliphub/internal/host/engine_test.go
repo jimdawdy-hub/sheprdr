@@ -160,6 +160,12 @@ func TestSharedPushKeepsConcealedClipboardManagerEchoOnOneGuest(t *testing.T) {
 		if p, err := clipboard.ReadPacket(guest, 1024); err != nil || p.Update.Text != text {
 			t.Fatalf("selected guest missed explicit push: %v", err)
 		}
+		ack, err := clipboard.ReadPacket(guest, 1024)
+		if err != nil || ack.Kind != clipboard.SetLease {
+			t.Fatalf("push did not ask the guest to confirm: %v", err)
+		}
+		ack.Kind = clipboard.LeaseReady
+		loop.handle(event{guest: "guest", session: loop.links["guest"].session, packet: ack})
 	}
 	publish := func(sequence uint64, text string) {
 		update := clipboard.Update{Origin: "guest", Session: loop.links["guest"].session,

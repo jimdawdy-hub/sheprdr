@@ -54,6 +54,37 @@ struct NativeClipboardChildTests {
         }
     }
 
+    @Test func pushIgnoresAnEarlierCopyAndWaitsForItsOwnResult() async throws {
+        let fixture = try Fixture(#"""
+        IFS= read -r command || exit 3
+        echo '{"target":"peer","state":"sent","revision":41}'
+        /bin/sleep 0.3
+        : > "$0.pids"
+        echo '{"target":"peer","state":"sent","revision":42}'
+        exec /bin/sleep 10
+        """#)
+        defer { fixture.remove() }
+        let controller = try fixture.controller { _ in }
+        controller.start()
+        defer { controller.stop() }
+        try await controller.push(to: "peer", revision: 42)
+        #expect(FileManager.default.fileExists(atPath: fixture.log.path))
+    }
+
+    @Test(arguments: [
+        ("echo '{\"target\":\"peer\",\"state\":\"send_failed\",\"revision\":42}'; exec /bin/sleep 10", GuestPasteError.notDelivered),
+        ("echo '{\"target\":\"peer\",\"state\":\"no_text\",\"revision\":42}'; exec /bin/sleep 10", .noText),
+        ("exit 1", .notDelivered)
+    ])
+    func pushReportsWhyTheTextDidNotArrive(reply: String, expected: GuestPasteError) async throws {
+        let fixture = try Fixture("IFS= read -r command || exit 3\n" + reply)
+        defer { fixture.remove() }
+        let controller = try fixture.controller { _ in }
+        controller.start()
+        defer { controller.stop() }
+        await #expect(throws: expected) { try await controller.push(to: "peer", revision: 42) }
+    }
+
     @Test func explicitPushSendsOnlyTheTargetAndClickRevision() async throws {
         let fixture = try Fixture(#"""
         IFS= read -r command || exit 3

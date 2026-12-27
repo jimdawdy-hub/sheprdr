@@ -1112,10 +1112,21 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let target = session.target
         guard session.status == .ready, let card = card(target.id) else { return }
         do {
-            let paste = try rdpClipboard.preparePaste(to: session, terminal: terminal, limit: config.clipboard.maxBytes) { [weak self] in
+            let stillSelected: @MainActor () -> Bool = { [weak self] in
                 guard let self else { return false }
                 guard broadcastIsCurrent else { clearInput(); return false }
                 return true
+            }
+            var paste = try rdpClipboard.preparePaste(to: session, terminal: terminal, limit: config.clipboard.maxBytes,
+                                                      stillSelected: stillSelected)
+            if target.transport == .moonlight, card.clipboardConnected, let clipboard {
+                let revision = pasteboard.changeCount
+                paste = {
+                    try await clipboard.push(to: target.id, revision: revision)
+                    try Task.checkCancellation()
+                    guard stillSelected(), session.status == .ready else { throw GuestPasteError.unavailable }
+                    session.pressPasteKeys(terminal: terminal)
+                }
             }
             card.showPasteError(nil)
             pendingPastes[target.id] = Task {
@@ -1204,8 +1215,14 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if sessions[id] is any RDPClipboardSession {
             do { try rdpClipboard.sendCurrent(to: id) }
             catch { card.showPasteError(error.localizedDescription) }
-        } else {
-            clipboard?.sendCurrent(to: id, revision: pasteboard.changeCount)
+        } else if let clipboard {
+            let revision = pasteboard.changeCount
+            Task {
+                do {
+                    try await clipboard.push(to: id, revision: revision)
+                    card.showToast("Copied to \(card.tile.label)")
+                } catch { card.showPasteError(error.localizedDescription) }
+            }
         }
     }
 

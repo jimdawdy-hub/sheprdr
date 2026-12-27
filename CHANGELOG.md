@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Sheprdr now builds for Apple Silicon Macs as well as Intel, on macOS 14 or later.
+- On Mac, **Command–V** now pastes into Sunshine desktops that use the SSH clipboard helper, including Linux terminals. Sheprdr waits until the text is on the guest clipboard before it pastes. The helper on the guest does not need an update.
+- On Mac, clicking a tile’s clipboard icon now shows whether the text arrived.
 - On Mac, **Fit resolution to zoom, Hero and pop-out windows** is now off by default, so text stays readable on laptop screens. This also applies to saved RDP desktops that never changed the option. Select it in VM Setup to turn it on.
 - Sheprdr now has an app icon on Mac and Linux.
 - On Linux, run `cmake --install desktop/build --component menu --prefix ~/.local` from the repository root after building to add Sheprdr to your app menu.

@@ -44,6 +44,8 @@ type Command struct {
 type Status struct {
 	Target string `json:"target,omitempty"`
 	State  string `json:"state"`
+	// Revision names the Mac copy that an explicit push result describes.
+	Revision *int64 `json:"revision,omitempty"`
 }
 
 const (
@@ -64,11 +66,21 @@ type event struct {
 var pushSeed = maphash.MakeSeed()
 
 type linkState struct {
-	link        Link
-	session     clipboard.SessionID
-	ackDeadline time.Time
-	waitForMac  bool
-	pushHashes  map[uint64]bool
+	link         Link
+	session      clipboard.SessionID
+	ackDeadline  time.Time
+	leaseReplies int
+	waitForMac   bool
+	pushHashes   map[uint64]bool
+	push         *push
+}
+
+// A guest answers packets in order. Its reply to a lease sent after the text
+// shows that it has already handled the text.
+type push struct {
+	delivery     clipboard.Delivery
+	revision     int64
+	leaseReplies int
 }
 
 type engine struct {
@@ -165,6 +177,8 @@ func (e *engine) handle(next event) {
 	}
 	switch packet := next.packet; packet.Kind {
 	case clipboard.LeaseReady:
+		finished := link.countLeaseReply(packet)
+		e.links[next.guest] = link
 		previous := e.focus.guests[next.guest]
 		wasArmed := e.focus.LocalLease() != 0
 		controls := e.focus.Acknowledge(next.guest, packet)
@@ -173,13 +187,22 @@ func (e *engine) handle(next event) {
 			e.pollMac()
 		}
 		if previous.session == packet.Session && previous.lease == packet.Lease {
-			link.ackDeadline = time.Time{}
-			e.links[next.guest] = link
+			if link.leaseReplies == 0 {
+				link.ackDeadline = time.Time{}
+				e.links[next.guest] = link
+			}
 			if packet.Lease != 0 && e.focus.mode == clipboard.Focused {
 				e.post(next.guest, "focused")
 			} else {
 				e.post(next.guest, "connected")
 			}
+		}
+		if finished != nil {
+			state := "send_failed"
+			if e.focus.router.CanDeliver(finished.delivery) {
+				state = "sent"
+			}
+			e.postPush(next.guest, state, finished.revision)
 		}
 		e.applyControls(controls)
 	case clipboard.Revision:
@@ -198,6 +221,9 @@ func (e *engine) handle(next event) {
 		echo := link.pushHashes != nil && link.pushHashes[maphash.String(pushSeed, packet.Update.Text)]
 		if echo || e.focus.GuestLease(next.guest) != packet.Update.Lease {
 			e.focus.router.TrackRevision(next.guest, packet.Update.Session, packet.Update.Sequence)
+			if link.push != nil && packet.Update.Text == link.push.delivery.Update.Text {
+				link.push.delivery.TargetSequence = packet.Update.Sequence
+			}
 			return
 		}
 		e.accept(next.guest, packet.Update)
@@ -234,18 +260,21 @@ func (e *engine) pollMac() bool {
 }
 
 func (e *engine) sendCurrent(target string, revision *int64) {
-	sample, err := e.board.Read(e.maxBytes, true)
-	if err != nil || !usable(sample, e.maxBytes) {
-		e.post(target, "no_text")
+	if revision == nil {
 		return
 	}
-	if revision == nil || sample.Revision != *revision {
-		e.post(target, "send_failed")
+	sample, err := e.board.Read(e.maxBytes, true)
+	if err != nil || !usable(sample, e.maxBytes) {
+		e.postPush(target, "no_text", *revision)
+		return
+	}
+	if sample.Revision != *revision {
+		e.postPush(target, "send_failed", *revision)
 		return
 	}
 	deliveries, err := e.focus.router.SendCurrent(target, e.localUpdate(sample))
 	if err != nil || len(deliveries) == 0 {
-		e.post(target, "send_failed")
+		e.postPush(target, "send_failed", *revision)
 		return
 	}
 	e.deliver(deliveries, true)
@@ -293,15 +322,19 @@ func (e *engine) deliver(deliveries []clipboard.Delivery, explicit bool) {
 			continue
 		}
 		if explicit || e.focus.mode == clipboard.MacToGuest || e.focus.GuestLease(delivery.Target) != 0 {
-			// A successful write does not acknowledge that the guest replaced its clipboard.
 			if e.write(delivery.Target, delivery.Packet()) && explicit {
 				link := e.links[delivery.Target]
 				if link.pushHashes == nil {
 					link.pushHashes = make(map[uint64]bool)
 				}
 				link.pushHashes[maphash.String(pushSeed, delivery.Update.Text)] = true
+				if link.push != nil {
+					e.postPush(delivery.Target, "send_failed", link.push.revision)
+				}
+				link.push = &push{delivery: delivery, revision: e.revision}
 				e.links[delivery.Target] = link
-				e.post(delivery.Target, "sent")
+				e.requestLease(Control{Guest: delivery.Target, Packet: clipboard.Packet{
+					Kind: clipboard.SetLease, Session: link.session, Lease: e.focus.guests[delivery.Target].lease}})
 			}
 		}
 	}
@@ -309,12 +342,39 @@ func (e *engine) deliver(deliveries []clipboard.Delivery, explicit bool) {
 
 func (e *engine) applyControls(controls []Control) {
 	for _, control := range controls {
-		if e.write(control.Guest, control.Packet) {
-			link := e.links[control.Guest]
-			link.ackDeadline = time.Now().Add(leaseTimeout)
-			e.links[control.Guest] = link
-		}
+		e.requestLease(control)
 	}
+}
+
+func (e *engine) requestLease(control Control) {
+	if !e.write(control.Guest, control.Packet) {
+		return
+	}
+	link := e.links[control.Guest]
+	link.ackDeadline = time.Now().Add(leaseTimeout)
+	link.leaseReplies++
+	if link.push != nil && link.push.leaseReplies == 0 {
+		link.push.leaseReplies = link.leaseReplies
+	}
+	e.links[control.Guest] = link
+}
+
+// countLeaseReply returns the push that this reply completes.
+func (link *linkState) countLeaseReply(packet clipboard.Packet) *push {
+	if packet.Session != link.session || link.leaseReplies == 0 {
+		return nil
+	}
+	link.leaseReplies--
+	if link.push == nil {
+		return nil
+	}
+	link.push.leaseReplies--
+	if link.push.leaseReplies != 0 {
+		return nil
+	}
+	finished := link.push
+	link.push = nil
+	return finished
 }
 
 func (e *engine) expireControls(now time.Time) {
@@ -348,6 +408,9 @@ func (e *engine) disconnect(guest string, session clipboard.SessionID) {
 		}
 		delete(e.links, guest)
 		link.link.Close()
+		if link.push != nil {
+			e.postPush(guest, "send_failed", link.push.revision)
+		}
 		e.applyControls(e.focus.Disconnect(guest, session))
 	}
 	e.post(guest, "unavailable")
@@ -359,6 +422,13 @@ func (e *engine) post(target string, state string) {
 		if e.report != nil {
 			e.report(Status{Target: target, State: state})
 		}
+	}
+}
+
+func (e *engine) postPush(target, state string, revision int64) {
+	e.status[target] = state
+	if e.report != nil {
+		e.report(Status{Target: target, State: state, Revision: &revision})
 	}
 }
 

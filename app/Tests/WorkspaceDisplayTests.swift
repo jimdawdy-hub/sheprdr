@@ -265,6 +265,74 @@ extension NativeWorkspaceShellTests {
         }
     }
 
+    @Test(arguments: ["sent", "send_failed"])
+    func sunshinePasteWaitsForTheGuestClipboardBeforePressingKeys(result: String) async throws {
+        let env = "SHEPRDR_CLIPHUB_MAC"
+        let old = ProcessInfo.processInfo.environment[env]
+        defer {
+            if let old { setenv(env, old, 1) }
+            else { unsetenv(env) }
+        }
+        var reply: URL?
+        try await withWorkspace(configure: { file in
+            let helper = file.deletingLastPathComponent().appendingPathComponent("paste-fixture")
+            reply = helper.appendingPathExtension("reply")
+            let store = try WorkspaceSettingsStore(url: file)
+            var remote = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.kind == .moonlight }))
+            remote.sshTarget = "guest-fixture.invalid"
+            try store.save(profile: remote)
+            try """
+            #!/bin/sh
+            echo '{"target":"\(remote.id)","state":"connected"}'
+            while IFS= read -r line; do
+                case "$line" in *send_at*) ;; *) continue ;; esac
+                revision=$(printf '%s' "$line" | /usr/bin/sed 's/.*"revision":\\([0-9]*\\).*/\\1/')
+                while [ ! -e "$0.reply" ]; do /bin/sleep 0.02; done
+                echo "{\\"target\\":\\"\(remote.id)\\",\\"state\\":\\"\(result)\\",\\"revision\\":$revision}"
+            done
+            """.write(to: helper, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+            try #require(setenv(env, helper.path, 1) == 0)
+        }) { window in
+            let release = try #require(reply)
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let card = try #require(cards.first { $0.tile.kind == .moonlight })
+            let desktop = try attachReady(card, to: window, transport: .moonlight)
+            card.focusButton.performClick(nil)
+            shell.pasteboard.clearContents()
+            shell.pasteboard.setString("private fixture", forType: .string)
+            root.paste(nil)
+            for _ in 0..<150 where !card.clipboardConnected { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(card.clipboardConnected)
+            for _ in 0..<20 where desktop.typed.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(desktop.typed == ["private fixture"], "Without the helper, Sunshine types the text.")
+
+            desktop.keys.removeAll()
+            root.paste(nil)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(desktop.keys.isEmpty, "The guest clipboard still holds older text.")
+            try Data().write(to: release)
+            let pasted = ["56:down", "114:down", "114:up", "56:up"]
+            if result == "sent" {
+                for _ in 0..<100 where desktop.keys.count < 4 { try await Task.sleep(for: .milliseconds(20)) }
+                #expect(desktop.keys == pasted)
+            } else {
+                try await Task.sleep(for: .milliseconds(300))
+                #expect(desktop.keys.isEmpty)
+            }
+            #expect(desktop.typed.count == 1)
+
+            card.sendClipboard.performClick(nil)
+            let expected = result == "sent" ? "Copied to \(card.tile.label)" : GuestPasteError.notDelivered.rawValue
+            func shown() -> Bool { card.status.stringValue == expected || card.pasteError.stringValue == expected }
+            for _ in 0..<100 where !shown() { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(shown())
+        }
+    }
+
     @Test func desktopActivitySamplesDamageOncePerSecondAndResetsOnReplacement() async throws {
         try await withWorkspace { window in
             let root = try #require(window.contentView)

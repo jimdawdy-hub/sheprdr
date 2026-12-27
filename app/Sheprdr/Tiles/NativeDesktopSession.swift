@@ -7,6 +7,7 @@ enum GuestPasteError: String, LocalizedError {
     case unsupportedText = "The copied text contains a null character."
     case unavailable = "This desktop could not accept the paste."
     case timeout = "The desktop did not acknowledge the paste."
+    case notDelivered = "The text did not reach this desktop’s clipboard. Try again."
     case notRequested = "The guest application did not request the text. For an RDP terminal, try Command–Shift–V."
     var errorDescription: String? { rawValue }
 }
@@ -53,6 +54,17 @@ protocol NativeDesktopSession: AnyObject {
     func pointer(_ event: GuestPointerEvent)
     func synchronizeKeys(capsLock: Bool)
     func disconnect()
+}
+
+extension NativeDesktopSession {
+    /// Shift–Insert pastes in most Linux apps, including terminals that keep Control–V for themselves.
+    func pressPasteKeys(terminal: Bool) {
+        let (modifiers, key): ([UInt16], UInt16) = terminal ? ([0x3b, 0x38], 0x09) : ([0x38], 0x72)
+        for modifier in modifiers { self.key(modifier, down: true, repeated: false) }
+        self.key(key, down: true, repeated: false)
+        self.key(key, down: false, repeated: false)
+        for modifier in modifiers.reversed() { self.key(modifier, down: false, repeated: false) }
+    }
 }
 
 extension NativeDesktopSession {
