@@ -112,9 +112,7 @@ extension NativeWorkspaceShellTests {
         }
     }
 
-    @Test(.enabled("Needs a screen that fits the wide window") {
-        await MainActor.run { (NSScreen.main?.frame.width ?? 0) >= 1320 }
-    })
+    @Test(.enabled(if: CGDisplayBounds(CGMainDisplayID()).width >= 1320, "Needs a screen that fits the wide window"))
     func resizingAndResortingKeepTheFocusedGridDesktopVisible() async throws {
         try await withWorkspace(configure: addFourDesktops) { window in
             window.setContentSize(NSSize(width: 1320, height: 820))

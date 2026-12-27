@@ -1,8 +1,19 @@
 # Sheprdr changelog
 
-## Unreleased
+## [v.0.2.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.2.0) (2026-12-27)
 
-- Sheprdr now builds for Apple Silicon Macs as well as Intel, on macOS 14 or later.
+### Upgrading
+
+- **Choose the right download.** There are now separate versions for Apple Silicon and Intel Macs. The [installation guide](README.md#install-on-the-mac) shows how to tell which you have.
+- **macOS blocks the first launch.** Sheprdr is not notarized. Use **Open Anyway** in **System Settings → Privacy & Security**. You do this once for each version.
+- **Enter each saved RDP password once more.** Saved passwords now belong to one approved server.
+- **Enlarged RDP desktops keep their configured size.** To request the window's pixels again, select **Fit resolution to zoom, Hero and pop-out windows** in VM Setup.
+
+### Changes
+
+- Sheprdr now runs on Apple Silicon Macs as well as Intel, on macOS 14 or later.
+- On Mac, **Command–V** now pastes into Sunshine desktops that use the SSH clipboard helper, including Linux terminals. Sheprdr waits until the text is on the guest clipboard before it pastes. The helper on the guest does not need an update.
+- On Mac, clicking a tile’s clipboard icon now shows whether the text arrived.
 - On Mac, **Fit resolution to zoom, Hero and pop-out windows** is now off by default, so text stays readable on laptop screens. This also applies to saved RDP desktops that never changed the option. Select it in VM Setup to turn it on.
 - Sheprdr now has an app icon on Mac and Linux.
 - On Linux, run `cmake --install desktop/build --component menu --prefix ~/.local` from the repository root after building to add Sheprdr to your app menu.

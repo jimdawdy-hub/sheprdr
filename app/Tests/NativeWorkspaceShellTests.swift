@@ -48,7 +48,8 @@ struct NativeWorkspaceShellTests {
             return revision
         }
         func present(in view: NativeGuestView) { presentations += 1 }
-        func paste(_ text: GuestPasteText, terminal: Bool) async throws {}
+        var typed: [String] = []
+        func paste(_ text: GuestPasteText, terminal: Bool) async throws { typed.append(text.text) }
         func key(_ code: UInt16, down: Bool, repeated: Bool) { keys.append("\(code):\(down ? "down" : "up")") }
         var pointers: [GuestPointerEvent] = []
         func pointer(_ event: GuestPointerEvent) { pointers.append(event) }

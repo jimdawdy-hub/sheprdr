@@ -39,7 +39,7 @@ final class NativeTileCard: NSView {
     private var pendingReconnect = false
     private(set) var trustFingerprint: String?
     private var hasFailure = false
-    private let pasteError = NSTextField(labelWithString: "")
+    let pasteError = NSTextField(labelWithString: "")
     private var toast: Task<Void, Never>?
     private(set) var clipboardConnected = false
     private var clipboardDetail: String?
@@ -646,7 +646,9 @@ final class NativeTileCard: NSView {
         case "clipboard_unavailable": detail = "Mac pasteboard unavailable"
         case "no_text": detail = rdp ? "No supported content within the size limit" : "Mac clipboard has no text within the size limit"
         case "send_failed", "invalid_clipboard_data": detail = "Clipboard transfer failed"
-        case "sent": detail = rdp ? "Clipboard sent to desktop" : "Text sent to clipboard helper"
+        case "sent":
+            detail = "Copied to \(tile.label)"
+            if rdp { showToast(detail) }
         default: return
         }
         clipboardDetail = detail

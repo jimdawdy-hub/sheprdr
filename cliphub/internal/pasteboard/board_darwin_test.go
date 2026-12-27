@@ -89,6 +89,11 @@ func TestPrivatePasteboardExplicitSendAllowsMarkedTextButSkipsFiles(t *testing.T
 				clipboard.WritePacket(guest, clipboard.Packet{Kind: clipboard.Hello, Session: clipboard.SessionID{1}}, 1024)
 				p, _ := clipboard.ReadPacket(guest, 1024)
 				packet <- p
+				if p.Kind == clipboard.Deliver {
+					ack, _ := clipboard.ReadPacket(guest, 1024)
+					ack.Kind = clipboard.LeaseReady
+					clipboard.WritePacket(guest, ack, 1024)
+				}
 			}()
 			commands := make(chan host.Command, 1)
 			var state string
