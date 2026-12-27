@@ -22,7 +22,14 @@ class Keyring final : public CredentialStore {
         auto raw = secret_password_lookup_sync(&schema, op.cancel, &op.error,
                                                "account", name.toUtf8().constData(), nullptr);
         if (op.error) throw QString("Could not read the system keyring. Check that it is unlocked.");
-        if (!raw) return {};
+        if (!raw) {
+            // A dismissed unlock can also return NULL without an error.
+            auto matches = secret_password_search_sync(&schema, SECRET_SEARCH_ALL, op.cancel, &op.error,
+                                                        "account", name.toUtf8().constData(), nullptr);
+            if (!matches && !op.error) return {};
+            g_list_free_full(matches, g_object_unref);
+            throw QString("Cannot read a saved entry. Unlock the system keyring and retry.");
+        }
         auto value = QByteArray::fromBase64Encoding(QByteArray(raw), QByteArray::AbortOnBase64DecodingErrors);
         secret_password_free(raw);
         if (!value || value.decoded.isEmpty()) throw QString("Invalid entry in the system keyring.");
