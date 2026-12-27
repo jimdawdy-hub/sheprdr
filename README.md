@@ -219,7 +219,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 - A saved Sunshine identity may prompt for Keychain access. If the stream times out while the prompt is open, approve it in the foreground and reconnect.
 - Sunshine clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
 - Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
-- The optional Thincast companion can miss the first keystroke after VM100 reconnects. Click inside the guest terminal first when using that companion. The native xrdp route passed the reconnect check. [Companion findings](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7254012154)
+- The optional Thincast companion can miss the first keystroke after an xrdp desktop reconnects. Click inside the guest terminal first when using that companion. The native xrdp route passed the reconnect check. [Companion findings](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7254012154)
 - The native and stock benchmarks used different window sizes. The runs record CPU and frame behavior under those conditions. [Benchmark results](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7265123596)
 
 ## Test and troubleshoot

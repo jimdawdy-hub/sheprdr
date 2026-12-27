@@ -12,12 +12,12 @@ import (
 )
 
 func TestSSHUsesFixedRelayAndSafeArguments(t *testing.T) {
-	spec := RemoteSession{Target: "jim@desktop", Kind: session.X11, ID: "c12", Origin: "vm $(demo)", MaxBytes: 5000}
+	spec := RemoteSession{Target: "alex@desktop", Kind: session.X11, ID: "c12", Origin: "vm $(demo)", MaxBytes: 5000}
 	args, err := SSHArguments(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	final := []string{"--", "jim@desktop", `exec "$HOME/.local/bin/cliphub-linux" relay x11 c12 766d20242864656d6f29 5000`}
+	final := []string{"--", "alex@desktop", `exec "$HOME/.local/bin/cliphub-linux" relay x11 c12 766d20242864656d6f29 5000`}
 	if len(args) < len(final) || !reflect.DeepEqual(args[len(args)-len(final):], final) {
 		t.Fatalf("unexpected ssh destination or remote command: %v", args)
 	}
@@ -26,7 +26,7 @@ func TestSSHUsesFixedRelayAndSafeArguments(t *testing.T) {
 func TestSSHRejectsOptionsAndUnvalidatedRemoteArguments(t *testing.T) {
 	tests := []RemoteSession{
 		{Target: "-F", Kind: session.X11, Origin: "vm100", MaxBytes: 1},
-		{Target: "jim@-oProxyCommand", Kind: session.X11, Origin: "vm100", MaxBytes: 1},
+		{Target: "alex@-oProxyCommand", Kind: session.X11, Origin: "vm100", MaxBytes: 1},
 		{Target: "desktop other", Kind: session.X11, Origin: "vm100", MaxBytes: 1},
 		{Target: "desktop", Kind: "wayland; printf hi", Origin: "vm100", MaxBytes: 1},
 		{Target: "desktop", Kind: session.X11, ID: "../../x", Origin: "vm100", MaxBytes: 1},

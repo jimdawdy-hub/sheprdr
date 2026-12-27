@@ -60,30 +60,30 @@ ssh_target = "vm100"
 # wake_mac = "02:00:00:00:00:01"  # Set this to the physical adapter’s address for Wake-on-LAN.
 # dynamic_resolution = false  # Keep the initial width and height when enlarging a desktop.
 # auto_reconnect = false  # Always wait for a manual connection on this desktop.
-# username = "jim"
+# username = "alex"
 # Sheprdr adds certificate_sha256 when you trust this desktop on first connection.
 
 [[tiles]]
 id = "vm104"
 label = "Kubuntu · VM104"
 kind = "rdp"
-host = "strata-vm104"
+host = "kubuntu"
 port = 3389
 width = 1280
 height = 800
 ssh_target = "vm104"
-# username = "jim"
+# username = "alex"
 # Sheprdr adds certificate_sha256 when you trust this desktop on first connection.
 
 [[tiles]]
 id = "omarchy"
-label = "Omarchy · VM103"
+label = "Omarchy"
 kind = "moonlight"
-host = "omarchyvm"
+host = "omarchy"
 app = "Desktop"
 codec = "h264"
 width = 2560
 height = 1440
 fps = 30
-ssh_target = "jim@omarchyvm"
+ssh_target = "alex@omarchy"
 # clipboard_session = "2"   # XDG_SESSION_ID from the intended Wayland login
