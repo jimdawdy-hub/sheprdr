@@ -327,7 +327,7 @@ extension NativeWorkspaceShellTests {
 
             card.sendClipboard.performClick(nil)
             let expected = result == "sent" ? "Copied to \(card.tile.label)" : GuestPasteError.notDelivered.rawValue
-            func shown() -> Bool { card.status.stringValue == expected || card.pasteError.stringValue == expected }
+            @MainActor func shown() -> Bool { card.status.stringValue == expected || card.pasteError.stringValue == expected }
             for _ in 0..<100 where !shown() { try await Task.sleep(for: .milliseconds(20)) }
             #expect(shown())
         }
