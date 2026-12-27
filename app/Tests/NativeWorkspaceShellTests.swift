@@ -600,7 +600,7 @@ struct NativeWorkspaceShellTests {
             cards[1].primary.performClick(nil)
             #expect(drawer.title == "Offline (3)")
             #expect(waiting.disconnected)
-            #expect(!buttons("Connect", in: window).filter { $0.identifier?.rawValue == "vm104" }.isEmpty)
+            #expect(buttons("Connect", in: window).contains { $0.identifier?.rawValue == "vm104" })
         }
     }
 
