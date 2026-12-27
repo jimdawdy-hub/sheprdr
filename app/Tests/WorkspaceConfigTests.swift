@@ -54,11 +54,11 @@ struct WorkspaceConfigTests {
         let fingerprint = Array(repeating: "A4", count: 32).joined(separator: ":")
         let updated = source.replacingOccurrences(
             of: "host = \"desktop\"",
-            with: "host = \"desktop\"\nusername = \"jim\"\ncertificate_sha256 = \"\(fingerprint)\""
+            with: "host = \"desktop\"\nusername = \"alex\"\ncertificate_sha256 = \"\(fingerprint)\""
         )
         let config = try WorkspaceConfig.load(Data(updated.utf8))
         let tile = try #require(config.tiles.first { $0.id == "vm100" })
-        #expect(tile.username == "jim")
+        #expect(tile.username == "alex")
         #expect(tile.normalizedCertificateSHA256 == String(repeating: "a4", count: 32))
     }
 
@@ -85,7 +85,7 @@ struct WorkspaceConfigTests {
         InvalidSetting("host = \"desktop\"", "host = \"desktop\"\ncertificate_sha256 = \"wrong\"", "tiles[vm100].certificate_sha256"),
         InvalidSetting("host = \"desktop\"", "host = \"desktop\"\ncertificate_sha256 = \"\(String(repeating: "aa", count: 32))wrong\"", "tiles[vm100].certificate_sha256"),
         InvalidSetting("host = \"desktop\"", "host = \"desktop\"\nusername = \"  \"", "tiles[vm100].username"),
-        InvalidSetting("host = \"omarchyvm\"", "host = \"omarchyvm\"\nusername = \"jim\"", "tiles[omarchy].username"),
+        InvalidSetting("host = \"omarchy\"", "host = \"omarchy\"\nusername = \"alex\"", "tiles[omarchy].username"),
         InvalidSetting("host = \"desktop\"", "host = \"https://desktop\"", "tiles[vm100].host"),
         InvalidSetting("ssh_target = \"vm100\"", "ssh_target = \"-v\"", "tiles[vm100].ssh_target"),
         InvalidSetting("ssh_target = \"vm100\"", "ssh_target = \"vm100\"\nclipboard_session = \"../wrong\"", "tiles[vm100].clipboard_session"),
