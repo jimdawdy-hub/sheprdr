@@ -32,7 +32,7 @@ extension NativeWorkspaceShellTests {
             #expect(session.presentations == 2)
             let fresh = session.revisionReads
             #expect(shell.frames?.timeInterval == 1.0 / 60)
-            try await Task.sleep(for: .milliseconds(300))
+            for _ in 0..<100 where session.revisionReads - fresh < 7 { try await Task.sleep(for: .milliseconds(10)) }
             #expect(session.revisionReads - fresh >= 7)
             window.orderOut(nil)
             session.revision = 9
@@ -54,9 +54,11 @@ extension NativeWorkspaceShellTests {
     func enlargedRDPUsesSettledBackingPixelsAndHonorsFixedProfiles() async throws {
         try await withWorkspace(controlledVisibility: true, configure: { file in
             let store = try WorkspaceSettingsStore(url: file)
-            var fixed = WorkspaceProfile(tile: try #require(store.config.tiles.first { $0.id == "vm104" }))
-            fixed.dynamicResolution = false
-            try store.save(profile: fixed)
+            for tile in store.config.tiles where tile.kind == .rdp && tile.id != "vm104" {
+                var fitted = WorkspaceProfile(tile: tile)
+                fitted.dynamicResolution = true
+                try store.save(profile: fitted)
+            }
         }) { window in
             let root = try #require(window.contentView)
             let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)

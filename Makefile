@@ -82,7 +82,7 @@ test-native: native-xcframeworks test-native-frame
 
 package-mac: native-xcframeworks
 	mkdir -p "$(CURDIR)/cliphub/bin"
-	cd cliphub && MACOSX_DEPLOYMENT_TARGET=14.0 GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 \
+	cd cliphub && MACOSX_DEPLOYMENT_TARGET=14.0 GOOS=darwin CGO_ENABLED=1 \
 		$(GO) build -trimpath -o bin/cliphub-mac ./cmd/cliphub-mac
 	@$(call with-openssl,export SHEPRDR_NATIVE_SDK=1; \
 		export PKG_CONFIG_PATH="$(XCFRAMEWORK_DIR)/pkgconfig:$(RDP_PREFIX)/lib/pkgconfig$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}"; \

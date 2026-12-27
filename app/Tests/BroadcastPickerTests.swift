@@ -78,7 +78,7 @@ extension NativeWorkspaceShellTests {
         let scroll = try #require(first.enclosingScrollView)
         let document = try #require(scroll.documentView)
         #expect(scroll.hasVerticalScroller && document.frame.height > scroll.contentSize.height)
-        #expect(first.visibleRect.width >= first.bounds.width - 1)
+        #expect(first.visibleRect.width >= first.alignmentRect(forFrame: first.bounds).width)
         #expect(first.cell?.lineBreakMode == .byTruncatingTail)
         #expect(first.toolTip?.contains(first.title) == true)
         let detail = try #require(document.setupViews.compactMap { $0 as? NSTextField }.first {
@@ -87,7 +87,7 @@ extension NativeWorkspaceShellTests {
         #expect(detail.visibleRect.width >= detail.bounds.width - 1)
         #expect(detail.toolTip?.contains(host) == true)
         last.scrollToVisible(last.bounds)
-        #expect(last.visibleRect.width >= last.bounds.width - 1)
+        #expect(last.visibleRect.width >= last.alignmentRect(forFrame: last.bounds).width)
         #expect(last.visibleRect.height >= last.bounds.height - 1)
     }
 }

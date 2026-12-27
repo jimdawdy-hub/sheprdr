@@ -1419,7 +1419,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     }
                     card.activity = display.watchdog.activity(now: now)
                 }
-                if session.target.transport == .rdp && card.tile.dynamicResolution != false {
+                if session.target.transport == .rdp && card.tile.dynamicResolution == true {
                     let enlarged = zoomed == id || detached[id] != nil || (layoutMode == .hero && !card.isThumbnail)
                     let pixels = visible && enlarged ? card.video.map { $0.convertToBacking($0.bounds).size } : nil
                     if let size = display.resize(for: pixels, now: now) {

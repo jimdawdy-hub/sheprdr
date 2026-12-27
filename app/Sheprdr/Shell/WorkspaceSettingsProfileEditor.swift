@@ -182,7 +182,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         width.stringValue = String(profile.width)
         height.stringValue = String(profile.height)
         fps.stringValue = String(profile.fps)
-        dynamicResolution.state = profile.dynamicResolution == false ? .off : .on
+        dynamicResolution.state = profile.dynamicResolution == true ? .on : .off
         autoReconnect.selectItem(at: profile.autoReconnect.map { $0 ? 1 : 2 } ?? 0)
         ssh.stringValue = profile.sshTarget
         telemetry.state = profile.telemetry ? .on : .off
@@ -334,7 +334,7 @@ final class WorkspaceSettingsProfileEditor: NSObject, NSTextFieldDelegate {
         value.autoReconnect = [1: true, 2: false][autoReconnect.indexOfSelectedItem]
         if value.kind == .rdp {
             if !atSavedRDPEndpoint { value.certificateSHA256 = "" }
-            value.dynamicResolution = dynamicResolution.state == .off ? false : profile.dynamicResolution.map { _ in true }
+            value.dynamicResolution = dynamicResolution.state == .on ? true : profile.dynamicResolution.map { _ in false }
             value.username = username.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !password.stringValue.isEmpty && value.username.isEmpty {
                 throw SetupInputError(message: "Enter the user name for this password.")

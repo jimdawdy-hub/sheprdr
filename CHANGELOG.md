@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+- Sheprdr now builds for Apple Silicon Macs as well as Intel, on macOS 14 or later.
+- On Mac, **Fit resolution to zoom, Hero and pop-out windows** is now off by default, so text stays readable on laptop screens. This also applies to saved RDP desktops that never changed the option. Select it in VM Setup to turn it on.
 - Sheprdr now has an app icon on Mac and Linux.
 - On Linux, run `cmake --install desktop/build --component menu --prefix ~/.local` from the repository root after building to add Sheprdr to your app menu.
 - On Mac, if you change the password for the same RDP account in VM Setup while certificate approval is pending, **Trust & Connect** uses the new password and saves it only if you selected **Save password in Keychain**.
 - On Mac, saved RDP passwords now belong to the approved server certificate, host, port and user. Reenter your password once after upgrading or replacing the certificate. Sheprdr leaves earlier Keychain entries untouched.
+- With scroll bars always shown, long names in the Mac sidebar no longer run under the scroll bar.
 - The Mac client now rejects unknown Sunshine server states before launching or resuming a stream.
 
 ## [v.0.1.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0) (2026-12-27)

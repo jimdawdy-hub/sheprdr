@@ -192,7 +192,10 @@ func hostOperationsReapsTheWholeCommandGroupOnCancellationOrTimeout(cancel: Bool
     try #require(FileManager.default.fileExists(atPath: folder.path))
     operations.stop()
     #expect(!FileManager.default.fileExists(atPath: folder.path))
-    for pid in pids { #expect(kill(pid, 0) == -1 && errno == ESRCH) }
+    #expect(kill(pids[0], 0) == -1 && errno == ESRCH)
+    // launchd reaps the killed grandchild soon after its parent is gone.
+    for _ in 0..<100 where kill(pids[1], 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(kill(pids[1], 0) == -1 && errno == ESRCH)
     copy.stop()
     await #expect(throws: CancellationError.self) { try await upload.value }
     await #expect(throws: CancellationError.self) { try await copy.restart(.xrdp, target: "test") }

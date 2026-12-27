@@ -58,7 +58,7 @@ ssh_target = "vm100"
 # upload_directory = "~/Downloads"  # Existing directory on the SSH host.
 # telemetry = false  # Opt in to Linux CPU, memory and optional GPU usage over SSH.
 # wake_mac = "02:00:00:00:00:01"  # Set this to the physical adapter’s address for Wake-on-LAN.
-# dynamic_resolution = false  # Keep the initial width and height when enlarging a desktop.
+# dynamic_resolution = true  # Match the window’s pixels when enlarging a desktop. Text can be small on Retina screens.
 # auto_reconnect = false  # Always wait for a manual connection on this desktop.
 # username = "alex"
 # Sheprdr adds certificate_sha256 when you trust this desktop on first connection.

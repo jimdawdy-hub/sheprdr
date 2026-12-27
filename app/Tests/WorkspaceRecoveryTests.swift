@@ -606,7 +606,7 @@ extension NativeWorkspaceShellTests {
                 var profile = WorkspaceProfile(tile: tile)
                 profile.host = "127.0.0.1"
                 profile.port = port
-                if tile.id == "vm104" { profile.dynamicResolution = false }
+                if tile.id == "vm104" { profile.dynamicResolution = true }
                 try store.save(profile: profile)
             }
         }) { window in
@@ -617,7 +617,7 @@ extension NativeWorkspaceShellTests {
                 try #require(card.tile.host == "127.0.0.1" && card.tile.port == port)
                 let session = try #require(RDPDesktopSession(tile: card.tile, generation: 1, username: nil, password: nil))
                 defer { session.disconnect() }
-                #expect(session.display.dynamicResolution == (card.tile.id != "vm104"))
+                #expect(session.display.dynamicResolution == (card.tile.id == "vm104"))
             }
         }
     }

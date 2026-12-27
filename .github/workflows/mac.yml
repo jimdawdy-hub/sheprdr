@@ -1,0 +1,72 @@
+name: Mac
+on:
+  pull_request:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Apple Silicon, runner: macos-15 }
+          - { name: Intel, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cliphub/go.mod
+          cache-dependency-path: cliphub/go.sum
+      - uses: actions/cache/restore@v4
+        id: libs
+        with:
+          path: vendor/build/mac-libs
+          key: mac-libs-${{ runner.arch }}-${{ hashFiles('scripts/build-mac-libs.sh') }}
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: scripts/build-mac-libs.sh
+      # Save before the tests so a failed run does not rebuild the libraries.
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vendor/build/mac-libs
+          key: ${{ steps.libs.outputs.cache-primary-key }}
+      - name: Use those libraries
+        run: |
+          libs="$PWD/vendor/build/mac-libs"
+          {
+            echo "OPENSSL_ROOT_DIR=$libs/openssl"
+            echo "PKG_CONFIG_PATH=$libs/opus/lib/pkgconfig:$libs/libusb/lib/pkgconfig:$libs/json-c/lib/pkgconfig"
+            echo "CMAKE_PREFIX_PATH=$libs/opus:$libs/libusb:$libs/json-c"
+          } >> "$GITHUB_ENV"
+      - run: make native-deps
+      - run: make package-mac
+      - run: python3 scripts/tests/test_package_mac.py app/.build/Sheprdr.app
+      - run: ditto -c -k --keepParent app/.build/Sheprdr.app "Sheprdr-macOS-$(uname -m).zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sheprdr-${{ matrix.name }}
+          path: Sheprdr-macOS-*.zip
+      # Swift ends the test program with a success status if its main run loop stops. On macOS 15
+      # that happens partway through the full suite, so run two halves and require each final count.
+      - name: Test the workspace window
+        run: |
+          make test-native SWIFT_FLAGS="--filter NativeWorkspaceShellTests" 2>&1 | tee window.log
+          grep -E 'Test run with [1-9][0-9]* tests.* passed' window.log
+      - name: Test everything else
+        if: ${{ !cancelled() }}
+        run: |
+          make test-native SWIFT_FLAGS="--skip NativeWorkspaceShellTests" 2>&1 | tee rest.log
+          grep -E 'Test run with [1-9][0-9]* tests.* passed' rest.log

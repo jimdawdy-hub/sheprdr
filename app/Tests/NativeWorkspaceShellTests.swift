@@ -3,6 +3,16 @@ import AppKit
 import Testing
 @testable import SheprdrCompanion
 
+@MainActor private final class FullScreenEntry: NSObject {
+    var finished = false
+    init(_ window: NSWindow) {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(finish),
+                                               name: NSWindow.didEnterFullScreenNotification, object: window)
+    }
+    @objc private func finish(_ notification: Notification) { finished = true }
+}
+
 // WindowServer can cover every window during a test run. Drive both states explicitly.
 final class PresentationTestWindow: NSWindow {
     var covered = false
@@ -600,7 +610,7 @@ struct NativeWorkspaceShellTests {
             cards[1].primary.performClick(nil)
             #expect(drawer.title == "Offline (3)")
             #expect(waiting.disconnected)
-            #expect(!buttons("Connect", in: window).filter { $0.identifier?.rawValue == "vm104" }.isEmpty)
+            #expect(buttons("Connect", in: window).contains { $0.identifier?.rawValue == "vm104" })
         }
     }
 
@@ -733,9 +743,10 @@ struct NativeWorkspaceShellTests {
                 try #require(condition(), "Timed out waiting for \(transition)")
             }
             if fullscreen {
+                let entry = FullScreenEntry(window)
                 window.toggleFullScreen(nil)
-                try await waitFor("full screen") { window.styleMask.contains(.fullScreen) }
-                // Wait for the entry animation before exercising a second transition.
+                // macOS ignores a second transition until the entry animation ends.
+                try await waitFor("full screen") { entry.finished }
                 try await Task.sleep(for: .seconds(1))
                 try #require(window.styleMask.contains(.fullScreen),
                              "macOS cancelled full-screen entry. Run in an unlocked graphical session.")

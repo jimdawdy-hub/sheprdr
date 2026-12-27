@@ -42,7 +42,7 @@ openssl_root=${OPENSSL_ROOT_DIR:-}
 c_flags=${CFLAGS:-}
 cxx_flags=${CXXFLAGS:-}
 if [[ $(uname -s) == Darwin ]]; then
-    platform_flags+=(-DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0)
+    platform_flags+=("-DCMAKE_OSX_ARCHITECTURES=$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0)
     # Use WinPR's built-in NLA support on Macs without Homebrew's legacy provider.
     platform_flags+=(-DWITH_INTERNAL_MD4=ON -DWITH_INTERNAL_RC4=ON)
     # FreeRDP uses the system VideoToolbox decoder on the Mac.
@@ -51,6 +51,8 @@ if [[ $(uname -s) == Darwin ]]; then
     if [[ -z "$openssl_root" ]] && command -v brew >/dev/null 2>&1; then
         openssl_root=$(brew --prefix openssl@3)
     fi
+    # Clang does not search Homebrew's Apple Silicon prefix by default.
+    c_flags+=" -I\"$(pkg-config --variable=includedir opus)\""
 fi
 if [[ -n "$openssl_root" ]]; then
     platform_flags+=("-DOPENSSL_ROOT_DIR=$openssl_root")

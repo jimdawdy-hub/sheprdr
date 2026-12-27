@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Assemble local Intel SDK artifacts and an ad-hoc signed app bundle."""
+"""Assemble SDK artifacts and an ad-hoc signed app bundle for this Mac's architecture."""
 
 import argparse
 from pathlib import Path
+import platform
 import plistlib
 import shutil
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-INTEL_SLICE = "macos-x86_64"
+ARCH = platform.machine()
+SLICE = f"macos-{ARCH}"
 
 
 def run(*args):
@@ -37,43 +39,43 @@ def xcframeworks(prefix, destination):
     ]:
         archive_name = f"libsheprdr_{name}_xc.a"
         bundle = destination / f"Sheprdr-{name}.xcframework"
-        slice_path = bundle / INTEL_SLICE
+        slice_path = bundle / SLICE
         include = slice_path / "Headers"
         include.mkdir(parents=True, exist_ok=True)
         run(
-            "libtool", "-static", "-arch_only", "x86_64", "-o", slice_path / archive_name,
+            "libtool", "-static", "-arch_only", ARCH, "-o", slice_path / archive_name,
             *(prefix / "lib" / f"lib{archive}.a" for archive in archives),
         )
-        assert_intel(slice_path / archive_name)
+        assert_arch(slice_path / archive_name)
         for header in headers:
             shutil.copy2(prefix / "include" / header, include)
         with (bundle / "Info.plist").open("wb") as out:
             plistlib.dump({
                 "AvailableLibraries": [{
                     "HeadersPath": "Headers",
-                    "LibraryIdentifier": INTEL_SLICE,
+                    "LibraryIdentifier": SLICE,
                     "LibraryPath": archive_name,
-                    "SupportedArchitectures": ["x86_64"],
+                    "SupportedArchitectures": [ARCH],
                     "SupportedPlatform": "macos",
                 }],
                 "CFBundlePackageType": "XFWK",
                 "XCFrameworkFormatVersion": "1.0",
             }, out)
-        # Consume the Intel slice from SwiftPM's existing system-library targets.
+        # Consume the slice from SwiftPM's existing system-library targets.
         pkgconfig = destination / "pkgconfig"
         pkgconfig.mkdir(exist_ok=True)
         (pkgconfig / f"sheprdr-{name}.pc").write_text(
-            f'slice=${{pcfiledir}}/../{bundle.name}/{INTEL_SLICE}\n\n'
-            f"Name: sheprdr-{name}\nDescription: Sheprdr Intel XCFramework slice\nVersion: 0.1.0\n"
+            f'slice=${{pcfiledir}}/../{bundle.name}/{SLICE}\n\n'
+            f"Name: sheprdr-{name}\nDescription: Sheprdr XCFramework slice\nVersion: 0.1.0\n"
             f"Requires: {requirements}\n"
             f'Libs: -L"${{slice}}" -lsheprdr_{name}_xc\nCflags: -I"${{slice}}/Headers"\n',
             encoding="utf-8",
         )
 
 
-def assert_intel(path):
-    if output("lipo", "-archs", path) != "x86_64":
-        raise RuntimeError(f"Expected an x86_64 artifact at {path}")
+def assert_arch(path):
+    if output("lipo", "-archs", path) != ARCH:
+        raise RuntimeError(f"Expected an {ARCH} artifact at {path}")
 
 
 def linked_paths(binary, is_library):
@@ -118,7 +120,7 @@ def runtime_libraries(prefix, frameworks, binary, helpers, licenses):
                 copies[name] = source
                 shutil.copy2(source, installed)
                 installed.chmod(0o755)
-                assert_intel(installed)
+                assert_arch(installed)
                 queue.append((installed, True))
                 for filename in ("LICENSE", "LICENSE.txt", "COPYING"):
                     notice = source.parent.parent / filename
@@ -168,7 +170,7 @@ def bundle(prefix, destination, executable, helper, swift_checkout):
         ]:
             shutil.copy2(source, target)
             target.chmod(0o755)
-            assert_intel(target)
+            assert_arch(target)
         for name, notice in [
             ("Sheprdr", ROOT / "LICENSE"),
             ("freerdp", ROOT / "vendor/src/freerdp/LICENSE"),
