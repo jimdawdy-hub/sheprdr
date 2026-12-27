@@ -38,11 +38,22 @@ public:
             if (w <= 0 || h <= 0 || w > 8192 || h > 8192) return {};
             convert = sws_getCachedContext(convert, w, h, AVPixelFormat(frame->format), w, h,
                                            AV_PIX_FMT_BGRA, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
-            QImage image(w, h, QImage::Format_RGB32);
-            if (!convert || image.isNull()) throw QString("Cannot allocate a video frame.");
-            uint8_t *planes[] = {image.bits(), nullptr, nullptr, nullptr};
-            int strides[] = {int(image.bytesPerLine()), 0, 0, 0};
-            if (sws_scale(convert, frame->data, frame->linesize, 0, h, planes, strides) != h) return {};
+            if (!convert) throw QString("Cannot convert the video format.");
+            // Let FFmpeg pad each row for vectorized stores, including the last row.
+            auto rgb = av_frame_alloc();
+            if (!rgb) throw QString("Cannot allocate a video frame.");
+            rgb->format = AV_PIX_FMT_BGRA;
+            rgb->width = w;
+            rgb->height = h;
+            if (av_frame_get_buffer(rgb, 64) < 0) {
+                av_frame_free(&rgb);
+                throw QString("Cannot allocate video pixels.");
+            }
+            QImage image(rgb->data[0], w, h, rgb->linesize[0], QImage::Format_RGB32, [](void *ptr) {
+                auto output = static_cast<AVFrame *>(ptr);
+                av_frame_free(&output);
+            }, rgb);
+            if (sws_scale(convert, frame->data, frame->linesize, 0, h, rgb->data, rgb->linesize) != h) return {};
             latest = std::move(image);
         }
         return latest;

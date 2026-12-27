@@ -40,6 +40,17 @@ private slots:
         QVERIFY(first.pixelColor(80, 48).red() > 240);
     }
 
+    void laptopResolutions() {
+        auto decoder = createDecoder();
+        for (auto size : {"1366x768", "1400x1050"}) {
+            auto frame = decoder->decode(sample("red", size));
+            QVERIFY(!frame.isNull());
+            auto last = frame.pixelColor(frame.width() - 1, frame.height() - 1);
+            QVERIFY(last.red() > 240 && last.green() < 20 && last.blue() < 20);
+            QVERIFY(frame.bytesPerLine() >= 4 * frame.width());
+        }
+    }
+
     void serverReplies() {
         auto valid = QByteArray(R"(<root status_code="200"><uniqueid>abc</uniqueid>
             <PairStatus>1</PairStatus><appversion>7.1.431.-1</appversion>
@@ -73,9 +84,9 @@ private slots:
     }
 
 private:
-    static QByteArray sample(const QString &color) {
+    static QByteArray sample(const QString &color, const QString &size = "160x96") {
         QProcess process;
-        process.start("ffmpeg", {"-loglevel", "error", "-f", "lavfi", "-i", "color=" + color + ":s=160x96",
+        process.start("ffmpeg", {"-loglevel", "error", "-f", "lavfi", "-i", "color=" + color + ":s=" + size,
                                  "-frames:v", "1", "-c:v", "libx264", "-tune", "zerolatency", "-f", "h264", "pipe:1"});
         if (!process.waitForFinished(5000) || process.exitCode()) qFatal("H.264 test fixture failed");
         return process.readAllStandardOutput();
