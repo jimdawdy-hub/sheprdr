@@ -10,9 +10,11 @@ class QPushButton;
 class Screen;
 
 class Tile final : public QWidget {
+    Q_OBJECT
 public:
     Tile(Profile profile, CredentialStore &store);
     ~Tile() override;
+    quint64 presentedFrames() const;
 private:
     void toggle(bool replacePassword = false);
     void showStatus(QString text);

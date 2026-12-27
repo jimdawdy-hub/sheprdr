@@ -22,6 +22,7 @@ public:
         image = std::move(frame);
         update();
     }
+    quint64 presented = 0;
 
     void releaseAll() {
         for (int key : std::exchange(keys, {})) session->send({Input::Key, key});
@@ -42,6 +43,10 @@ private:
         if (!image.isNull()) {
             painter.setRenderHint(QPainter::SmoothPixmapTransform);
             painter.drawImage(content(), image);
+            if (painted != image.cacheKey()) {
+                painted = image.cacheKey();
+                ++presented;
+            }
         }
         if (hasFocus()) {
             painter.setPen(QPen(QColor("#50d9be"), 2));
@@ -122,6 +127,7 @@ private:
 
     Session *&session;
     QImage image;
+    qint64 painted = 0;
     QSet<int> keys, buttons;
     bool syncLocks = true;
     QPoint last;
@@ -196,6 +202,10 @@ Tile::Tile(Profile p, CredentialStore &credentials)
         screen->show();
     });
     timer->start(16);
+}
+
+quint64 Tile::presentedFrames() const {
+    return screen->presented;
 }
 
 Tile::~Tile() {

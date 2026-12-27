@@ -136,6 +136,7 @@ private slots:
         accept->click();
         QTRY_VERIFY(screen->isVisible());
         QTRY_VERIFY(peer.frames.load() > 1);
+        QTRY_VERIFY_WITH_TIMEOUT(tile.presentedFrames() > 1, 500);
         auto image = screen->grab().toImage();
         auto content = QSize(800,600).scaled(image.size(), Qt::KeepAspectRatio);
         auto pixel = image.pixelColor((image.width()-content.width())/2+8,
