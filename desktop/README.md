@@ -58,9 +58,12 @@ Moonlight tile in file order. It ignores unrelated sections. Connect each
 tile separately. Click its picture to direct keyboard and pointer input to
 it. The green outline shows which tile has focus.
 
-**Ctrl+Shift+Space returns control to the local computer.** Sheprdr reserves
-this combination, so it is unavailable to the remote application. You can
-also click outside the picture. Changing focus releases held keys and buttons.
+**Ctrl+Alt+Shift+Z returns control to the local computer.** On a non-Latin
+layout, use the physical position of Z on a US keyboard. Ctrl+Shift+Space
+goes to the selected desktop. Adding Super to the release shortcut sends
+the whole combination to the desktop when shortcut forwarding is active.
+You can also click outside the picture. Changing focus releases held keys
+and buttons.
 If the network has already failed, the client can only clear its local
 state. Click Reconnect to create a fresh session.
 

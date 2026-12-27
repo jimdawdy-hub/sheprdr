@@ -1,8 +1,12 @@
 #pragma once
+#include <QKeyCombination>
 #include <functional>
 #include <memory>
 
 class QWindow;
+
+inline constexpr QKeyCombination localKeyboardShortcut{
+    Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier, Qt::Key_Z};
 
 struct ShortcutCapture {
     virtual ~ShortcutCapture() = default;

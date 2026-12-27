@@ -108,7 +108,17 @@ private slots:
         QCOMPARE(titles.last()->text(), "Second");
     }
 
+    void localEscape_data() {
+        QTest::addColumn<int>("key");
+        QTest::addColumn<int>("scan");
+        QTest::newRow("US") << int(Qt::Key_Z) << 52;
+        QTest::newRow("German Z") << int(Qt::Key_Z) << 29;
+        QTest::newRow("Cyrillic Ya") << int(U'Я') << 52;
+    }
+
     void localEscape() {
+        QFETCH(int, key);
+        QFETCH(int, scan);
         MemoryStore store;
         RdpPeer peer;
         Profile profile;
@@ -125,30 +135,78 @@ private slots:
         QTest::mousePress(screen, Qt::LeftButton);
         QVERIFY(screen->hasFocus());
         sendKey(37, true);
+        sendKey(64, true);
         sendKey(50, true);
-        QTRY_COMPARE(peer.presses.load(), 2);
-        QKeyEvent escape(QEvent::KeyPress, Qt::Key_Space, Qt::ControlModifier | Qt::ShiftModifier,
-                         65, 0, 0);
+        QTRY_COMPARE(peer.presses.load(), 3);
+        QKeyEvent escape(QEvent::KeyPress, key, Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier,
+                         scan, 0, 0);
         QApplication::sendEvent(screen, &escape);
         QVERIFY(!screen->hasFocus());
-        QTRY_COMPARE(peer.releases.load(), 2);
+        QTRY_COMPARE(peer.releases.load(), 3);
+        QCOMPARE(peer.presses.load(), 3);
+        QCOMPARE(peer.keyUps[0x1d].load(), 1); // Ctrl
+        QCOMPARE(peer.keyUps[0x38].load(), 1); // Alt
+        QCOMPARE(peer.keyUps[0x2a].load(), 1); // Shift
         QTRY_COMPARE(peer.buttonUps.load(), 1);
         QTest::mouseRelease(screen, Qt::LeftButton);
-        sendKey(65, false);
+        sendKey(scan, false);
         sendKey(37, false);
+        sendKey(64, false);
         sendKey(50, false);
         sendKey(38, true);
         sendKey(38, false);
         auto keyboard = window.findChild<QLabel *>("keyboard");
         QVERIFY(keyboard && keyboard->text().contains("Local"));
         QTest::mouseClick(screen, Qt::LeftButton);
-        QVERIFY(keyboard->text().contains("Ctrl+Shift+Space"));
+        QVERIFY(keyboard->text().contains("Ctrl+Alt+Shift+Z"));
         sendKey(56, true);
         sendKey(56, false);
         QTRY_COMPARE(peer.lastKey.load(), 0x30);
-        QCOMPARE(peer.presses.load(), 3);
-        QCOMPARE(peer.releases.load(), 3);
+        QCOMPARE(peer.presses.load(), 4);
+        QCOMPARE(peer.releases.load(), 4);
         QCOMPARE(peer.buttonUps.load(), 2);
+    }
+
+    void otherShortcutsStayRemote() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile profile;
+        profile.host = "127.0.0.1";
+        profile.port = peer.serverPort();
+        profile.size = QSize(800, 600);
+        profile.pin = peer.identity.pin();
+        Workspace window({profile}, store);
+        window.show();
+        window.activateWindow();
+        window.findChild<QPushButton *>("connection")->click();
+        auto screen = window.findChild<QWidget *>("screen");
+        QTRY_VERIFY(screen->isVisible());
+        QTest::mouseClick(screen, Qt::LeftButton);
+        const auto ctrl = Qt::ControlModifier, alt = Qt::AltModifier, shift = Qt::ShiftModifier;
+        struct Shortcut {
+            int key, scan;
+            Qt::KeyboardModifiers modifiers;
+            int rdpCode;
+        };
+        const Shortcut shortcuts[] = {
+            {Qt::Key_Space, 65, ctrl | shift, 0x39},
+            {Qt::Key_Z, 52, ctrl | shift, 0x2c},
+            {Qt::Key_Z, 52, ctrl | alt, 0x2c},
+            {Qt::Key_Z, 52, alt | shift, 0x2c},
+            {Qt::Key_Z, 52, ctrl | alt | shift | Qt::MetaModifier, 0x2c},
+            {Qt::Key_Y, 52, ctrl | alt | shift, 0x2c}, // German Y
+        };
+        int expected = 0;
+        for (const auto &[key, scan, mods, rdpCode] : shortcuts) {
+            for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+                QKeyEvent event(type, key, mods, scan, 0, 0);
+                QApplication::sendEvent(screen, &event);
+            }
+            QVERIFY(screen->hasFocus());
+            ++expected;
+            QTRY_COMPARE(peer.releases.load(), expected);
+            QCOMPARE(peer.lastKey.load(), rdpCode);
+        }
     }
 
     void leaveWindow() {

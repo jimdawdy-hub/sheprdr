@@ -42,9 +42,14 @@ private slots:
         QTRY_COMPARE(peer.releases.load(), 3);
         QCOMPARE(peer.lastKey.load(), 0x38);
         QCOMPARE(shortcut({"key", "ctrl+shift+space"}), 0);
+        QTRY_COMPARE(peer.releases.load(), 6);
+        QCOMPARE(peer.keyUps[0x39].load(), 1);
+        QVERIFY(screen->hasFocus());
+        QCOMPARE(shortcut({"key", "ctrl+alt+shift+z"}), 0);
         QTRY_VERIFY(!screen->hasFocus());
-        QTRY_COMPARE(peer.releases.load(), 5);
-        QCOMPARE(peer.presses.load(), 5);
+        QTRY_COMPARE(peer.releases.load(), 9);
+        QCOMPARE(peer.presses.load(), 9);
+        QCOMPARE(peer.keyUps[0x2c].load(), 0);
         QVERIFY(keyboard->text().contains("Local"));
         if (QFile::exists("/run/sheprdr-test-keyboard")) {
             QVERIFY(!QFile::exists("/tmp/keyboard-local"));
@@ -57,8 +62,12 @@ private slots:
         QTRY_VERIFY(keyboard->text().contains("Shortcuts remote"));
         QCOMPARE(shortcut({"key", "b"}), 0);
         QTRY_COMPARE(peer.lastKey.load(), 0x30);
-        QTRY_COMPARE(peer.releases.load(), 6);
-        QCOMPARE(peer.presses.load(), 6);
+        QTRY_COMPARE(peer.releases.load(), 10);
+        QCOMPARE(peer.presses.load(), 10);
+        QCOMPARE(shortcut({"key", "ctrl+alt+shift+Super_L+z"}), 0);
+        QTRY_COMPARE(peer.releases.load(), 15);
+        QCOMPARE(peer.presses.load(), 15);
+        QVERIFY(screen->hasFocus());
         peer.drop = true;
         QTRY_VERIFY(!screen->isVisible());
         QVERIFY(keyboard->text().contains("Local"));

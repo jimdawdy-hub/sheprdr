@@ -1,6 +1,7 @@
 #pragma once
 #include "fakes.h"
 #include <QTcpServer>
+#include <array>
 #include <atomic>
 #include <thread>
 #include <vector>
@@ -11,6 +12,7 @@ public:
     TestIdentity identity;
     std::atomic_int presses{}, releases{}, lastKey{}, clicks{}, x{}, y{}, frames{};
     std::atomic_int buttonUps{};
+    std::array<std::atomic_int, 256> keyUps{};
     std::atomic_int locks{-1}, wheel{};
     std::atomic_bool drop{};
     RdpPeer();

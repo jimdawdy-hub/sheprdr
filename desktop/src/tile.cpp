@@ -78,12 +78,15 @@ private:
         if (hasFocus() && (type == QEvent::KeyPress || type == QEvent::KeyRelease)) {
             auto key = static_cast<QKeyEvent *>(event);
             bool down = type == QEvent::KeyPress;
-            if (down && key->key() == Qt::Key_Space &&
-                key->modifiers().testFlags(Qt::ControlModifier | Qt::ShiftModifier)) {
+            int code = physicalKey(key->nativeScanCode());
+            // Use the labelled Z on layouts such as QWERTZ. When the layout
+            // produces no ASCII character, also recognize the physical US Z.
+            const bool physicalZ = code == 'Z' && (key->key() == 0 || key->key() > Qt::Key_AsciiTilde);
+            if (down && !key->isAutoRepeat() && key->modifiers() == localKeyboardShortcut.keyboardModifiers() &&
+                (key->key() == localKeyboardShortcut.key() || physicalZ)) {
                 tile->setFocus();
                 return true;
             }
-            int code = physicalKey(key->nativeScanCode());
             if (!code || (key->isAutoRepeat() && (!down || !keys.contains(code)))) return true;
             if (down) keys.insert(code);
             else if (!keys.remove(code)) return true;

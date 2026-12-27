@@ -259,8 +259,12 @@ private slots:
             }
             QTRY_VERIFY(keyboard->text().contains("Shortcuts remote"));
             QCOMPARE(shortcut({"key", "ctrl+shift+space"}), 0);
+            QTRY_COMPARE(probe.releases.load(), before + 6);
+            QVERIFY(right->hasFocus());
+            QCOMPARE(shortcut({"key", "ctrl+alt+shift+z"}), 0);
             QTRY_VERIFY(!right->hasFocus());
-            QTRY_COMPARE(probe.releases.load(), before + 5);
+            QTRY_COMPARE(probe.releases.load(), before + 9);
+            QCOMPARE(probe.presses.load(), before + 9);
             QCOMPARE(probe.modifiers.load(), 0);
             QTest::mouseClick(right, Qt::LeftButton);
             QTRY_VERIFY(keyboard->text().contains("Shortcuts remote"));

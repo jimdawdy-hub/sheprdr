@@ -1,5 +1,7 @@
 #include "workspace.h"
+#include "shortcuts.h"
 #include <QHBoxLayout>
+#include <QKeySequence>
 #include <QLabel>
 
 Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
@@ -27,7 +29,8 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
                 return;
             }
             const QString status = shortcuts ? "Shortcuts remote" : "Shortcuts local";
-            keyboard->setText("Remote keyboard  ·  " + status + "  ·  Ctrl+Shift+Space to release");
+            keyboard->setText("Remote keyboard  ·  " + status + "  ·  " +
+                              QKeySequence(localKeyboardShortcut).toString() + " to release");
         });
     }
     setStyleSheet(R"(

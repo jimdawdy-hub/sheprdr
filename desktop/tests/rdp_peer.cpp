@@ -21,8 +21,10 @@ static RdpPeer &owner(rdpInput *input) {
 static BOOL keyboard(rdpInput *input, UINT16 flags, UINT8 code) {
     auto &server = owner(input);
     server.lastKey = code | (flags & KBD_FLAGS_EXTENDED);
-    if (flags & KBD_FLAGS_RELEASE) ++server.releases;
-    else ++server.presses;
+    if (flags & KBD_FLAGS_RELEASE) {
+        ++server.keyUps[code];
+        ++server.releases;
+    } else ++server.presses;
     return TRUE;
 }
 
