@@ -19,6 +19,18 @@ int number(const toml::table &tile, std::string_view name, int limit) {
         throw QString("Invalid tile field %1.").arg(QString::fromUtf8(name.data(), name.size()));
     return int(value);
 }
+
+bool validHost(QString host) {
+    if (host.contains(':'))
+        return !host.contains('%') && host.trimmed() == host &&
+               QHostAddress(host).protocol() == QAbstractSocket::IPv6Protocol;
+    if (host.endsWith('.')) host.chop(1);
+    if (host.size() > 253) return false;
+    static const QRegularExpression label(R"(^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\z)");
+    for (const auto &part : host.split('.'))
+        if (!label.match(part).hasMatch()) return false;
+    return true;
+}
 }
 
 QList<Profile> profiles(const QByteArray &text) {
@@ -43,11 +55,11 @@ QList<Profile> profiles(const QByteArray &text) {
             ids.insert(p.id);
             p.label = field(tile, "label");
             p.host = field(tile, "host");
-            static const QRegularExpression dns(R"(^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.?\z)");
-            if (p.host.size() > 253 || (!dns.match(p.host).hasMatch() && QHostAddress(p.host).isNull()))
-                throw QString("Expected a DNS name or IP address.");
+            if (!validHost(p.host)) throw QString("Expected a DNS name or IP address.");
             p.size = QSize(number(tile, "width", 8192), number(tile, "height", 8192));
             if (kind == "moonlight") {
+                if (tile.contains("port") || tile.contains("username") || tile.contains("certificate_sha256"))
+                    throw QString("Moonlight tiles cannot use port, username or certificate_sha256.");
                 if (field(tile, "codec") != "h264") throw QString("Sunshine requires H.264.");
                 p.port = 47989;
                 p.app = field(tile, "app");
@@ -55,8 +67,13 @@ QList<Profile> profiles(const QByteArray &text) {
                 result << p;
                 continue;
             }
+            if (tile.contains("app") || tile.contains("codec") || tile.contains("fps"))
+                throw QString("RDP tiles cannot use app, codec or fps.");
             p.port = number(tile, "port", 65535);
             p.username = field(tile, "username", true);
+            static const QRegularExpression control(R"([\p{Cc}\p{Cf}])");
+            if (p.username.toUtf8().size() > 255 || control.match(p.username).hasMatch())
+                throw QString("Invalid RDP username.");
             const auto pin = field(tile, "certificate_sha256", true);
             static const QRegularExpression fingerprint(
                 R"(^([a-fA-F0-9]{64}|([a-fA-F0-9]{2}:){31}[a-fA-F0-9]{2})\z)");

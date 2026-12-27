@@ -24,6 +24,8 @@ private slots:
         QCOMPARE(tile.app, "Desktop");
         QCOMPARE(tile.fps, 30);
         QCOMPARE(tile.port, 47989);
+        for (auto field : {"port=51389", "certificate_sha256='bad'", "username='alex'"})
+            QVERIFY_EXCEPTION_THROWN(profiles(toml + field), QString);
         QVERIFY_EXCEPTION_THROWN(profiles(toml.replace("h264", "av1")), QString);
     }
 

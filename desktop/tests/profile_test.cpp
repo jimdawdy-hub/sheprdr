@@ -53,6 +53,31 @@ private slots:
         QVERIFY_EXCEPTION_THROWN(profiles(base + "port=3389" + base + "port=3389"), QString);
     }
 
+    void connectionFields_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::newRow("control in username") << QByteArray("username=\"alex\\nlab\"");
+        QTest::newRow("long UTF-8 username") << ("username='" + QByteArray("é").repeated(128) + "'");
+        QTest::newRow("unexpected app") << QByteArray("app='Desktop'");
+        QTest::newRow("unexpected codec") << QByteArray("codec='h264'");
+        QTest::newRow("unexpected fps") << QByteArray("fps=30");
+    }
+
+    void connectionFields() {
+        QFETCH(QByteArray, field);
+        const QByteArray rdp = "[[tiles]]\nid='lab'\nlabel='Lab'\nkind='rdp'\n"
+                               "host='lab.example'\nport=3389\nwidth=1280\nheight=720\n";
+        QVERIFY_EXCEPTION_THROWN(profiles(rdp + field), QString);
+    }
+
+    void invalidHosts() {
+        const QByteArray rdp = "[[tiles]]\nid='lab'\nlabel='Lab'\nkind='rdp'\n"
+                               "port=3389\nwidth=1280\nheight=720\nhost=";
+        for (auto host : {"'-lab.example'", "'lab-.example'", "'lab_name'", "'::1%2'"})
+            QVERIFY_EXCEPTION_THROWN(profiles(rdp + host), QString);
+        QCOMPARE(profiles(rdp + "'lab-2.example.'").first().host, "lab-2.example.");
+        QCOMPARE(profiles(rdp + "'::1'").first().host, "::1");
+    }
+
     void physicalKeys() {
         QCOMPARE(physicalKey(38), 0x41);  // A
         QCOMPARE(physicalKey(37), 0xa2);  // Left Ctrl

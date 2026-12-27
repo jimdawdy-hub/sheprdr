@@ -58,8 +58,9 @@ Moonlight tile in file order. It ignores unrelated sections. Connect each
 tile separately. Click its picture to direct keyboard and pointer input to
 it. The green outline shows which tile has focus.
 
-**Ctrl+Shift+Space returns control to the local computer.** You can also
-click outside the picture. Changing focus releases held keys and buttons.
+**Ctrl+Shift+Space returns control to the local computer.** Sheprdr reserves
+this combination, so it is unavailable to the remote application. You can
+also click outside the picture. Changing focus releases held keys and buttons.
 If the network has already failed, the client can only clear its local
 state. Click Reconnect to create a fresh session.
 
@@ -78,7 +79,9 @@ Sunshine pairing keys in the system keyring. Leave secrets out of the
 workspace file. Tests use an in-memory store and disposable loopback peers.
 
 For a Moonlight tile, use `kind = "moonlight"`, `codec = "h264"` and the
-Sunshine app name, width, height and fps. Enter the displayed PIN on the
+Sunshine app name, width, height and fps. Like the Mac app, Sheprdr uses
+Sunshine's default discovery port. The `port`, `username` and
+`certificate_sha256` fields apply only to RDP. Enter the displayed PIN on the
 Sunshine host and check the fingerprint before approving. The client resumes
 that app if it is already running and refuses to interrupt a different app.
 If Sunshine forgets the client, click Pair again and repeat the PIN check.
@@ -91,7 +94,8 @@ commit `de2467e433821664cdd2224aad8c89a625be1ad9`.
 The tile header identifies the decoder that produced the picture. For H.264,
 Sheprdr tries NVIDIA NVDEC and VA-API on accessible render devices. It falls
 back to software if initialization, decoding or transfer to system memory
-fails. RDP uses the pinned FreeRDP software graphics pipeline.
+fails. Reconnecting tries hardware again. RDP uses the pinned FreeRDP
+software graphics pipeline.
 
 A changed certificate blocks connection. After independently verifying a
 planned certificate replacement, remove only the old approval in the
