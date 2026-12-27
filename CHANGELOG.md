@@ -1,8 +1,10 @@
 # Sheprdr changelog
 
-## [v.0.1.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.1.0) (2026-12-26)
+## [v.0.1.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0) (2026-12-27)
 
 ### Upgrading
+
+The app is the same Intel Mac build 3 as the December 26 prerelease. If you already installed it, you can keep it. The source package now uses example names in the documentation, sample configuration and tests.
 
 - **Cotal is off by default.** Existing agent assignments stay in the file. To start the watcher, open **Settings → Integrations**, enable Cotal and save. The workspace also works without a `[cotal]` section.
 - **Clipboard preferences carry forward.** The four v.0.0.2 modes still work, including `none` and `mac_to_guest`. New workspaces default to `focused`. If your existing profile uses `shared`, new copies can reach every connected clipboard peer, now including native RDP peers without SSH.
@@ -32,7 +34,7 @@
 - Drop files onto a desktop with SSH and SFTP configured. Confirm the destination before transfer. Each drop requires unique filenames. Progress counts completed files. Only completed uploads replace matching filenames. An interruption can leave a hidden `.sheprdr-<id>.part` file.
 - Open SSH in Terminal, request Linux CPU, memory and GPU readings, confirm an xrdp or Sunshine service restart, or send a Wake-on-LAN packet to a configured adapter.
 
-[Installation and limits](README.md) · [Compare with v.0.0.2](https://github.com/jimdawdy-hub/sheprdr/compare/v.0.0.2..v.0.1.0)
+[Installation and limits](README.md) · [Compare with v.0.0.2](https://github.com/jimdawdy-hub/sheprdr/compare/v.0.0.2...v0.1.0)
 
 ## [v.0.0.2](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.0.2) (2026-12-20)
 

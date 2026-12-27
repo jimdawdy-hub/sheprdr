@@ -2,7 +2,7 @@
 
 Sheprdr puts RDP and Sunshine desktops in one Intel Mac workspace. Switch layouts, move a desktop to another monitor, and paste text into the focused guest. Cotal is optional and off by default.
 
-**[v.0.1.0 for Intel Mac](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.1.0)** is a prerelease for macOS 14 or later. See the [changelog](CHANGELOG.md) and [Windows and Linux setup](#connect-to-a-windows-or-linux-desktop).
+**[v0.1.0 for Intel Mac](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0)** requires macOS 14 or later. See the [changelog](CHANGELOG.md) and [Windows and Linux setup](#connect-to-a-windows-or-linux-desktop).
 
 **Upgrading from v.0.0.2** — Keep your existing profile. All four clipboard modes still work, including disabled sharing. Check **Settings → Clipboard** before connecting. In Shared mode, connected RDP desktops can now receive new copies without SSH. New workspaces use Focused mode. Enable Cotal under **Settings → Integrations** to restore the agent roster.
 
@@ -10,12 +10,12 @@ A separate [Linux prototype](desktop/README.md) puts one RDP desktop and one Sun
 
 ## Install on the Mac
 
-Download `Sheprdr-v.0.1.0-macOS-x86_64.zip` and `SHA256SUMS` from the [release page](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.1.0). In the download directory, compare the ZIP checksum with the published value, extract the app and verify the bundle.
+Download `Sheprdr-v0.1.0-macOS-x86_64.zip` and `SHA256SUMS` from the [release page](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0). In the download directory, compare the ZIP checksum with the published value, extract the app and verify the bundle.
 
 ```sh
-shasum -a 256 Sheprdr-v.0.1.0-macOS-x86_64.zip
-ditto -x -k Sheprdr-v.0.1.0-macOS-x86_64.zip Sheprdr-v.0.1.0
-codesign --verify --deep --strict Sheprdr-v.0.1.0/Sheprdr.app
+shasum -a 256 Sheprdr-v0.1.0-macOS-x86_64.zip
+ditto -x -k Sheprdr-v0.1.0-macOS-x86_64.zip Sheprdr-v0.1.0
+codesign --verify --deep --strict Sheprdr-v0.1.0/Sheprdr.app
 ```
 
 This Intel build is ad-hoc signed and has no Apple notarization. macOS may block opening a downloaded build. You can build from source using the instructions below. Quit the previous version before opening the new app so only one copy manages the clipboard.
@@ -217,7 +217,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 
 ## Known issues and limits
 
-- This alpha targets Intel macOS. The earlier acceptance run covered macOS 14.8.7. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
+- This release targets Intel Macs. The earlier acceptance run covered macOS 14.8.7. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
 - A saved Sunshine identity may prompt for Keychain access. If the stream times out while the prompt is open, approve it in the foreground and reconnect.
 - Sunshine clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
 - Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
@@ -228,7 +228,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 
 Run `make test` for the shared tests and `make test-native` on the Intel Mac for the native bridge and app suites. For a disposable Wayland test compositor, set `SHEPRDR_WAYLAND_TEST_DISPLAY` to its absolute socket path under `/tmp` and have `wl-copy` and `wl-paste` available.
 
-Run the native suite in an unlocked graphical session so macOS can enter and leave full screen. On the Intel test Mac, standalone Command Line Tools required a SwiftPM overlay for Swift Testing. The [build record](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7264869281) shows that setup and the verification commands. [Original implementation handoff and test plan](https://github.com/jimdawdy-hub/sheprdr/blob/v.0.1.0/ARCHITECTURE.md)
+Run the native suite in an unlocked graphical session so macOS can enter and leave full screen. On the Intel test Mac, standalone Command Line Tools required a SwiftPM overlay for Swift Testing. The [build record](https://github.com/jimdawdy-hub/sheprdr/pull/3#issuecomment-7264869281) shows that setup and the verification commands. [Original implementation handoff and test plan](https://github.com/jimdawdy-hub/sheprdr/blob/v0.1.0/ARCHITECTURE.md)
 
 Set `SHEPRDR_FRAME_STATS=1` before launching from a terminal to emit opt-in JSON frame samples to stderr. Use counter differences within the same connection generation and Moonlight renderer epoch. RDP reports drawn and coalesced framebuffer revisions. Moonlight reports submissions and sequence gaps, plus AVFoundation presentation and drop counters on macOS 14.4 or later.
 
@@ -240,4 +240,4 @@ The new Linux client in `desktop/` uses [GPLv3](desktop/LICENSE).
 
 Sheprdr's original source is available under the [MIT License](LICENSE). Third-party dependencies and generated Wayland protocol files retain their own licenses and notices. The Mac bundle ships the application and dependency notices in `Contents/Resources/Licenses`, including the [GPLv3 license for the pinned Moonlight common library](https://github.com/moonlight-stream/moonlight-common-c/blob/f900dd4767759c7b9d0e93bcea666b55c69ea62f/LICENSE.txt).
 
-The [Intel release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v.0.1.0) includes `Sheprdr-0.1.0-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.
+The [Intel release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.1.0) includes `Sheprdr-0.1.0-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.
