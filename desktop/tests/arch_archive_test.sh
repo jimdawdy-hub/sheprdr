@@ -9,6 +9,11 @@ pacman -Qp "$pkg" | grep -Fx "sheprdr $version-1"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 bsdtar -xf "$pkg" -C "$work"
+qt_version=$(pkg-config --modversion Qt6Core)
+if ! grep -Fxq "depend = qt6-base>=${qt_version%.*}" "$work/.PKGINFO"; then
+    echo "Missing Qt runtime version in package metadata" >&2
+    exit 1
+fi
 if grep -Eq '^depend = (lib)?sndio([.=]|$)' "$work/.PKGINFO"; then
     echo "Unexpected sndio dependency in package metadata" >&2
     exit 1
