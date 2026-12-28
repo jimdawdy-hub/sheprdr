@@ -1,6 +1,6 @@
 # Sheprdr for Linux
 
-This Qt 6 client is a prototype. Files in this directory use GPL-3.0-only.
+This is the Qt 6 version of Sheprdr for Linux. Files in this directory use GPL-3.0-only.
 The existing Sheprdr bridges and Mac app retain their original licenses.
 
 ## Install on Arch Linux
@@ -11,14 +11,16 @@ system upgrade. Pacman checks the FFmpeg and ICU library versions. If an
 upgrade needs newer libraries, remove the old package, complete the system
 upgrade and install an updated build. Keep dependency checks enabled.
 
-1. Sign in to GitHub, open the [Linux workflow](https://github.com/jimdawdy-hub/sheprdr/actions/workflows/linux.yml)
-   and select a successful run on the branch you trust. For a review build,
-   check its commit against the PR. Download the Arch artifact and extract
-   the ZIP. It contains the package and a separate archive of the sources
-   for that build.
+1. Download `sheprdr-0.3.0-1-x86_64.pkg.tar.zst` from the
+   [v0.3.0 release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.0) and
+   [check it against `SHA256SUMS`](../README.md#install-on-arch-linux-or-omarchy).
+   To try an unreleased change, sign in to GitHub and download the Arch
+   artifact from a successful run of the
+   [Linux workflow](https://github.com/jimdawdy-hub/sheprdr/actions/workflows/linux.yml)
+   on a branch you trust.
 2. Open the `.pkg.tar.zst` file with a graphical package installer such as
    Pamac if you have one, review the dependencies and approve the install.
-   With pacman, open the extracted folder in a terminal and run
+   With pacman, open the download folder in a terminal and run
    `sudo pacman -U ./sheprdr-*-x86_64.pkg.tar.zst` with just one package there.
 3. Choose **Sheprdr** from the applications menu. The installed launcher uses
    `~/.config/sheprdr/config.toml` or the corresponding directory under
@@ -436,5 +438,4 @@ at 30 fps. RDP changes a 64×64 patch. Sunshine streams a moving rectangle.
   Tailscale discovery. Connection Doctor checks the configured desktop
   service. Verify SSH access in your terminal.
 - Saving Setup or Settings can close active connections after confirmation.
-  Keeping settings in the same file preserves Mac-only options. Linux
-  review builds contain only the features included in their branch.
+  Keeping settings in the same file preserves Mac-only options.
