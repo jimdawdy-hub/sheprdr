@@ -5,6 +5,7 @@
 #include "fakes.h"
 #include "tile.h"
 #include <QAction>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QFile>
@@ -140,6 +141,48 @@ private slots:
         window.findChild<QLineEdit *>("clipboard_session")->setText("bad login");
         click(window, "saveProfile");
         QVERIFY(!QFile::exists(path));
+    }
+
+    void hostSettings() {
+        QTemporaryDir home;
+        auto path = home.filePath("config.toml");
+        MemoryStore store;
+        Launcher window(path, store);
+        window.findChild<QLineEdit *>("host")->setText("desk.example");
+        auto usage = window.findChild<QCheckBox *>("telemetry");
+        auto directory = window.findChild<QLineEdit *>("upload_directory");
+        auto mac = window.findChild<QLineEdit *>("wake_mac");
+        auto reconnect = window.findChild<QComboBox *>("auto_reconnect");
+        QVERIFY(usage && directory && mac && reconnect);
+        usage->setChecked(true);
+        click(window, "saveProfile");
+        QVERIFY(!QFile::exists(path));
+        window.findChild<QLineEdit *>("ssh_target")->setText("guest.example");
+        directory->setText("~/../other");
+        click(window, "saveProfile");
+        QVERIFY(!QFile::exists(path));
+        directory->setText("~/Work");
+        mac->setText("01:00:00:00:00:01");
+        click(window, "saveProfile");
+        QVERIFY(!QFile::exists(path));
+        mac->setText("02:00:00:00:00:01");
+        reconnect->setCurrentIndex(2);
+        click(window, "saveProfile");
+        Document saved(path);
+        QVERIFY(!saved.all.isEmpty());
+        auto id = saved.all.first().id;
+        auto fields = saved.fields(id);
+        QVERIFY(fields.value("telemetry").toBool());
+        QCOMPARE(fields.value("upload_directory").toString(), "~/Work");
+        QCOMPARE(fields.value("wake_mac").toString(), "02:00:00:00:00:01");
+        QCOMPARE(fields.value("auto_reconnect"), QVariant(false));
+        usage->setChecked(false);
+        reconnect->setCurrentIndex(0);
+        click(window, "saveProfile");
+        fields = Document(path).fields(id);
+        QVERIFY(!fields.contains("auto_reconnect"));
+        QVERIFY(!fields.value("telemetry").toBool());
+        QCOMPARE(fields.value("upload_directory").toString(), "~/Work");
     }
 
     void announcedDesktops() {

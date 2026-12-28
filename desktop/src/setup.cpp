@@ -1,4 +1,5 @@
 #include "setup.h"
+#include "host_settings.h"
 #include "discovery.h"
 #include <QThread>
 #include <QApplication>
@@ -8,6 +9,8 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QCheckBox>
+#include <QScrollArea>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -49,7 +52,13 @@ Setup::Setup(const Document &document, std::function<void(QByteArray)> update, Q
 
     form = new QFormLayout;
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    row->addLayout(form, 3);
+    auto scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto inputs = new QWidget;
+    inputs->setLayout(form);
+    scroll->setWidget(inputs);
+    row->addWidget(scroll, 3);
     auto field = [&](QString title, QString name) {
         auto input = new QLineEdit;
         input->setObjectName(name);
@@ -82,6 +91,17 @@ Setup::Setup(const Document &document, std::function<void(QByteArray)> update, Q
     display->addItems({"Default", "wayland", "x11"});
     form->addRow("Display system", display);
     login = field("Clipboard login", "clipboard_session");
+    usage = new QCheckBox("Show host usage over SSH");
+    usage->setObjectName("telemetry");
+    form->addRow(usage);
+    directory = field("Upload folder", "upload_directory");
+    directory->setPlaceholderText("~/Downloads");
+    wake = field("Wake-on-LAN MAC", "wake_mac");
+    wake->setPlaceholderText("02:00:00:00:00:01");
+    reconnect = new QComboBox;
+    reconnect->setObjectName("auto_reconnect");
+    reconnect->addItems({"Use workspace setting", "On", "Off"});
+    form->addRow("Auto-reconnect", reconnect);
     connect(kind, &QComboBox::currentIndexChanged, this, &Setup::protocol);
     status = new QLabel;
     status->setObjectName("setupStatus");
@@ -191,6 +211,10 @@ void Setup::load(int index) {
     set(app, "app", "Desktop");
     set(ssh, "ssh_target");
     set(login, "clipboard_session");
+    set(directory, "upload_directory");
+    set(wake, "wake_mac");
+    usage->setChecked(p.value("telemetry").toBool());
+    reconnect->setCurrentIndex(!p.contains("auto_reconnect") ? 0 : p.value("auto_reconnect").toBool() ? 1 : 2);
     display->setCurrentIndex(qMax(0, display->findText(p.value("session_type").toString())));
     port->setValue(p.value("port", 3389).toInt());
     width->setValue(p.value("width", 1280).toInt());
@@ -240,8 +264,17 @@ void Setup::saveProfile() {
     static const QRegularExpression session(R"(^[A-Za-z0-9_-]{1,32}\z)");
     if (ssh->text().size() > 512 || (!ssh->text().isEmpty() && !target.match(ssh->text()).hasMatch()))
         throw QString("Enter an SSH host or user@host.");
-    if (original.value("telemetry").toBool() && ssh->text().isEmpty())
-        throw QString("Keep an SSH target while host usage is enabled.");
+    if (usage->isChecked() && ssh->text().isEmpty())
+        throw QString("Enter an SSH target for host usage.");
+    if (usage->isChecked() || original.contains("telemetry")) values["telemetry"] = usage->isChecked();
+    if (reconnect->currentIndex()) values["auto_reconnect"] = reconnect->currentIndex() == 1;
+    else if (original.contains("auto_reconnect")) values["auto_reconnect"] = QVariant{};
+    if (!directory->text().isEmpty() && !validUploadDirectory(directory->text()))
+        throw QString("Use a folder such as ~/Downloads or /srv/drop.");
+    if (!wake->text().isEmpty() && wakeAddress(wake->text()).isEmpty())
+        throw QString("Enter the hardware address of a single network adapter.");
+    optional("upload_directory", directory->text());
+    optional("wake_mac", wake->text());
     if (!login->text().isEmpty() && (ssh->text().isEmpty() || login->text() == "-" ||
                                      !session.match(login->text()).hasMatch()))
         throw QString("Enter a valid clipboard login and SSH target.");
