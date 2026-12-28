@@ -239,6 +239,16 @@ private slots:
         accept.first()->click();
         QTRY_VERIFY(left->isVisible());
         QVERIFY(right->hasFocus());
+        const auto shortcuts = Qt::ControlModifier | Qt::AltModifier;
+        QTest::keyClick(right, Qt::Key_H, shortcuts);
+        QTRY_VERIFY(!left->isVisible() && right->hasFocus());
+        QTest::keyClick(right, Qt::Key_1, shortcuts);
+        QTRY_VERIFY(left->hasFocus() && !right->isVisible());
+        QTest::keyClick(left, Qt::Key_2, shortcuts);
+        QTRY_VERIFY(right->hasFocus() && !left->isVisible());
+        QTest::keyClick(right, Qt::Key_S, shortcuts);
+        QTRY_VERIFY(left->isVisible() && right->hasFocus());
+        QTest::keyClick(right, Qt::Key_G, shortcuts);
         if (QGuiApplication::platformName() == "wayland") {
             auto keyboard = window.findChild<QLabel *>("keyboard");
             QTRY_VERIFY(keyboard->text().contains("Shortcuts remote"));

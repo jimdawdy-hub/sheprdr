@@ -131,12 +131,19 @@ QList<Tile *> Workspace::visibleTiles() const {
 }
 
 void Workspace::refresh() {
-    hosts->clear();
+    auto currentHost = hosts->currentItem() ? hosts->currentItem()->data(Qt::UserRole).toInt() : -1;
+    int row = 0;
     int disconnected = 0;
     for (auto tile : ordered()) {
         QString status = tile->ready() ? "Connected" : tile->connecting() ? "Connecting" : "Offline";
-        auto item = new QListWidgetItem(tile->configuration().label + "\n" + status, hosts);
-        item->setData(Qt::UserRole, tiles.indexOf(tile));
+        // Keep item identity across selection and status changes. Replacing
+        // the item between the two clicks would cancel a double click.
+        auto item = row < hosts->count() ? hosts->item(row) : new QListWidgetItem(hosts);
+        item->setText(tile->configuration().label + "\n" + status);
+        auto index = tiles.indexOf(tile);
+        item->setData(Qt::UserRole, index);
+        if (index == currentHost) hosts->setCurrentRow(row);
+        ++row;
         if (!tile->isWindow() && !tile->connecting()) ++disconnected;
     }
     offline->setText(QString("Offline (%1)").arg(disconnected));
@@ -191,10 +198,14 @@ void Workspace::select(Tile *tile) {
 }
 
 void Workspace::setView(View next) {
+    auto focus = QApplication::focusWidget();
+    bool typing = focus && focus->objectName() == "screen";
     view = next;
     zoomed = nullptr;
     pair.clear();
     refresh();
+    if (typing && focus->isVisible()) focus->setFocus();
+    else setFocus();
 }
 
 void Workspace::toggleZoom() {
@@ -203,12 +214,16 @@ void Workspace::toggleZoom() {
         else selected->showMaximized();
         return;
     }
+    bool typing = selected && selected->findChild<QWidget *>("screen")->hasFocus();
     zoomed = zoomed ? nullptr : selected;
     refresh();
+    if (typing && selected && selected->isVisible()) selected->focusDesktop();
+    else setFocus();
 }
 
 void Workspace::pop(Tile *tile) {
     if (!tile) return;
+    bool typing = tile->findChild<QWidget *>("screen")->hasFocus();
     zoomed = nullptr;
     if (tile->isWindow()) {
         tile->setParent(grid->parentWidget());
@@ -220,11 +235,15 @@ void Workspace::pop(Tile *tile) {
         tile->show();
     }
     refresh();
+    if (typing && tile->isVisible()) tile->focusDesktop();
+    else if (tile->isWindow()) tile->setFocus();
+    else setFocus();
 }
 
 bool Workspace::shortcut(QKeyEvent *event) {
     int key = event->key();
-    if (event->type() == QEvent::KeyRelease) return consumed.remove(key);
+    // An app switch can take the matching release out of this process.
+    if (!event->isAutoRepeat()) consumed.remove(key);
     const auto mods = Qt::ControlModifier | Qt::AltModifier;
     if (event->keyCombination() == property("releaseKey").value<QKeyCombination>())
         return false;

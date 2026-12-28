@@ -70,8 +70,23 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
 }
 
 bool Workspace::eventFilter(QObject *watched, QEvent *event) {
+    if (event->type() == QEvent::Close && watched == window()) {
+        // A pop-out's normal close action docks it. During main-window
+        // shutdown hide every pop-out before Qt counts remaining windows.
+        for (auto tile : tiles)
+            if (tile->isWindow()) tile->hide();
+    }
+    if (event->type() == QEvent::KeyRelease) {
+        // The release can go to a palette or pop-out created on key down.
+        auto key = static_cast<QKeyEvent *>(event);
+        if (consumed.contains(key->key())) {
+            if (!key->isAutoRepeat()) consumed.remove(key->key());
+            return true;
+        }
+        return false;
+    }
     if (event->type() == QEvent::FocusIn || event->type() == QEvent::Close ||
-        event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+        event->type() == QEvent::KeyPress) {
         auto widget = qobject_cast<QWidget *>(watched);
         if (!widget) return false;
         auto tile = widget;
@@ -85,7 +100,7 @@ bool Workspace::eventFilter(QObject *watched, QEvent *event) {
             return true;
         }
         if ((owner || widget->window() == window()) &&
-            (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) &&
+            event->type() == QEvent::KeyPress &&
             shortcut(static_cast<QKeyEvent *>(event))) return true;
     }
     if (watched == area->viewport() && event->type() == QEvent::Resize) {

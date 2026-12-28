@@ -36,7 +36,114 @@ class LayoutTest : public QObject {
         for (auto tile : window.findChildren<Tile *>()) count += tile->isVisible();
         return count;
     }
+    static QList<Profile> withServer(RdpPeer &peer) {
+        auto profiles = desks(3);
+        profiles[0].host = QHostAddress(QHostAddress::LocalHost).toString();
+        profiles[0].port = peer.serverPort();
+        profiles[0].pin = peer.identity.pin();
+        return profiles;
+    }
+    static void openFirst(Workspace &window) {
+        window.show();
+        window.activateWindow();
+        auto screen = window.findChild<QWidget *>("screen");
+        window.findChild<QPushButton *>("connection")->click();
+        QTRY_VERIFY(screen->isVisible());
+        QTest::mouseClick(screen, Qt::LeftButton);
+        QTRY_VERIFY(screen->hasFocus());
+    }
 private slots:
+    void paletteRelease_data() {
+        QTest::addColumn<bool>("delivered");
+        QTest::newRow("palette") << true;
+        QTest::newRow("outside") << false;
+    }
+
+    void paletteRelease() {
+        QFETCH(bool, delivered);
+        MemoryStore store;
+        RdpPeer peer;
+        Workspace window(withServer(peer), store);
+        openFirst(window);
+        auto screen = window.findChild<QWidget *>("screen");
+        QKeyEvent open(QEvent::KeyPress, Qt::Key_K, Qt::ControlModifier | Qt::AltModifier, 45, 0, 0);
+        QApplication::sendEvent(screen, &open);
+        auto modal = window.findChild<QDialog *>();
+        QVERIFY(modal);
+        auto field = modal->findChild<QLineEdit *>();
+        QVERIFY(field);
+        QTRY_VERIFY(field->hasFocus());
+        if (delivered) {
+            QKeyEvent up(QEvent::KeyRelease, Qt::Key_K, Qt::ControlModifier | Qt::AltModifier, 45, 0, 0);
+            QApplication::sendEvent(field, &up);
+        }
+        QTest::keyClick(field, Qt::Key_Escape);
+        QTRY_VERIFY(!window.findChild<QDialog *>());
+        window.activateWindow();
+        QTRY_VERIFY(screen->hasFocus());
+        for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+            QKeyEvent key(type, Qt::Key_K, {}, 45, 0, 0);
+            QApplication::sendEvent(screen, &key);
+        }
+        QTRY_COMPARE(peer.presses.load(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(peer.releases.load(), 1, 450);
+    }
+
+    void popOutExit() {
+        MemoryStore store;
+        Workspace window(desks(), store);
+        window.show();
+        auto tiles = window.findChildren<Tile *>();
+        auto mods = Qt::ControlModifier | Qt::AltModifier;
+        QTest::keyClick(&window, Qt::Key_O, mods);
+        QTest::keyClick(&window, Qt::Key_2, mods);
+        QTest::keyClick(&window, Qt::Key_O, mods);
+        QVERIFY(tiles[0]->isWindow() && tiles[1]->isWindow());
+        window.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!tiles[0]->isVisible() && !tiles[1]->isVisible(), 300);
+    }
+
+    void hostsDoubleClick() {
+        MemoryStore store;
+        RdpPeer peer;
+        Workspace window(withServer(peer), store);
+        window.show();
+        press(window, "sidebar");
+        auto list = window.findChild<QListWidget *>("hosts");
+        QTRY_VERIFY(list->isVisible());
+        auto point = list->visualItemRect(list->item(0)).center();
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, point);
+        QTest::mouseDClick(list->viewport(), Qt::LeftButton, {}, point);
+        QTest::mouseRelease(list->viewport(), Qt::LeftButton, {}, point);
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QWidget *>("screen")->isVisible(), 1500);
+        QCOMPARE(list->currentRow(), 0);
+    }
+
+    void layoutFocus_data() {
+        QTest::addColumn<int>("key");
+        QTest::newRow("pop") << int(Qt::Key_O);
+        QTest::newRow("pinned-split") << int(Qt::Key_S);
+    }
+
+    void layoutFocus() {
+        QFETCH(int, key);
+        MemoryStore store;
+        RdpPeer peer;
+        Workspace window(withServer(peer), store);
+        openFirst(window);
+        auto tiles = window.findChildren<Tile *>();
+        for (auto tile : tiles.mid(1)) tile->findChild<QAction *>("pin")->trigger();
+        auto screen = tiles[0]->findChild<QWidget *>("screen");
+        QTest::keyClick(screen, Qt::Key(key), Qt::ControlModifier | Qt::AltModifier);
+        QCoreApplication::processEvents();
+        auto focus = key == Qt::Key_O ? tiles[0]->window()->focusWidget() : window.focusWidget();
+        QVERIFY(!qobject_cast<QAbstractButton *>(focus));
+        if (key == Qt::Key_O) QCOMPARE(focus, screen);
+        else QCOMPARE(focus, &window);
+        if (focus) QTest::keyClick(focus, Qt::Key_Space);
+        QCOMPARE(tiles[0]->findChild<QPushButton *>("connection")->text(), "Disconnect");
+    }
+
     void zoom() {
         MemoryStore store;
         Workspace window(desks(), store);
