@@ -20,22 +20,29 @@ final class RDPDesktopSession: RDPClipboardSession {
     private struct Release: @unchecked Sendable {
         let handle: OpaquePointer
         let audio: DesktopAudio
+        let microphone: MicrophoneRoute?
     }
 
-    private final class Handle {
+    private final class Handle: @unchecked Sendable {
         let pointer: OpaquePointer
         let audio: DesktopAudio
+        let microphone: MicrophoneRoute?
 
-        init(_ pointer: OpaquePointer, audio: DesktopAudio) {
+        init(_ pointer: OpaquePointer, audio: DesktopAudio, microphone: MicrophoneRoute?) {
             self.pointer = pointer
             self.audio = audio
+            self.microphone = microphone
+            microphone?.submit = { [weak self] capture, samples, recorded in
+                guard let self else { return }
+                _ = sheprdr_rdp_submit_microphone(self.pointer, capture, samples.baseAddress, samples.count, recorded)
+            }
         }
 
         deinit {
             audio.setEnabled(false)
-            let release = Release(handle: pointer, audio: audio)
+            let release = Release(handle: pointer, audio: audio, microphone: microphone)
             DispatchQueue.global(qos: .userInitiated).async {
-                withExtendedLifetime(release.audio) { sheprdr_rdp_destroy(release.handle) }
+                withExtendedLifetime(release) { sheprdr_rdp_destroy(release.handle) }
             }
         }
     }
@@ -43,13 +50,15 @@ final class RDPDesktopSession: RDPClipboardSession {
     let target: DesktopInputTarget
     private(set) var loginForTrustRetry: (username: String?, password: String?, remember: Bool)?
     private var handle: Handle?
+    var microphone: MicrophoneRoute? { handle?.microphone }
     private(set) var display: RDPDisplay
     private var pasteInProgress = false
     var explicitClipboardFingerprints = Set<Int>()
     var cancelPaste: (OpaquePointer) -> Void = sheprdr_rdp_cancel_paste
     private var pendingDelivery: ContinuousClock.Instant?
 
-    init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?, remember: Bool = false) {
+    init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?,
+          remember: Bool = false, microphone: MicrophoneRoute? = nil) {
         let dynamicResolution = tile.dynamicResolution == true
         guard tile.kind == .rdp, let host = tile.host, let port = tile.port,
               let width = tile.width, let height = tile.height,
@@ -64,7 +73,7 @@ final class RDPDesktopSession: RDPClipboardSession {
                             host: hostname, port: wirePort, width: wireWidth, height: wireHeight,
                             generation: generation, username: username, password: password,
                             certificate_sha256: fingerprint, dynamic_resolution: dynamicResolution,
-                            audio: audio.rdpReceiver
+                            audio: audio.rdpReceiver, microphone: microphone?.raw
                         )
                         return sheprdr_rdp_start(&options)
                     }
@@ -74,7 +83,7 @@ final class RDPDesktopSession: RDPClipboardSession {
         guard let pointer else { return nil }
         self.target = DesktopInputTarget(id: tile.id, generation: generation, transport: .rdp)
         self.display = RDPDisplay(generation: generation, dynamicResolution: dynamicResolution)
-        self.handle = Handle(pointer, audio: audio)
+        self.handle = Handle(pointer, audio: audio, microphone: microphone)
         if tile.certificateSHA256 == nil { loginForTrustRetry = (username, password, remember) }
     }
 
