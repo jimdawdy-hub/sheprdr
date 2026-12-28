@@ -289,6 +289,17 @@ private slots:
         sendKey(56, false);
         QTRY_COMPARE(second.releases.load(), 1);
         QCOMPARE(first.presses.load(), 1);
+        // A view-only screen cannot take focus. Switching to its tile must
+        // still release the previous desktop and leave keyboard input local.
+        a->setEnabled(false);
+        QTest::keyClick(b, Qt::Key_1, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(tiles[0]->hasFocus(), 500);
+        sendKey(38, true);
+        sendKey(38, false);
+        QTest::qWait(120);
+        QCOMPARE(second.presses.load(), 1);
+        a->setEnabled(true);
+        QTest::mouseClick(b, Qt::LeftButton);
         QTest::keyClick(b, Qt::Key_Z, Qt::ControlModifier | Qt::AltModifier);
         QTRY_VERIFY(!a->isVisible() && b->isVisible());
         QCOMPARE(tiles[2]->findChild<QPushButton *>("connection")->text(), "Disconnect");

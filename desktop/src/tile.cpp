@@ -235,7 +235,7 @@ bool Tile::ready() const {
 }
 
 void Tile::focusDesktop() {
-    if (ready()) screen->setFocus();
+    if (ready() && screen->isEnabled()) screen->setFocus();
     else setFocus();
 }
 
