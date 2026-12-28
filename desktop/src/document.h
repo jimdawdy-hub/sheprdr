@@ -2,6 +2,15 @@
 #include "profile.h"
 #include <QVariantMap>
 
+struct CotalSettings {
+    bool enabled = false;
+    QString executable = "~/.local/bin/cotal";
+    QString space = "main";
+    QMap<QString, QString> agentTiles;
+
+    void validate() const;
+};
+
 class Document {
 public:
     explicit Document(const QString &path);
@@ -17,6 +26,7 @@ public:
     QList<Profile> all;
     QStringList hidden;
     QMap<QString, QStringList> workspaces;
+    CotalSettings cotal;
     QString release, zoom, shortcutWarning;
     bool numbers = true;
 private:

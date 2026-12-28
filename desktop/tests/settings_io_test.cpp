@@ -83,6 +83,19 @@ private slots:
                  source + "\n[cotal]\nenabled = false\n");
     }
 
+    void agentAssignmentsUseExactKeys() {
+        const QByteArray source = "[cotal]\r\nenabled=true # keep\r\n";
+        QByteArray withAgent;
+        QVERIFY_THROWS_NO_EXCEPTION(withAgent = patchSettings(source, "cotal.agent_tiles", {{"Part.\"1", "x"}}));
+        QCOMPARE(withAgent, source + "\r\n[cotal.agent_tiles]\r\n\"Part.\\\"1\" = \"x\"\r\n");
+        const auto changed = patchSettings(withAgent + "# next\r\n", "cotal.agent_tiles", {{"Part.\"1", "y"}});
+        QVERIFY(changed.endsWith("\"Part.\\\"1\" = \"y\"\r\n# next\r\n"));
+        QCOMPARE(patchSettings(changed, "cotal.agent_tiles", {{"Part.\"1", QVariant{}}}),
+                 source + "\r\n[cotal.agent_tiles]\r\n# next\r\n");
+        QVERIFY_THROWS_EXCEPTION(QString, patchSettings("[cotal]\nagent_tiles={}\n", "cotal.agent_tiles", {{"A", "x"}}));
+        QVERIFY_THROWS_EXCEPTION(QString, patchSettings(source, "cotal.other", {{"A", "x"}}));
+    }
+
     void handlesEmptyHeaderAndList() {
         QCOMPARE(patchSettings("\xef\xbb\xbf[window] # end", "window", {{"x", 0}}),
                  "\xef\xbb\xbf[window] # end\nx = 0\n");

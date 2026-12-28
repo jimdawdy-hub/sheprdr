@@ -1,4 +1,5 @@
 #include "preferences.h"
+#include "document.h"
 #include "settings_io.h"
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -76,7 +77,7 @@ Settings readSettings(const QByteArray &source) {
         {"window", {{"zoom_hotkey", "ctrl+opt+z"}, {"number_shortcuts", true},
                     {"mac_hotkey", doc.contains("tiles") ? "ctrl+opt+shift+z" : "ctrl+opt+m"}}},
         {"clipboard", {{"mode", "focused"}, {"max_bytes", maxBytes}}},
-        {"cotal", {{"enabled", false}, {"executable", "~/.local/bin/cotal"}, {"space", "main"}}}};
+        {"cotal", {{"enabled", false}, {"executable", CotalSettings{}.executable}, {"space", CotalSettings{}.space}}}};
 
     for (auto [section, fields] : result.asKeyValueRange()) {
         const auto table = doc[section.toStdString()];
@@ -121,16 +122,6 @@ void validateKeys(const QVariantMap &window) {
     }
 }
 
-void validateCotal(const QVariantMap &cotal) {
-    const auto path = cotal.value("executable").toString();
-    if (path.contains(QChar::Null) || !((path.startsWith('/') && path.size() > 1) ||
-                                        (path.startsWith("~/") && path.size() > 2)))
-        throw QString("Enter a full path to Cotal, starting with / or ~/.");
-    static const QRegularExpression validSpace(R"(\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z)");
-    if (!validSpace.match(cotal.value("space").toString()).hasMatch())
-        throw QString("Enter a Cotal space name such as main.");
-}
-
 QFormLayout *page(QTabWidget *tabs, const QString &title) {
     auto widget = new QWidget;
     auto form = new QFormLayout(widget);
@@ -161,6 +152,14 @@ QLabel *note(const QString &text) {
 
 QKeyCombination parseShortcut(const QString &text) {
     return shortcut(text).keys;
+}
+
+void CotalSettings::validate() const {
+    if (executable.contains(QChar::Null) || !((executable.startsWith('/') && executable.size() > 1) ||
+                                              (executable.startsWith("~/") && executable.size() > 2)))
+        throw QString("Enter a full path to Cotal, starting with / or ~/.");
+    static const QRegularExpression validSpace(R"(\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z)");
+    if (!validSpace.match(space).hasMatch()) throw QString("Enter a Cotal space name such as main.");
 }
 
 Preferences::Preferences(const QByteArray &source, QWidget *parent)
@@ -213,7 +212,7 @@ Preferences::Preferences(const QByteArray &source, QWidget *parent)
     cotal->setObjectName("cotal.enabled");
     cotal->setChecked(connection.value("enabled").toBool());
     integrations->addRow(cotal);
-    integrations->addRow(note("Linux saves these settings without starting Cotal. Live agent status is not available yet."));
+    integrations->addRow(note("Show agents and their status in the Cotal Mesh sidebar. Saving starts the observer when enabled."));
     executable = field(integrations, "Executable", "cotal.executable", connection.value("executable"));
     space = field(integrations, "Space", "cotal.space", connection.value("space"));
     integrations->addRow(note("Enter the full path to a trusted Cotal executable. Use ~/ for your home folder."));
@@ -243,7 +242,8 @@ QByteArray Preferences::apply(QByteArray source) const {
             // Never enable a different executable or space than the user saw.
             if (latest.value("enabled").toBool() && latest != fields)
                 throw QString("Cotal settings changed on disk. Reopen Settings to review them.");
-            validateCotal(latest);
+            CotalSettings{latest.value("enabled").toBool(), latest.value("executable").toString(),
+                          latest.value("space").toString(), {}}.validate();
         }
         source = patchSettings(std::move(source), section, edits);
     }

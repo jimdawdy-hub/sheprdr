@@ -141,19 +141,26 @@ struct Edit {
 QByteArray patchSettings(QByteArray source, const QString &section, const QVariantMap &changes,
                          const QString &tileId) {
     static const QRegularExpression bare(R"(\A[A-Za-z0-9_-]+\z)");
-    if (!bare.match(section).hasMatch() || (section != "tiles" && !tileId.isEmpty())) unsafeLayout();
+    const bool agents = section == "cotal.agent_tiles";
+    if ((!agents && !bare.match(section).hasMatch()) || (section != "tiles" && !tileId.isEmpty())) unsafeLayout();
     auto doc = parse(source);
     const auto values = newValues(changes);
-    const auto name = utf8(section);
     toml::table *target = nullptr;
     if (section == "tiles") {
         target = &tileFor(doc, tileId, changes);
     } else {
-        if (!doc.contains(name)) {
-            if (values.empty()) return source;
-            doc.insert(name, toml::table{});
+        auto parent = &doc;
+        if (agents) {
+            if (!doc.contains("cotal")) doc.insert("cotal", toml::table{});
+            parent = doc["cotal"].as_table();
+            if (!parent || parent->is_inline()) unsafeLayout();
         }
-        target = doc[name].as_table();
+        const auto name = agents ? "agent_tiles" : utf8(section);
+        if (!parent->contains(name)) {
+            if (values.empty()) return source;
+            parent->insert(name, toml::table{});
+        }
+        target = (*parent)[name].as_table();
         if (!target || target->is_inline()) unsafeLayout();
     }
 
@@ -177,7 +184,7 @@ QByteArray patchSettings(QByteArray source, const QString &section, const QVaria
         if ((*target)[key] == replacement) continue;
         const auto field = target->find(key);
         if (field == target->end()) {
-            const auto spelling = section == "workspaces" || !bare.match(it.key()).hasMatch()
+            const auto spelling = agents || section == "workspaces" || !bare.match(it.key()).hasMatch()
                 ? format(toml::value(key)) : it.key().toUtf8();
             additions += spelling + " = " + format(*replacement.node()) + newline;
         } else {

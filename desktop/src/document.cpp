@@ -39,6 +39,20 @@ void Document::load(const QByteArray &text) {
     all = profiles(text, true);
     auto doc = toml::parse(std::string_view(text.constData(), text.size()));
     values.clear();
+    cotal = {};
+    const auto integration = doc["cotal"];
+    cotal.enabled = integration["enabled"].value_exact<bool>().value_or(false);
+    // A mistyped override must never launch the default executable or space.
+    if (integration["executable"])
+        cotal.executable = QString::fromStdString(integration["executable"].value_or(std::string{}));
+    if (integration["space"])
+        cotal.space = QString::fromStdString(integration["space"].value_or(std::string{}));
+    if (const auto assignments = integration["agent_tiles"].as_table()) {
+        for (const auto &[name, tile] : *assignments)
+            if (tile.is_string())
+                cotal.agentTiles.insert(QString::fromStdString(std::string(name.str())),
+                                        QString::fromStdString(tile.as_string()->get()));
+    }
     auto window = doc["window"];
     release = QString::fromStdString(window["mac_hotkey"].value_or(std::string("ctrl+opt+shift+z")));
     zoom = QString::fromStdString(window["zoom_hotkey"].value_or(std::string("ctrl+opt+z")));

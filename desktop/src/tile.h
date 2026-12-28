@@ -13,6 +13,7 @@ class Tile final : public QWidget {
     Q_OBJECT
 public:
     Tile(Profile profile, CredentialStore &store);
+    const QString &profileId() const { return profile.id; }
     ~Tile() override;
     quint64 presentedFrames() const;
 signals:

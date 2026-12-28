@@ -74,11 +74,27 @@ writes it only when you save.
    Choose **Add** to create a new profile or change protocols.
 
 **Settings** saves shortcuts, clipboard mode, text size limit and optional
-Cotal details. The clipboard, layout shortcuts and live roster require their
+Cotal details. The clipboard and layout shortcuts require their
 respective features in the installed build. Saving a change reloads the
 workspace and asks before disconnecting active sessions. An outside edit
 blocks saving until you reopen the workspace. Sheprdr keeps comments,
 unrelated fields and profiles it cannot display.
+
+### Optional Cotal roster
+
+Cotal is off by default. In **Settings → Integrations**, choose **Enable
+Cotal**, check the executable and space, then save. Only open trusted
+workspace files. When enabled, Sheprdr runs the configured program to watch
+the roster. Use an absolute path or a path starting with `~/`.
+
+Select an agent and choose **Assign Agent to Tile** or right-click its row.
+Assignments use exact names in `[cotal.agent_tiles]`. Clicking a mapped
+agent focuses its visible desktop without connecting it. **Remove
+Assignment** leaves the desktop in place.
+
+Click **Cotal Mesh** for the space, last update and connection details.
+If the roster goes stale, the last names stay visible and inactive until
+a fresh update arrives. **Restart Watch** restarts only the observer.
 
 ### Saved workspaces
 
