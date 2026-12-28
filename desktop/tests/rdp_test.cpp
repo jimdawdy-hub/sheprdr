@@ -1,6 +1,10 @@
 #include "rdp_peer.h"
 #include "workspace.h"
+#include "watchdog.h"
 #include "keys.h"
+#include <QAction>
+#include <QThreadPool>
+#include <QToolButton>
 #include <QLabel>
 #include <QBuffer>
 #include <QClipboard>
@@ -12,7 +16,230 @@
 
 class RdpTest : public QObject {
     Q_OBJECT
+    static Profile watchProfile(const RdpPeer &peer) {
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        p.clipboardMode = "shared";
+        return p;
+    }
 private slots:
+    void watchdogIdleAndRearm() {
+        DesktopWatchdog watch;
+        using Mode = DesktopWatchdog::Mode;
+        QImage frame(320, 240, QImage::Format_RGB32);
+        frame.fill(Qt::black);
+        watch.arm(Mode::Idle, 0, {}, true);
+        QCOMPARE(watch.observe(40000, {}, true), Mode::Off);
+        QCOMPARE(watch.observe(41000, frame, true), Mode::Off);
+        QCOMPARE(watch.observe(70999, frame.copy(), true), Mode::Off);
+        QCOMPARE(watch.activity(70999), "Active");
+        frame.fill(Qt::white);
+        QCOMPARE(watch.observe(71000, frame, true), Mode::Off);
+        QCOMPARE(watch.observe(100999, frame, true), Mode::Off);
+        QCOMPARE(watch.observe(101000, frame.copy(), true), Mode::Idle);
+        QCOMPARE(watch.activity(101000), "Idle 30s");
+        QCOMPARE(watch.observe(191000, frame, true), Mode::Off);
+        QCOMPARE(watch.activity(191000), "Idle 2m");
+        watch.arm(Mode::Idle, 200000, frame, true);
+        QCOMPARE(watch.observe(229999, frame, true), Mode::Off);
+        QCOMPARE(watch.observe(230000, frame, true), Mode::Idle);
+    }
+
+    void watchdogChangeUsesCurrentPicture() {
+        DesktopWatchdog watch;
+        using Mode = DesktopWatchdog::Mode;
+        QImage frame(80, 60, QImage::Format_RGB32);
+        frame.fill(Qt::black);
+        watch.arm(Mode::Change, 0, {}, true);
+        QCOMPARE(watch.observe(1, frame, true), Mode::Off);
+        frame.fill(Qt::white);
+        watch.arm(Mode::Change, 2, frame, true);
+        QCOMPARE(watch.observe(3, frame.copy(), true), Mode::Off);
+        frame.fill(Qt::black);
+        QCOMPARE(watch.observe(4, frame, true), Mode::Change);
+        frame.fill(Qt::white);
+        QCOMPARE(watch.observe(5, frame, true), Mode::Off);
+        watch.arm(Mode::Change, 6, frame, false);
+        QCOMPARE(watch.observe(7, frame, false), Mode::Off);
+        QCOMPARE(watch.observe(8, frame.copy(), false), Mode::Change);
+        watch.arm(Mode::Idle, 9, frame, true);
+        watch.arm(Mode::Off, 10, frame, true);
+        QCOMPARE(watch.observe(40000, frame, true), Mode::Off);
+    }
+
+    void watchChangesOncePerConnection() {
+        MemoryStore store;
+        RdpPeer peer;
+        Tile tile(watchProfile(peer), store);
+        tile.show();
+        tile.activateWindow();
+        auto change = tile.findChild<QAction *>("watchChange");
+        auto idle = tile.findChild<QAction *>("watchIdle");
+        auto off = tile.findChild<QAction *>("watchOff");
+        auto activity = tile.findChild<QLabel *>("activity");
+        auto alert = tile.findChild<QToolButton *>("watchAlert");
+        QVERIFY(change && idle && off && activity && alert);
+        QVERIFY(!change->isEnabled() && !idle->isEnabled() && !alert->isVisible());
+        auto connection = tile.findChild<QPushButton *>("connection");
+        connection->click();
+        QTRY_VERIFY(change->isEnabled());
+        QCOMPARE(activity->text(), "Active");
+        QVERIFY(off->isChecked());
+        idle->trigger();
+        QVERIFY(idle->isChecked());
+        change->trigger();
+        QVERIFY(change->isChecked() && !idle->isChecked());
+        QTRY_VERIFY_WITH_TIMEOUT(alert->isVisible(), 2500);
+        QVERIFY(off->isChecked() && alert->text().contains("changed"));
+        alert->click();
+        QTRY_VERIFY(tile.findChild<QWidget *>("screen")->hasFocus());
+        QVERIFY(!alert->isVisible());
+        idle->trigger();
+        connection->click();
+        QVERIFY(!change->isEnabled() && !idle->isEnabled() && off->isChecked());
+        QVERIFY(!alert->isVisible() && activity->text().isEmpty());
+        QTRY_VERIFY(connection->isEnabled());
+        connection->click();
+        QTRY_VERIFY(change->isEnabled());
+        QVERIFY(off->isChecked() && !alert->isVisible());
+    }
+
+    void viewOnly() {
+        MemoryStore store;
+        RdpPeer peer;
+        Tile tile(watchProfile(peer), store);
+        tile.show();
+        tile.activateWindow();
+        auto mode = tile.findChild<QAction *>("viewOnly");
+        QVERIFY(mode && mode->isCheckable() && !mode->isChecked());
+        auto screen = tile.findChild<QWidget *>("screen");
+        auto copy = tile.findChild<QPushButton *>("clipboard");
+        tile.findChild<QPushButton *>("connection")->click();
+        QTRY_VERIFY(screen->isVisible() && copy->isEnabled());
+        QTest::mousePress(screen, Qt::LeftButton);
+        sendKey(38, true);
+        QTRY_COMPARE(peer.presses.load(), 1);
+        QTRY_COMPARE(peer.clicks.load(), 1);
+        mode->trigger();
+        QTRY_COMPARE(peer.releases.load(), 1);
+        QTRY_COMPARE(peer.buttonUps.load(), 1);
+        QTest::mouseRelease(screen, Qt::LeftButton);
+        const auto frames = tile.presentedFrames();
+        QTest::mouseClick(screen, Qt::LeftButton);
+        screen->setFocus();
+        QVERIFY(!screen->hasFocus());
+        sendKey(38, true);
+        sendKey(38, false);
+        QWheelEvent wheel(screen->rect().center(), {}, {}, {120, 0}, Qt::NoButton, {}, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(screen, &wheel);
+        QApplication::clipboard()->setText("local only");
+        QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
+        QVERIFY(!copy->isEnabled());
+        copy->click();
+        QTRY_VERIFY(tile.presentedFrames() > frames + 4);
+        QCOMPARE(peer.presses.load(), 1);
+        QCOMPARE(peer.clicks.load(), 1);
+        QCOMPARE(peer.wheel.load(), 0);
+        QCOMPARE(peer.offers.load(), 0);
+        mode->trigger();
+        QTRY_VERIFY(copy->isEnabled());
+        QTest::mouseClick(screen, Qt::LeftButton);
+        sendKey(38, true);
+        sendKey(38, false);
+        QTRY_COMPARE(peer.clicks.load(), 2);
+        QTRY_COMPARE(peer.releases.load(), 2);
+    }
+
+    void viewOnlyCancelsPendingPaste() {
+        MemoryStore store;
+        RdpPeer peer;
+        Tile tile(watchProfile(peer), store);
+        tile.show();
+        tile.activateWindow();
+        auto mode = tile.findChild<QAction *>("viewOnly");
+        QVERIFY(mode);
+        auto screen = tile.findChild<QWidget *>("screen");
+        auto copy = tile.findChild<QPushButton *>("clipboard");
+        QApplication::clipboard()->setText("delayed");
+        tile.findChild<QPushButton *>("connection")->click();
+        QTRY_VERIFY(screen->isVisible() && copy->isEnabled());
+        screen->setFocus();
+        QTRY_VERIFY(screen->hasFocus());
+        peer.holdAck = true;
+        QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_COMPARE(peer.offers.load(), 1);
+        mode->trigger();
+        peer.holdAck = false;
+        QTRY_COMPARE(peer.transfers.load(), 1);
+        QCOMPARE(peer.presses.load(), 0);
+        QMutexLocker lock(&peer.clipboardLock);
+        QVERIFY(peer.incoming.isEmpty());
+        QVERIFY(!copy->isEnabled());
+    }
+
+    void screenshot() {
+        MemoryStore store;
+        RdpPeer peer;
+        auto profile = watchProfile(peer);
+        Tile tile(profile, store);
+        tile.resize(490, 360);
+        tile.show();
+        auto copy = tile.findChild<QAction *>("copyScreenshot");
+        QVERIFY(copy && !copy->isEnabled());
+        auto connectButton = tile.findChild<QPushButton *>("connection");
+        auto board = QApplication::clipboard();
+        board->clear();
+        connectButton->click();
+        QTRY_VERIFY(copy->isEnabled());
+        QTRY_VERIFY(tile.findChild<QPushButton *>("clipboard")->isEnabled());
+        QVERIFY(tile.findChild<QWidget *>("screen")->size() != profile.size);
+        copy->trigger();
+        QTRY_VERIFY(board->mimeData() && board->mimeData()->hasFormat("image/png"));
+        auto item = board->mimeData();
+        QVERIFY(item->hasFormat("x-kde-passwordManagerHint"));
+        auto image = QImage::fromData(item->data("image/png"), "PNG");
+        QCOMPARE(image.size(), profile.size);
+        QCOMPARE(board->image().size(), profile.size);
+        QCOMPARE(image.pixelColor(10, 10).red(), 0x20);
+        QCOMPARE(image.pixelColor(10, 10).green(), 0x60);
+        QTest::qWait(150);
+        QCOMPARE(peer.offers.load(), 0);
+        board->setText("ordinary test copy");
+        QTRY_COMPARE(peer.offers.load(), 1);
+        connectButton->click();
+        QVERIFY(!copy->isEnabled());
+    }
+
+    void staleScreenshot() {
+        MemoryStore store;
+        RdpPeer peer;
+        auto profile = watchProfile(peer);
+        profile.clipboardMode = "none";
+        Tile tile(profile, store);
+        tile.show();
+        auto copy = tile.findChild<QAction *>("copyScreenshot");
+        QVERIFY(copy);
+        auto connection = tile.findChild<QPushButton *>("connection");
+        auto board = QApplication::clipboard();
+        connection->click();
+        QTRY_VERIFY(copy->isEnabled());
+        board->setText("before");
+        copy->trigger();
+        QCOMPARE(board->text(), "before");
+        board->setText("newer copy");
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(2000));
+        QCoreApplication::processEvents();
+        QCOMPARE(board->text(), "newer copy");
+        copy->trigger();
+        connection->click();
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(2000));
+        QCoreApplication::processEvents();
+        QCOMPARE(board->text(), "newer copy");
+    }
+
     void clipboard_data() {
         QTest::addColumn<QString>("mode");
         for (auto mode : {"focused", "shared", "mac_to_guest", "none"})

@@ -2,13 +2,24 @@
 #include "clipboard.h"
 #include "session.h"
 #include "shortcuts.h"
+#include <QActionGroup>
+#include <QApplication>
 #include <QBoxLayout>
+#include <QBuffer>
+#include <QClipboard>
+#include <QFutureWatcher>
+#include <QMenu>
+#include <QMimeData>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
+#include <QPromise>
 #include <QPushButton>
+#include <QSystemTrayIcon>
+#include <QThreadPool>
 #include <QTimer>
+#include <QToolButton>
 
 class Screen final : public QWidget {
 public:
@@ -24,6 +35,7 @@ public:
         image = std::move(frame);
         update();
     }
+    QImage frame() const { return image; }
     quint64 presented = 0;
 
     void releaseAll() {
@@ -70,7 +82,7 @@ private:
     }
 
     bool event(QEvent *event) override {
-        if (!session || !isVisible() || image.isNull()) return QWidget::event(event);
+        if (!isEnabled() || !session || !isVisible() || image.isNull()) return QWidget::event(event);
         auto type = event->type();
         if (hasFocus() && type == QEvent::ShortcutOverride) {
             event->accept();
@@ -197,6 +209,20 @@ Tile::Tile(Profile p, CredentialStore &credentials)
         if (clipboard) clipboard->focus(active);
     });
     header->addWidget(action);
+    auto options = new QToolButton;
+    options->setText("⋯");
+    options->setAccessibleName("Desktop options");
+    options->setToolTip("Desktop options");
+    options->setPopupMode(QToolButton::InstantPopup);
+    menu = new QMenu(this);
+    options->setMenu(menu);
+    header->addWidget(options);
+    title->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(title, &QWidget::customContextMenuRequested, this, [this, title](QPoint point) {
+        menu->popup(title->mapToGlobal(point));
+    });
+    screenshot = menu->addAction("Copy Screenshot", this, &Tile::copyScreenshot);
+    screenshot->setObjectName("copyScreenshot");
     layout->addLayout(header);
 
     notice = new QWidget;
@@ -226,6 +252,34 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     screen = new Screen(this, session);
     screen->hide();
     layout->addWidget(screen, 1);
+    auto footer = new QHBoxLayout;
+    viewOnly = menu->addAction("View Only");
+    viewOnly->setObjectName("viewOnly");
+    viewOnly->setCheckable(true);
+    auto indicator = new QLabel("View only");
+    indicator->hide();
+    footer->addWidget(indicator);
+    connect(viewOnly, &QAction::toggled, this, [this, indicator](bool watching) {
+        indicator->setVisible(watching);
+        if (watching) {
+            screen->releaseAll();
+            if (window()->focusWidget() == screen) setFocus();
+            closeClipboard();
+        }
+        // Keep presenting frames, but never capture shortcuts or take
+        // keyboard or pointer input, even after a reconnect or refocus.
+        screen->setEnabled(!watching);
+        if (!watching) openClipboard();
+    });
+    feedback = new QLabel;
+    feedback->setAlignment(Qt::AlignRight);
+    feedback->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    setupWatch(footer);
+    footer->addWidget(feedback, 1);
+    layout->addLayout(footer);
+    clearFeedback = new QTimer(this);
+    clearFeedback->setSingleShot(true);
+    connect(clearFeedback, &QTimer::timeout, feedback, &QLabel::clear);
 
     connect(action, &QPushButton::clicked, this, [this] { toggle(); });
     connect(newPassword, &QPushButton::clicked, this, [this] { toggle(true); });
@@ -237,7 +291,8 @@ Tile::Tile(Profile p, CredentialStore &credentials)
         session->answer(reply);
     });
     auto timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, [this] {
+    connect(timer, &QTimer::timeout, this, &Tile::updateFrame);
+    connect(this, &Tile::updateFrame, this, [this] {
         if (!session || !action->isEnabled()) return;
         auto picture = session->takeFrame();
         if (picture.image.isNull()) return;
@@ -245,13 +300,166 @@ Tile::Tile(Profile p, CredentialStore &credentials)
         screen->present(std::move(picture.image));
         notice->hide();
         screen->show();
+        if (!clock.isValid()) {
+            clock.start();
+            screenshot->setEnabled(true);
+            watchOff->actionGroup()->setEnabled(true);
+            watchMenu->setEnabled(true);
+            updateActivity();
+            watchTimer->start(1000);
+        }
+        openClipboard();
+    });
+    timer->start(16);
+}
+
+void Tile::openClipboard() {
+    if (session && !screen->isHidden() && !viewOnly->isChecked()) {
         if (!clipboard && profile.clipboardMode != "none") {
             clipboard = profile.app.isEmpty() ? Clipboard::rdp(profile, *session, *copy)
                                               : Clipboard::sunshine(profile, *session, *copy);
             clipboard->focus(screen->hasFocus());
         }
+    }
+}
+
+void Tile::setupWatch(QBoxLayout *footer) {
+    activity = new QLabel;
+    activity->setObjectName("activity");
+    footer->addWidget(activity);
+    alert = new QToolButton;
+    alert->setObjectName("watchAlert");
+    alert->setToolTip("Show this desktop");
+    alert->hide();
+    footer->addWidget(alert);
+    connect(alert, &QToolButton::clicked, this, [this] {
+        if (alert->isHidden() || !session || !session->isRunning()) return;
+        clearAlert();
+        if (window()->isMinimized()) window()->showNormal();
+        window()->raise();
+        window()->activateWindow();
+        if (viewOnly->isChecked()) setFocus();
+        else screen->setFocus();
     });
-    timer->start(16);
+
+    watchTimer = new QTimer(this);
+    connect(watchTimer, &QTimer::timeout, this, &Tile::updateActivity);
+    watchMenu = menu->addMenu("Watchdog");
+    auto choices = new QActionGroup(watchMenu);
+    using Mode = DesktopWatchdog::Mode;
+    auto option = [this, choices](const char *name, const char *title, Mode mode) {
+        auto item = choices->addAction(title);
+        item->setObjectName(name);
+        item->setCheckable(true);
+        watchMenu->addAction(item);
+        connect(item, &QAction::triggered, this, [this, mode] {
+            if (!session || !session->isRunning() || !clock.isValid()) return;
+            emit updateFrame();
+            clearAlert();
+            watchdog.arm(mode, clock.elapsed(), screen->frame(), !profile.app.isEmpty());
+            updateActivity();
+        });
+        return item;
+    };
+    watchOff = option("watchOff", "Off", Mode::Off);
+    option("watchIdle", "Notify when idle (30s)", Mode::Idle);
+    option("watchChange", "Notify on screen change", Mode::Change);
+    resetPresentation();
+}
+
+void Tile::clearAlert() {
+    alert->hide();
+    if (auto icon = std::exchange(notification, nullptr)) {
+        icon->hide();
+        icon->deleteLater();
+    }
+}
+
+void Tile::resetPresentation() {
+    screenshot->setEnabled(false);
+    feedback->clear();
+    watchTimer->stop();
+    clock.invalidate();
+    watchdog = {};
+    watchOff->setChecked(true);
+    watchOff->actionGroup()->setEnabled(false);
+    watchMenu->setEnabled(false);
+    activity->clear();
+    clearAlert();
+}
+
+void Tile::updateActivity() {
+    if (!session || !session->isRunning() || !clock.isValid()) return;
+    using Mode = DesktopWatchdog::Mode;
+    const auto now = clock.elapsed();
+    const auto fired = watchdog.observe(now, screen->frame(), !profile.app.isEmpty());
+    auto text = watchdog.activity(now);
+    if (watchdog.mode() == Mode::Idle) text += " · Watching for idle";
+    if (watchdog.mode() == Mode::Change) text += " · Watching for change";
+    activity->setText(text);
+    if (fired == Mode::Off) return;
+    watchOff->setChecked(true);
+    alert->setText(fired == Mode::Idle ? "Idle for 30s" : "Desktop changed");
+    alert->show();
+    QApplication::alert(window());
+    // The in-window alert also works without a notification area. Retire
+    // each tray icon on rearm or disconnect so old clicks cannot refocus.
+    if (QSystemTrayIcon::isSystemTrayAvailable() && QSystemTrayIcon::supportsMessages()) {
+        notification = new QSystemTrayIcon(windowIcon(), this);
+        connect(notification, &QSystemTrayIcon::messageClicked, this, [this, icon = notification] {
+            if (notification == icon) alert->click();
+        });
+        notification->show();
+        notification->showMessage(profile.label, alert->text());
+    }
+}
+
+void Tile::copyScreenshot() {
+    if (!session || !session->isRunning() || !screenshot->isEnabled()) return;
+    emit updateFrame();
+    const auto frame = screen->frame();
+    // The clipboard is shared by all tiles. Only its latest request may
+    // publish, and only while the same connection and selection survive.
+    static QPointer<QFutureWatcher<QByteArray>> pending;
+    if (pending) pending->cancel();
+    auto task = new QFutureWatcher<QByteArray>(this);
+    pending = task;
+    auto board = QApplication::clipboard();
+    connect(board, &QClipboard::dataChanged, task, [task] {
+        if (pending == task) pending.clear();
+        task->cancel();
+    });
+    connect(task, &QFutureWatcher<QByteArray>::finished, this,
+            [this, task, board, frame, owner = QPointer(session)] {
+        task->deleteLater();
+        if (pending != task || task->isCanceled() || !owner || owner != session ||
+            !owner->isRunning() || !screenshot->isEnabled()) return;
+        pending.clear();
+        auto png = task->result();
+        if (!png.isEmpty()) {
+            auto item = new QMimeData;
+            item->setImageData(frame);
+            item->setData("image/png", png);
+            // Clipboard::allowed skips this marker on all automatic routes.
+            item->setData("x-kde-passwordManagerHint", "secret");
+            board->setMimeData(item);
+        }
+        feedback->setText(png.isEmpty() ? "Screenshot unavailable" : "Screenshot copied");
+        clearFeedback->start(3000);
+    });
+    auto promise = std::make_shared<QPromise<QByteArray>>();
+    task->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([frame, promise] {
+        promise->start();
+        QByteArray png;
+        QBuffer output(&png);
+        if (!promise->isCanceled() && !frame.isNull() && frame.width() <= 8192 &&
+            frame.height() <= 8192 && frame.sizeInBytes() <= 8192 * 8192 * 4) {
+            if (!output.open(QIODevice::WriteOnly) || !frame.save(&output, "PNG")) png.clear();
+        }
+        promise->addResult(std::move(png));
+        promise->finish();
+    });
 }
 
 quint64 Tile::presentedFrames() const {
@@ -279,6 +487,7 @@ Tile::~Tile() {
 }
 
 void Tile::showStatus(QString text) {
+    resetPresentation();
     closeClipboard();
     // Qt otherwise tabs to a neighbouring connection button when a focused
     // widget disappears. Never take focus from another active desktop.
@@ -313,6 +522,7 @@ void Tile::toggle(bool replacePassword) {
     });
     connect(session, &Session::status, this, &Tile::showStatus);
     connect(session, &QThread::finished, this, [this] {
+        resetPresentation();
         closeClipboard();
         screen->releaseAll();
         screen->hide();

@@ -5,6 +5,7 @@
 #include <QLineEdit>
 #include <QClipboard>
 #include <QMimeData>
+#include <QAction>
 #include "stream_probe.h"
 #include "sunshine_http.h"
 extern "C" {
@@ -260,6 +261,17 @@ private slots:
         auto secret = window.findChild<QLineEdit *>();
         QTRY_VERIFY(secret->isVisible());
         QVERIFY(right->hasFocus());
+        auto menu = right->parentWidget();
+        auto shot = menu->findChild<QAction *>("copyScreenshot");
+        auto watch = menu->findChild<QAction *>("viewOnly");
+        QVERIFY(shot && watch);
+        watch->trigger();
+        QVERIFY(!right->isEnabled());
+        shot->trigger();
+        QTRY_COMPARE(QApplication::clipboard()->image().size(), studio.size);
+        watch->trigger();
+        QTest::mouseClick(right, Qt::LeftButton);
+        QTRY_VERIFY(right->hasFocus());
         secret->setText(QUuid::createUuid().toString());
         accept.first()->click();
         QTRY_VERIFY(left->isVisible());
