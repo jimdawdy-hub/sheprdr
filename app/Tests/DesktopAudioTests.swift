@@ -1,7 +1,27 @@
 #if canImport(CSheprdrRDP)
 import AVFAudio
+import Foundation
 import Testing
 @testable import SheprdrCompanion
+
+@Test func microphoneConvertsContinuousMacAudioToNegotiatedMonoPCM() throws {
+    let source = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
+                                           channels: 1, interleaved: true))
+    let input = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 4096))
+    input.frameLength = input.frameCapacity
+    let samples = try #require(input.int16ChannelData)[0]
+    samples.initialize(repeating: 2048, count: 4096)
+    for rate: UInt32 in [44100, 16000, 48000] {
+        let converter = try MicrophoneConverter(source: source, rate: rate)
+        var output: [Int16] = []
+        for _ in 0..<20 {
+            try converter.convert(input) { output.append(contentsOf: $0) }
+        }
+        // Allow the converter's filter to retain a short tail between callbacks.
+        #expect(abs(output.count - 20 * 4096 * Int(rate) / 48000) < 128)
+        #expect(output.dropFirst(128).allSatisfy { abs(Int($0) - 2048) < 16 })
+    }
+}
 
 @Test func desktopAudioStaysSilentUntilEnabledThenPlaysStereoAndFlushesOnMute() throws {
     let engine = AVAudioEngine()
