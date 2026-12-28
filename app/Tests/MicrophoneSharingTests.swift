@@ -38,6 +38,37 @@ final class TestMicrophone: MicrophoneInput {
 struct MicrophoneSharingTests {
     private let mic = SHEPRDR_MICROPHONE
 
+    @Test func largeMacCallbacksKeepTheUnfinishedXrdpPacket() throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let route = try #require(sharing.connect("xrdp", generation: 1))
+        route.submit = { [weak route] capture, samples, time in
+            guard let route else { return }
+            _ = sheprdr_media_submit(route.raw, SHEPRDR_MICROPHONE, capture, samples.baseAddress,
+                                     samples.count * 2, time)
+        }
+        #expect(sheprdr_media_guest_open_microphone(route.raw, 44100, 2048) != 0)
+        sharing.share(route, label: "Linux", device: input.builtIn) { _ in true }
+        input.requests[0](true)
+        defer { sharing.stop() }
+        let deliver = try #require(input.starts.first?.2)
+        let capture = sheprdr_media_status(route.raw, mic).capture
+        var sent: [Int16] = [], received: [Int16] = []
+        var packet = [Int16](repeating: 0, count: 2048)
+        // A 4096-frame callback at 48 kHz becomes about 3763 samples at 44.1 kHz.
+        for i in 0..<32 {
+            let now = UInt64(i * 4096 / 48)
+            let chunk = (0..<3763).map { Int16(truncatingIfNeeded: sent.count + $0) }
+            sent.append(contentsOf: chunk)
+            chunk.withUnsafeBufferPointer { deliver($0, now) }
+            while sheprdr_media_take(route.raw, mic, capture, &packet, 4096, now) != 0 {
+                received.append(contentsOf: packet)
+            }
+        }
+        #expect(received.count == sent.count / 2048 * 2048)
+        #expect(received.elementsEqual(sent.prefix(received.count)))
+    }
+
     @Test func grantAndGuestOpenAreBothRequiredAndOldCallbacksCannotResume() throws {
         let input = TestMicrophone()
         let sharing = MicrophoneSharing(input: input)

@@ -17,8 +17,38 @@ protocol MicrophoneInput: AnyObject {
     var authorized: Bool { get }
     var running: Bool { get }
     func requestPermission(_ reply: @escaping @MainActor (Bool) -> Void)
+    // Deliver converted samples serially to the sink for this capture only.
     func start(_ device: MicrophoneDevice, rate: UInt32, sink: @escaping MicrophoneSink) throws
     func stop()
+}
+
+// Keep the unfinished guest packet out of the 100 ms transport queue. Otherwise
+// a large Mac callback can push the beginning of that packet out of the queue.
+private final class MicrophonePackets: @unchecked Sendable {
+    private let frames: Int
+    private var packet: [Int16] = []
+    private var firstTime: UInt64 = 0
+
+    init(frames: UInt32) {
+        self.frames = Int(frames)
+        packet.reserveCapacity(self.frames)
+    }
+
+    func append(_ samples: UnsafeBufferPointer<Int16>, at time: UInt64,
+                send: (UnsafeBufferPointer<Int16>, UInt64) -> Void) {
+        if time < firstTime || time - firstTime >= 100 { packet.removeAll(keepingCapacity: true) }
+        var rest = samples[...]
+        while !rest.isEmpty {
+            if packet.isEmpty { firstTime = time }
+            let count = min(frames - packet.count, rest.count)
+            packet.append(contentsOf: rest.prefix(count))
+            rest = rest.dropFirst(count)
+            if packet.count == frames {
+                packet.withUnsafeBufferPointer { send($0, firstTime) }
+                packet.removeAll(keepingCapacity: true)
+            }
+        }
+    }
 }
 
 private final class WorkspaceMedia {
@@ -112,9 +142,10 @@ final class MicrophoneSharing {
             capture = status.capture
             if capture != 0 {
                 let submit = share.route.submit
+                let packets = MicrophonePackets(frames: status.frames)
                 do {
                     try input.start(share.device, rate: status.rate) { [capture] samples, time in
-                        submit?(capture, samples, time)
+                        packets.append(samples, at: time) { submit?(capture, $0, $1) }
                     }
                 } catch {
                     stop()
