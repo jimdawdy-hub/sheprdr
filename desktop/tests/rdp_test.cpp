@@ -254,6 +254,13 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(banner, "prepareForSleep", Q_ARG(bool, true)));
         QVERIFY(!banner->text().contains("Esc"));
         start();
+        if (mode == "shared") {
+            sendKey(38, true);
+            QTRY_COMPARE(second.presses.load(), 3);
+            delete banner;
+            QTRY_COMPARE_WITH_TIMEOUT(second.releases.load(), 3, 800);
+            return;
+        }
         second.drop = true;
         QTRY_VERIFY(!banner->text().contains("Esc"));
     }

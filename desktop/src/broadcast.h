@@ -11,6 +11,7 @@ class Broadcast final : public QPushButton {
     Q_OBJECT
 public:
     explicit Broadcast(QWidget *workspace);
+    ~Broadcast() override { stop(); }
     void key(const Input &event);
     void paste(bool terminal);
     void stop();
