@@ -6,6 +6,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QStatusBar>
 #include <QVBoxLayout>
 
 Launcher::Launcher(const QString &path, CredentialStore &credentials)
@@ -21,6 +22,8 @@ Launcher::Launcher(const QString &path, CredentialStore &credentials)
 }
 
 void Launcher::reload() {
+    if (!document.shortcutWarning.isEmpty()) statusBar()->showMessage(document.shortcutWarning);
+    else if (auto bar = findChild<QStatusBar *>()) bar->clearMessage();
     auto visible = document.visible();
     if (visible.isEmpty()) {
         auto empty = new QLabel("Use Setup to add or restore a desktop.");

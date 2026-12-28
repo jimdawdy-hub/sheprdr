@@ -14,7 +14,7 @@ public:
     QByteArray source;
     QList<Profile> all;
     QStringList hidden;
-    QString release, zoom;
+    QString release, zoom, shortcutWarning;
     bool numbers = true;
 private:
     void load(const QByteArray &text);

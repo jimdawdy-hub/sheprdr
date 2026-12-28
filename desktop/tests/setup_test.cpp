@@ -13,6 +13,7 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -175,6 +176,42 @@ private slots:
         QVERIFY(!QFile::exists(path));
         QVERIFY(store.values.isEmpty());
         QCOMPARE(peer.frames.load(), 0);
+    }
+
+    void fallbackShortcut_data() {
+        QTest::addColumn<QByteArray>("binding");
+        QTest::newRow("reserved") << QByteArray("mac_hotkey='ctrl+opt+v'");
+        QTest::newRow("zoom-only") << QByteArray("zoom_hotkey='ctrl+opt+shift+z'");
+        QTest::newRow("duplicate") << QByteArray("mac_hotkey='ctrl+opt+z'\nzoom_hotkey='ctrl+opt+z'");
+        QTest::newRow("unsupported") << QByteArray("zoom_hotkey='ctrl+unknown'");
+    }
+
+    void fallbackShortcut() {
+        QFETCH(QByteArray, binding);
+        QTemporaryDir home;
+        MemoryStore store;
+        auto path = home.filePath("config.toml");
+        auto source = "[window]\n" + binding + "\n# keep\n[[tiles]]\nid='lab'\nlabel='Lab'\n"
+                      "kind='rdp'\nhost='lab.example'\nport=3389\nwidth=800\nheight=600\n";
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(source);
+        file.close();
+        try {
+            Launcher window(path, store);
+            QVERIFY(window.statusBar()->currentMessage().contains("hotkey"));
+            window.findChild<QAction *>("showPreferences")->trigger();
+            auto keys = window.findChild<QLineEdit *>("keys.mac");
+            QVERIFY(keys);
+            QCOMPARE(bytes(path), source);
+            keys->setText("ctrl+opt+r");
+            window.findChild<QLineEdit *>("keys.zoom")->setText("ctrl+opt+x");
+            click(window, "savePreferences");
+            QVERIFY(bytes(path).contains("# keep"));
+            QCOMPARE(Document(path).release, QString("ctrl+opt+r"));
+        } catch (const QString &) {
+            QFAIL("An unsupported shortcut prevented the workspace from opening");
+        }
     }
 
     void releaseShortcut() {

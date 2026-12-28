@@ -101,8 +101,12 @@ Settings readSettings(const QByteArray &source) {
     }
     for (const auto field : {"zoom_hotkey", "mac_hotkey"}) {
         auto &value = result["window"][field];
-        value = shortcut(value.toString()).spelling;
+        try { value = shortcut(value.toString()).spelling; }
+        catch (const QString &) { /* Keep unsupported text editable. Validate on save. */ }
     }
+    auto &keys = result["window"];
+    if (!doc["window"]["mac_hotkey"] && keys["mac_hotkey"] == keys["zoom_hotkey"])
+        keys["mac_hotkey"] = keys["zoom_hotkey"] == "ctrl+opt+m" ? "ctrl+opt+r" : "ctrl+opt+m";
     return result;
 }
 
@@ -175,6 +179,9 @@ Preferences::Preferences(const QByteArray &source, QWidget *parent)
     numbers->setObjectName("keys.numberShortcuts");
     numbers->setChecked(window.value("number_shortcuts").toBool());
     keys->addRow(numbers);
+    auto pending = note("This build saves Zoom and number shortcuts for the Mac. Linux switching is coming later.");
+    pending->setObjectName("keys.pending");
+    keys->addRow(pending);
 
     auto board = page(tabs, "Clipboard");
     const auto clipboard = original.value("clipboard");

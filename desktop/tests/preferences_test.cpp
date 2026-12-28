@@ -1,4 +1,5 @@
 #include "preferences.h"
+#include <QLabel>
 #include <QCheckBox>
 #include <QLineEdit>
 #include <QRadioButton>
@@ -55,6 +56,13 @@ private slots:
             zoom->setText(text);
             QVERIFY_THROWS_EXCEPTION(QString, prefs.apply(source));
         }
+    }
+
+    void pendingShortcuts() {
+        Preferences prefs(source);
+        auto note = prefs.findChild<QLabel *>("keys.pending");
+        QVERIFY(note);
+        QVERIFY(note->text().contains("Zoom") && note->text().contains("number"));
     }
 
     void shortcutsMatchRuntimeKeys() {

@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QKeySequence>
 #include <QScopeGuard>
 #include <algorithm>
 #include <fcntl.h>
@@ -42,10 +43,26 @@ void Document::load(const QByteArray &text) {
     release = QString::fromStdString(window["mac_hotkey"].value_or(std::string("ctrl+opt+shift+z")));
     zoom = QString::fromStdString(window["zoom_hotkey"].value_or(std::string("ctrl+opt+z")));
     numbers = window["number_shortcuts"].value_or(true);
-    const auto key = parseShortcut(release);
+    QStringList warnings;
+    auto resolve = [&](QString &text, QString field, const QString &fallback,
+                       QKeyCombination reserved = {}) {
+        try {
+            auto keys = parseShortcut(text);
+            if (keys != reserved) return keys;
+        } catch (const QString &) {
+            // An unsupported binding must not lock the user out of Settings.
+        }
+        text = fallback;
+        auto keys = parseShortcut(text);
+        warnings << "Using " + QKeySequence(keys).toString() + " for window." + field +
+                    ". Check Settings.";
+        return keys;
+    };
+    auto overview = resolve(zoom, "zoom_hotkey", "ctrl+opt+z");
+    auto key = resolve(release, "mac_hotkey", overview == parseShortcut("ctrl+opt+m") ?
+                       "ctrl+opt+r" : "ctrl+opt+m", overview);
+    shortcutWarning = warnings.join(" ");
     for (auto &profile : all) profile.releaseKey = key;
-    if (key == parseShortcut(zoom))
-        throw QString("Zoom and Return to Local must use different shortcuts.");
     if (auto tiles = doc["tiles"].as_array()) {
         for (auto &tile : *tiles) {
             auto id = QString::fromStdString((*tile.as_table())["id"].value_or(std::string{}));
