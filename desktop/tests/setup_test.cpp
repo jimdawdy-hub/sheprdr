@@ -16,6 +16,7 @@
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTcpServer>
 
 class SetupTest : public QObject {
     Q_OBJECT
@@ -161,6 +162,29 @@ private slots:
         QCOMPARE(results.first().port, 3390);
         QVERIFY(results.first().host.toUtf8() == address);
         QCOMPARE(results.last().app, "Desktop");
+    }
+
+    void setupQuit() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        auto address = server.serverAddress().toString();
+        MemoryStore store;
+        QTemporaryDir home;
+        Launcher window(home.filePath("config.toml"), store);
+        window.show();
+        auto setup = window.findChild<QDialog *>("setup");
+        QTRY_VERIFY(setup->isVisible());
+        setup->findChild<QLineEdit *>("host")->setText(address);
+        setup->findChild<QSpinBox *>("port")->setValue(server.serverPort());
+        click(*setup, "testConnection");
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto connection = server.nextPendingConnection();
+        QTRY_VERIFY(connection->bytesAvailable() > 0);
+        QElapsedTimer clock;
+        clock.start();
+        QVERIFY(QMetaObject::invokeMethod(qApp, "aboutToQuit"));
+        QVERIFY(clock.elapsed() < 1500);
+        QTRY_COMPARE_WITH_TIMEOUT(connection->state(), QAbstractSocket::UnconnectedState, 500);
     }
 
     void testConnection() {

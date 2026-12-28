@@ -1,6 +1,8 @@
 #include "discovery.h"
 #include "sunshine.h"
 #include "sunshine_http.h"
+#include <QCoreApplication>
+#include <QThread>
 #include <QDeadlineTimer>
 #include <QHostAddress>
 #include <QNetworkProxy>
@@ -35,9 +37,22 @@ QList<Profile> announcements(const QByteArray &data) {
     return result;
 }
 
+void startDiscovery(QThread *worker) {
+    worker->setParent(qApp);
+    QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, worker, [worker] {
+        worker->requestInterruption();
+        // Network probes have a three-second deadline. Keep the application
+        // alive while the worker tears down its sockets and process.
+        worker->wait(4000);
+    });
+    worker->start();
+}
+
 QList<Profile> scanDesktops() {
     QByteArray data;
     for (auto service : {"_rdp._tcp", "_nvstream._tcp"}) {
+        if (QThread::currentThread()->isInterruptionRequested()) return {};
         QProcess browser;
         browser.setStandardErrorFile(QProcess::nullDevice());
         browser.start("/usr/bin/avahi-browse", {"-rtpkl", service});
@@ -47,7 +62,7 @@ QList<Profile> scanDesktops() {
         while (browser.state() != QProcess::NotRunning && !deadline.hasExpired()) {
             browser.waitForReadyRead(100);
             data += browser.readAllStandardOutput();
-            if (data.size() > 256 * 1024) break;
+            if (data.size() > 256 * 1024 || QThread::currentThread()->isInterruptionRequested()) break;
         }
         if (browser.state() != QProcess::NotRunning) {
             browser.kill();
@@ -77,8 +92,11 @@ QString testDesktop(const QString &host, quint16 port, bool sunshine) {
     if (!socket.waitForConnected(3000)) throw QString("Could not reach the RDP address and port.");
     socket.write(QByteArray::fromHex("030000130ee000000000000100080003000000"));
     socket.setReadBufferSize(19);
-    while (socket.bytesAvailable() < 19 && !deadline.hasExpired())
-        if (!socket.waitForReadyRead(int(deadline.remainingTime()))) break;
+    while (socket.bytesAvailable() < 19 && !deadline.hasExpired() &&
+           !QThread::currentThread()->isInterruptionRequested()) {
+        if (!socket.waitForReadyRead(qMin(100, int(deadline.remainingTime()))) &&
+            socket.error() != QAbstractSocket::SocketTimeoutError) break;
+    }
     auto reply = socket.read(19);
     if (reply.size() != 19 || !reply.startsWith(QByteArray::fromHex("030000130ed00000")) ||
         reply[10] || reply[13] != 8 || reply[14] || reply[16] || reply[17] || reply[18])

@@ -121,7 +121,6 @@ Setup::Setup(const Document &document, std::function<void(QByteArray)> update, Q
                 } else *message = testDesktop(destination, service, sunshine);
             } catch (const QString &error) { *message = error; }
         });
-        worker->setParent(qApp);
         test->setEnabled(false);
         scan->setEnabled(false);
         status->setText(searching ? "Looking for advertised desktops…" : "Testing connection…");
@@ -145,8 +144,7 @@ Setup::Setup(const Document &document, std::function<void(QByteArray)> update, Q
             results->setCurrentIndex(-1);
             results->setVisible(!found->isEmpty());
         });
-        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-        worker->start();
+        startDiscovery(worker);
     };
     connect(test, &QPushButton::clicked, this, [start] { start(false); });
     connect(scan, &QPushButton::clicked, this, [start] { start(true); });
