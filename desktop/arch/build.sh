@@ -13,11 +13,13 @@ export GOFLAGS=-trimpath
 # On recent Arch systems openssl provides version 4. Both bridges use
 # version 3, installed in a version-specific include and link directory.
 if [[ -f /usr/include/openssl-3/openssl/opensslv.h ]]; then
-    export OPENSSL_ROOT_DIR=$PWD/vendor/build/openssl-3
-    mkdir -p "$OPENSSL_ROOT_DIR"
-    ln -sfn /usr/include/openssl-3 "$OPENSSL_ROOT_DIR/include"
-    ln -sfn /usr/lib/openssl-3 "$OPENSSL_ROOT_DIR/lib"
-    export PKG_CONFIG_PATH="$OPENSSL_ROOT_DIR/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    # FreeRDP records compiler flags in its libraries. Use system paths
+    # directly so an include directory never identifies the build tree.
+    export CMAKE_INCLUDE_PATH="/usr/include/openssl-3${CMAKE_INCLUDE_PATH:+:$CMAKE_INCLUDE_PATH}"
+    export CMAKE_LIBRARY_PATH="/usr/lib/openssl-3${CMAKE_LIBRARY_PATH:+:$CMAKE_LIBRARY_PATH}"
+    export PKG_CONFIG_PATH="/usr/lib/openssl-3/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    export CFLAGS="${CFLAGS:-} -I/usr/include/openssl-3"
+    export CXXFLAGS="${CXXFLAGS:-} -I/usr/include/openssl-3"
 fi
 SHEPRDR_ARCH_PACKAGE=1 make native-deps
 export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$PWD=."
