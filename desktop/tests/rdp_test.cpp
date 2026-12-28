@@ -151,14 +151,6 @@ private slots:
         QCOMPARE(peer.keyUps[0x2a].load(), 1);
     }
 
-    void images_data() {
-        QTest::addColumn<int>("bitfields");
-        QTest::newRow("plain") << 0;
-        QTest::newRow("gtk-v4") << 108;
-        QTest::newRow("v5") << 124;
-        QTest::newRow("masks-after-header") << 40;
-    }
-
     void images() {
         QFETCH(int, bitfields);
         MemoryStore store;
@@ -212,6 +204,14 @@ private slots:
         QTRY_VERIFY(board->image().convertToFormat(image.format()) == reflected);
         QTest::qWait(150);
         QCOMPARE(peer.offers.load(), 1);
+    }
+
+    void images_data() {
+        QTest::addColumn<int>("bitfields");
+        QTest::newRow("plain") << 0;
+        QTest::newRow("gtk-v4") << 108;
+        QTest::newRow("v5") << 124;
+        QTest::newRow("masks-after-header") << 40;
     }
 
     void declineBeforeSignIn() {
