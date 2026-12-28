@@ -136,9 +136,9 @@ If the display changes focus while a paste is waiting, Sheprdr skips the keys.
 RDP needs clipboard redirection on the server. It supports text and images
 (PNG and uncompressed 24- or 32-bit DIB, including the standard 32-bit
 color masks used by GTK, up to 8192 pixels per side, 16 megapixels and
-64 MiB). When a browser supplies a PNG with a single HTTP or HTTPS source
-address, RDP sends only the image. File selections stay local. Sunshine
-shares text. Follow the
+64 MiB). When a browser supplies a PNG with one `http:`, `https:`, `data:`
+or `blob:` address, RDP sends only the image. File selections and lists of
+multiple addresses stay local. Sunshine shares text. Follow the
 [guest helper instructions](../README.md#enable-sunshine-clipboard-sharing).
 Existing owners and relays work unchanged. Set `ssh_target`, optionally
 `clipboard_session`, and the guest's `session_type` (`wayland` by default

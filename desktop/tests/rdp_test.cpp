@@ -206,7 +206,15 @@ private slots:
         QCOMPARE(peer.offers.load(), 1);
     }
 
+    void browserImage_data() {
+        QTest::addColumn<QUrl>("page");
+        QTest::newRow("https") << QUrl("https://assets.example/picture.png");
+        QTest::newRow("data") << QUrl("data:image/png;base64,iVBORw0KGgo=");
+        QTest::newRow("blob") << QUrl("blob:https://assets.example/328504fb-23f0-4465-8377-931a064c1413");
+    }
+
     void browserImage() {
+        QFETCH(QUrl, page);
         MemoryStore store;
         RdpPeer peer;
         Profile p;
@@ -229,7 +237,6 @@ private slots:
         QBuffer png;
         QVERIFY(png.open(QIODevice::WriteOnly));
         QVERIFY(image.save(&png, "PNG"));
-        const QUrl page("https://assets.example/picture.png");
         const auto file = QUrl::fromLocalFile("/example/picture.png");
         auto select = [&](const QList<QUrl> &urls, bool concealed = false) {
             auto mime = new QMimeData;
@@ -239,7 +246,7 @@ private slots:
             if (concealed) mime->setData("x-kde-passwordManagerHint", "secret");
             QApplication::clipboard()->setMimeData(mime);
         };
-        for (auto urls : {QList<QUrl>{file}, {page, file}}) {
+        for (auto urls : {QList<QUrl>{file}, {page, file}, {page, page}}) {
             select(urls);
             button->click();
             QCOMPARE(button->text(), "No usable copy");

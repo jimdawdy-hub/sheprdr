@@ -54,8 +54,10 @@ bool Clipboard::allowed(const QMimeData *mime, bool explicitCopy, bool webImage)
     const auto urls = mime->urls();
     if (urls.size() != 1) return false;
     const auto &source = urls.first();
-    return source.isValid() && !source.host().isEmpty() &&
-           (source.scheme() == "https" || source.scheme() == "http");
+    if (!source.isValid()) return false;
+    const auto scheme = source.scheme();
+    if (scheme == "data" || scheme == "blob") return true;
+    return (scheme == "https" || scheme == "http") && !source.host().isEmpty();
 }
 
 QString Clipboard::plain(const QMimeData *mime) const {
