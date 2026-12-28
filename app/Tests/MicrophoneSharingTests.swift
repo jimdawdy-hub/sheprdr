@@ -9,6 +9,7 @@ final class TestMicrophone: MicrophoneInput {
     let builtIn = MicrophoneDevice(id: 7, uid: "internal", name: "Built-in")
     let usb = MicrophoneDevice(id: 8, uid: "external", name: "USB")
     var devices: [MicrophoneDevice] { unplugged ? [usb] : [builtIn, usb] }
+    var defaultInputID: UInt32 = 7
     var unplugged = false
     var authorized = true
     var requests: [@MainActor (Bool) -> Void] = []
@@ -37,6 +38,20 @@ final class TestMicrophone: MicrophoneInput {
 @MainActor
 struct MicrophoneSharingTests {
     private let mic = SHEPRDR_MICROPHONE
+
+    @Test func systemDefaultMeansTheMacSelectionEvenWhenItIsNotFirstOrDisappears() throws {
+        let suite = "Sheprdr-mic-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input, defaults: defaults)
+        input.defaultInputID = input.usb.id
+        #expect(sharing.device(for: nil) == input.usb)
+        input.defaultInputID = 0
+        #expect(sharing.device(for: "office") == nil)
+        sharing.select(input.builtIn, for: "office")
+        #expect(sharing.device(for: "office") == input.builtIn)
+    }
 
     @Test func converterThatReadItsClockBeforeEnqueueCanRetryTheSameBuffer() {
         let queue = MicrophoneBuffers([NSObject()])

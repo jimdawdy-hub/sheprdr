@@ -14,6 +14,7 @@ typealias MicrophoneSink = @Sendable (UnsafeBufferPointer<Int16>, UInt64) -> Voi
 @MainActor
 protocol MicrophoneInput: AnyObject {
     var devices: [MicrophoneDevice] { get }
+    var defaultInputID: UInt32 { get }
     var authorized: Bool { get }
     var running: Bool { get }
     func requestPermission(_ reply: @escaping @MainActor (Bool) -> Void)
@@ -165,13 +166,16 @@ final class MicrophoneSharing {
 
     func device(for tile: String?) -> MicrophoneDevice? {
         let devices = input.devices
-        guard let uid = selectedUID(for: tile) ?? selectedUID(for: nil) else { return devices.first }
-        return devices.first { $0.uid == uid }
+        if let uid = selectedUID(for: tile) ?? selectedUID(for: nil) {
+            return devices.first { $0.uid == uid }
+        }
+        let id = input.defaultInputID
+        return devices.first { $0.id == id }
     }
 
     func diagnostics(for route: MicrophoneRoute?) -> String {
         let permission = input.authorized ? "access allowed" : "access not granted"
-        let source = share?.route === route ? share?.device : device(for: route?.tile)
+        let source = share.flatMap { $0.route === route ? $0.device : nil } ?? device(for: route?.tile)
         let summary = "Microphone · \(source?.name ?? "input unavailable") · \(permission)"
         guard let route else { return summary + "\nAUDIN disabled on this connection" }
         let status = sheprdr_media_status(route.raw, SHEPRDR_MICROPHONE)

@@ -37,7 +37,6 @@ private enum MacAudioDevices {
             AudioObjectGetPropertyData(system, &address, 0, nil, &size, $0.baseAddress!)
         }
         guard result == noErr else { return [] }
-        let preferred = defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
         var devices: [MicrophoneDevice] = []
         for id in ids where id != 0 {
             var streams = property(kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput)
@@ -45,7 +44,7 @@ private enum MacAudioDevices {
                   let uid = text(id, kAudioDevicePropertyDeviceUID),
                   let name = text(id, kAudioObjectPropertyName) else { continue }
             let device = MicrophoneDevice(id: id, uid: uid, name: name)
-            devices.insert(device, at: id == preferred ? 0 : devices.count)
+            devices.append(device)
         }
         return devices
     }
@@ -55,6 +54,7 @@ private enum MacAudioDevices {
 final class MacMicrophone: MicrophoneInput {
     private var capture: VoiceCapture?
     var devices: [MicrophoneDevice] { MacAudioDevices.inputs }
+    var defaultInputID: AudioDeviceID { MacAudioDevices.defaultDevice(kAudioHardwarePropertyDefaultInputDevice) }
     var authorized: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
     var running: Bool { capture?.running == true }
 
