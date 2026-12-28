@@ -226,6 +226,8 @@ bool Workspace::shortcut(QKeyEvent *event) {
     int key = event->key();
     if (event->type() == QEvent::KeyRelease) return consumed.remove(key);
     const auto mods = Qt::ControlModifier | Qt::AltModifier;
+    if (event->keyCombination() == property("releaseKey").value<QKeyCombination>())
+        return false;
     auto zoom = property("zoomKey").isValid() ? property("zoomKey").value<QKeyCombination>()
                                              : QKeyCombination(mods, Qt::Key_Z);
     const auto numbers = property("numberShortcuts");

@@ -142,6 +142,16 @@ private slots:
         QTRY_VERIFY(window.findChildren<Tile *>()[2]->isVisible());
     }
 
+    void customReleaseTakesPriority() {
+        MemoryStore store;
+        Workspace window(desks(), store);
+        window.show();
+        window.setProperty("releaseKey", QVariant::fromValue(
+            QKeyCombination(Qt::ControlModifier | Qt::AltModifier, Qt::Key_H)));
+        QTest::keyClick(&window, Qt::Key_H, Qt::ControlModifier | Qt::AltModifier);
+        QCOMPARE(shown(window), 4);
+    }
+
     void liveSwitch() {
         RdpPeer first, second;
         MemoryStore store;
