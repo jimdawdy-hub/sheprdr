@@ -1,0 +1,139 @@
+#if canImport(CSheprdrRDP)
+import CSheprdrRDP
+import Foundation
+import Testing
+@testable import SheprdrCompanion
+
+@MainActor
+final class TestMicrophone: MicrophoneInput {
+    let builtIn = MicrophoneDevice(id: 7, uid: "internal", name: "Built-in")
+    let usb = MicrophoneDevice(id: 8, uid: "external", name: "USB")
+    var devices: [MicrophoneDevice] { unplugged ? [usb] : [builtIn, usb] }
+    var unplugged = false
+    var authorized = true
+    var requests: [@MainActor (Bool) -> Void] = []
+    var starts: [(UInt32, UInt32, MicrophoneSink)] = []
+    var stops = 0
+    var running = false
+    var fail = false
+
+    func requestPermission(_ reply: @escaping @MainActor (Bool) -> Void) {
+        requests.append(reply)
+    }
+
+    func start(_ device: MicrophoneDevice, rate: UInt32, sink: @escaping MicrophoneSink) throws {
+        if fail { throw MicrophoneProblem.capture }
+        #expect(!running)
+        starts.append((device.id, rate, sink))
+        running = true
+    }
+
+    func stop() {
+        if running { stops += 1 }
+        running = false
+    }
+}
+
+@MainActor
+struct MicrophoneSharingTests {
+    private let mic = SHEPRDR_MICROPHONE
+
+    @Test func grantAndGuestOpenAreBothRequiredAndOldCallbacksCannotResume() throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let office = try #require(sharing.connect("office", generation: 1))
+        let other = try #require(sharing.connect("other", generation: 2))
+        office.submit = { [weak office] capture, samples, time in
+            guard let office else { return }
+            _ = sheprdr_media_submit(office.raw, SHEPRDR_MICROPHONE, capture,
+                                     samples.baseAddress, samples.count * 2, time)
+        }
+        let open = sheprdr_media_guest_open_microphone(office.raw, 44100, 441)
+        sharing.refresh()
+        #expect(input.requests.isEmpty && !input.running)
+        sharing.share(office, label: "Office", device: input.builtIn) { $0 == nil }
+        #expect(sharing.state == .waiting && !input.running)
+        sharing.stop()
+        input.requests[0](true)
+        #expect(sharing.state == .off && input.starts.isEmpty)
+        sharing.share(office, label: "Office", device: input.builtIn) { _ in true }
+        input.requests[1](true)
+        #expect(sharing.state == .capturing && sharing.owner == "office")
+        #expect(input.starts.count == 1 && input.starts[0].1 == 44100)
+        let stale = input.starts[0].2
+        #expect(sheprdr_media_guest_close(office.raw, mic, open))
+        sharing.refresh()
+        #expect(input.stops == 1 && sharing.state == .ready)
+        #expect(sheprdr_media_guest_open_microphone(office.raw, 16000, 160) != 0)
+        sharing.refresh()
+        #expect(input.starts.count == 2 && input.starts[1].1 == 16000)
+        let bytes = [Int16](repeating: 17, count: 160)
+        let capture = sheprdr_media_status(office.raw, mic).capture
+        var output = [Int16](repeating: 0, count: 160)
+        bytes.withUnsafeBufferPointer { stale($0, 100) }
+        #expect(sheprdr_media_take(office.raw, mic, capture, &output, 320, 101) == 0)
+        bytes.withUnsafeBufferPointer { input.starts[1].2($0, 101) }
+        #expect(sheprdr_media_take(office.raw, mic, capture, &output, 320, 102) == 320)
+        #expect(output == bytes)
+        #expect(sheprdr_media_status(other.raw, mic).grant == 0)
+        let replacement = try #require(sharing.connect("office", generation: 3))
+        sharing.refresh()
+        #expect(!input.running && sharing.owner == nil)
+        #expect(sheprdr_media_status(replacement.raw, mic).grant == 0)
+    }
+
+    @Test func movesRequireConfirmationAndDeviceLossNeverSelectsAnotherMic() throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let one = try #require(sharing.connect("one", generation: 1))
+        let two = try #require(sharing.connect("two", generation: 2))
+        var problems: [MicrophoneProblem] = []
+        sharing.onProblem = { problems.append($0) }
+        sharing.share(one, label: "First", device: input.usb) { _ in true }
+        input.requests[0](true)
+        #expect(!input.running && sharing.state == .ready)
+        #expect(sheprdr_media_guest_open_microphone(one.raw, 48000, 480) != 0)
+        sharing.refresh()
+        #expect(input.running && input.starts[0].0 == 8)
+        sharing.share(two, label: "Second", device: input.builtIn) { from in
+            #expect(from == "First")
+            return false
+        }
+        #expect(sharing.owner == "one" && input.stops == 0 && input.requests.count == 1)
+        sharing.share(two, label: "Second", device: input.builtIn) { $0 == "First" }
+        #expect(input.stops == 1 && sheprdr_media_status(one.raw, mic).grant == 0)
+        #expect(sheprdr_media_guest_open_microphone(two.raw, 44100, 2048) != 0)
+        input.requests[1](true)
+        #expect(input.running && sharing.owner == "two")
+        input.unplugged = true
+        sharing.refresh()
+        #expect(!input.running && sharing.state == .off && problems == [.device])
+        #expect(input.starts.count == 2 && sheprdr_media_status(two.raw, mic).capture == 0)
+    }
+
+    @Test func denialCaptureFailureAndRevocationReleaseTheRoute() throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let session = try #require(sharing.connect("desktop", generation: 1))
+        var problems: [MicrophoneProblem] = []
+        sharing.onProblem = { problems.append($0) }
+        #expect(sheprdr_media_guest_open_microphone(session.raw, 44100, 441) != 0)
+        func request(_ allow: Bool) {
+            sharing.share(session, label: "Desktop", device: input.builtIn) { _ in true }
+            input.requests.last?(allow)
+        }
+        request(false)
+        #expect(!input.running && sharing.state == .off)
+        input.fail = true
+        request(true)
+        #expect(!input.running && sharing.state == .off)
+        input.fail = false
+        request(true)
+        input.authorized = false
+        sharing.refresh()
+        #expect(!input.running && sharing.state == .off)
+        #expect(problems == [.permission, .capture, .permission])
+        #expect(sheprdr_media_status(session.raw, mic).grant == 0)
+    }
+}
+#endif

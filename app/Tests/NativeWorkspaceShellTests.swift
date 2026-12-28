@@ -1,5 +1,6 @@
 #if canImport(CSheprdrRDP)
 import AppKit
+import CSheprdrRDP
 import Testing
 @testable import SheprdrCompanion
 
@@ -56,6 +57,7 @@ struct NativeWorkspaceShellTests {
         var synchronizedCaps = [Bool]()
         func synchronizeKeys(capsLock: Bool) { synchronizedCaps.append(capsLock) }
         var audioEvents = [Bool]()
+        var microphone: MicrophoneRoute?
         func setAudioEnabled(_ enabled: Bool) { audioEvents.append(enabled) }
         var disconnected = false
         func disconnect() { disconnected = true }
@@ -158,6 +160,47 @@ struct NativeWorkspaceShellTests {
         #expect(throws: GuestPasteError.tooLarge) { try GuestPasteText(sample, limit: sample.utf8.count - 1) }
         #expect(throws: GuestPasteError.noText) { try GuestPasteText(nil, limit: 1024) }
         #expect(throws: GuestPasteError.unsupportedText) { try GuestPasteText("a\0b", limit: 1024) }
+    }
+
+    @Test func microphoneNamesItsDesktopAndSurvivesFocusMuteAndPopOutUntilSleep() async throws {
+        let input = TestMicrophone()
+        try await withWorkspace(prepare: { workspace in
+            workspace.microphone.input = input
+            workspace.presentAlert = { _ in .alertFirstButtonReturn }
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let grid = try #require(window.contentView?.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let rdp = cards.filter { $0.tile.kind == .rdp }
+            try #require(rdp.count >= 2)
+            let first = rdp[0]
+            let session = try attachReady(first, to: window)
+            let route = try #require(shell.microphone.connect(first.tile.id, generation: 1))
+            session.microphone = route
+            _ = try attachReady(rdp[1], to: window)
+            #expect(input.requests.isEmpty)
+            #expect(sheprdr_media_guest_open_microphone(route.raw, 44100, 441) != 0)
+            first.microphoneButton.performClick(nil)
+            try #require(input.requests.count == 1)
+            #expect(first.microphoneButton.toolTip?.contains("Waiting") == true)
+            input.requests[0](true)
+            #expect(input.running)
+            let banner = try #require(window.contentView?.subviews.compactMap { $0 as? NSButton }
+                .first { $0.title.contains("Stop All") && $0.title.contains(first.tile.label) })
+            #expect(!banner.isHidden)
+            first.speakerButton.performClick(nil)
+            first.speakerButton.performClick(nil)
+            rdp[1].focusButton.performClick(nil)
+            first.popOutButton.performClick(nil)
+            let detached = try #require(first.window)
+            #expect(detached !== window && input.running && input.stops == 0)
+            #expect(first.microphoneButton.toolTip?.contains("Capturing") == true)
+            shell.workspaceEvents.post(name: NSWorkspace.willSleepNotification, object: nil)
+            #expect(!input.running && banner.isHidden)
+            shell.workspaceEvents.post(name: NSWorkspace.didWakeNotification, object: nil)
+            #expect(shell.microphone.state == .off && input.starts.count == 1)
+            detached.close()
+        }
     }
 
     @Test func editMenuPastesOnlyWhenTheWorkspaceHasAGuestTarget() async throws {
