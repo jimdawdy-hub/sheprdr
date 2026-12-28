@@ -27,14 +27,14 @@ final class MicrophoneBuffers<Buffer: AnyObject> {
 
     func take(at now: UInt64, convert: (Buffer, UInt64) -> Void) -> Bool {
         lock.lock()
-        guard count > 0 else {
+        guard count > 0, now >= times[first] else {
             lock.unlock()
             return false
         }
         let buffer = buffers[first]
         let time = times[first]
         lock.unlock()
-        if now >= time && now - time < 100 { convert(buffer, time) }
+        if now - time < 100 { convert(buffer, time) }
         lock.withLock {
             first = (first + 1) % buffers.count
             count -= 1

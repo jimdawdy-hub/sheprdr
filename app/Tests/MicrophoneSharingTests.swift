@@ -38,6 +38,15 @@ final class TestMicrophone: MicrophoneInput {
 struct MicrophoneSharingTests {
     private let mic = SHEPRDR_MICROPHONE
 
+    @Test func converterThatReadItsClockBeforeEnqueueCanRetryTheSameBuffer() {
+        let queue = MicrophoneBuffers([NSObject()])
+        #expect(queue.offer(at: 101) { _ in true })
+        var received: [UInt64] = []
+        #expect(!queue.take(at: 100) { _, time in received.append(time) })
+        #expect(queue.take(at: 102) { _, time in received.append(time) })
+        #expect(received == [101])
+    }
+
     @Test func captureBuffersAreBoundedAndNeverReuseAFrameDuringConversion() {
         final class Buffer { var value = 0 }
         let queue = MicrophoneBuffers([Buffer(), Buffer()])
