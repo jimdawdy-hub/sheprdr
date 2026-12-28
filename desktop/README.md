@@ -7,7 +7,7 @@ The existing Sheprdr bridges and Mac app retain their original licenses.
 
 Build from the repository root. Use CMake 3.22+, a C++20 compiler,
 [Qt 6.5+](https://doc.qt.io/qt-6/qnativeinterface-qwaylandapplication.html)
-with Widgets, Network, Test and the Wayland plugin, libsecret, pkg-config,
+with Widgets, Network, Test and the Wayland plugin, libsecret, libpulse, pkg-config,
 OpenSSL 3, Opus, FFmpeg with libavcodec, libavutil and libswscale, and the
 native bridge build dependencies. The Wayland adapter needs wayland-client,
 wayland-protocols, wayland-scanner and matching Qt GUI private headers to get
@@ -109,6 +109,16 @@ Sheprdr tries NVIDIA NVDEC and VA-API on accessible render devices. It falls
 back to software if initialization, decoding or transfer to system memory
 fails. Reconnecting tries hardware again. RDP uses the pinned FreeRDP
 software graphics pipeline.
+
+### Listen to a desktop
+
+Each connection starts **Muted**. Click **Muted** to hear that desktop,
+then **Sound** to mute it again. Several tiles can play at once. Hiding a
+tile pauses playback and disconnecting clears the setting. This requires
+a PulseAudio server or PipeWire with PulseAudio compatibility. The RDP
+server must allow sound redirection. Linux uses manual speaker controls.
+
+### Certificate changes
 
 A changed certificate blocks connection. After independently verifying a
 planned certificate replacement, remove only the old approval in the

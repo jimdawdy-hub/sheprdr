@@ -63,6 +63,12 @@ void Session::rdp() {
         options.width = profile.size.width();
         options.height = profile.size.height();
         options.generation = 1;
+        // Negotiate RDPSND at connection time. The sink discards muted PCM.
+        options.audio.context = &audio;
+        options.audio.receive = [](void *context, const int16_t *samples, size_t count,
+                                   uint32_t rate, uint16_t channels) {
+            static_cast<DesktopAudio *>(context)->append(samples, count, rate, channels);
+        };
         options.username = user.isEmpty() ? nullptr : user.constData();
         options.password = password.isEmpty() ? nullptr : password.constData();
         options.certificate_sha256 = pin.isEmpty() ? nullptr : pin.constData();
