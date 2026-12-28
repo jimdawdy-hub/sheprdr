@@ -5,6 +5,8 @@
 #include <QDropEvent>
 #include <QLabel>
 #include <QMessageBox>
+#include <QMenu>
+#include <optional>
 #include <QMimeData>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -40,6 +42,22 @@ private slots:
         QVERIFY(full.contains("GPU 62%") && full.contains("123/4096 MiB") && full.contains("41"));
         QVERIFY(HostTools::usage("unavailable").isEmpty());
         QVERIFY(HostTools::usage(data.replace("cpu 6", "cpu 1")).isEmpty());
+    }
+
+    void screenDestroyed() {
+        auto p = profiles(config + "ssh_target='guest.example'").first();
+        QWidget tile;
+        std::optional<QWidget> screen(std::in_place, &tile);
+        HostTools tools(p, &tile, &*screen, {}, {});
+        tile.show();
+        auto upload = tools.findChild<QAction *>("upload");
+        QVERIFY(upload);
+        tools.menu()->aboutToShow();
+        QVERIFY(upload->isEnabled());
+        screen.emplace(&tile); // A different widget reuses the same address.
+        screen->show();
+        tools.menu()->aboutToShow();
+        QVERIFY(!upload->isEnabled());
     }
 
     void actions() {

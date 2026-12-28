@@ -167,7 +167,7 @@ void transfer(Job &job, const File &file, const QString &sftp, const Profile &pr
 struct HostTools::State {
     HostTools &button;
     Profile profile;
-    QWidget *screen;
+    QPointer<QWidget> screen;
     QString ssh, sftp;
     QAction *restart = nullptr, *upload = nullptr, *metrics = nullptr;
     QFutureWatcher<QString> action, usage;
@@ -182,7 +182,7 @@ struct HostTools::State {
         usage.cancel();
     }
 
-    bool connected() const { return !screen->isHidden() && screen->isEnabled(); }
+    bool connected() const { return screen && !screen->isHidden() && screen->isEnabled(); }
 
     void enable(bool enabled) {
         busy = !enabled;
@@ -296,7 +296,7 @@ HostTools::HostTools(const Profile &p, QWidget *tile, QWidget *screen, QString s
 
 void HostTools::sample() {
     auto &s = *state;
-    if (!s.metrics || s.usage.isRunning() || !s.screen->isVisible() ||
+    if (!s.metrics || !s.screen || s.usage.isRunning() || !s.screen->isVisible() ||
         s.screen->visibleRegion().isEmpty() || window()->isMinimized()) return;
     s.start(s.usage, [path = s.ssh, target = s.profile.sshTarget](Job &job) {
         const QString command = "head -n 1 /proc/stat; sleep 0.25; head -n 1 /proc/stat; "
