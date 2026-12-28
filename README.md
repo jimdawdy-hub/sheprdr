@@ -2,55 +2,50 @@
 
 <img src="assets/icon/sheprdr-256.png" width="96" alt="Sheprdr icon: a shepherd's crook hooking a computer screen">
 
-Sheprdr puts RDP and Sunshine desktops in one Mac workspace. Switch layouts, move a desktop to another monitor, and paste text into the focused guest. Cotal is optional and off by default.
-[Install the Linux client on Arch or Omarchy](desktop/README.md#install-on-arch-linux) using a package from a successful Linux build.
+**See and use all your computers in one window.** Sheprdr shows the screens of your other computers side by side. Click one to use it, make it bigger, or give it its own window. It's free and runs on Macs, Arch Linux and Omarchy.
 
-**[Download v0.2.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.2.0)** for Apple Silicon and Intel Macs with macOS 14 or later. See [how to install it](#install-on-the-mac), the [changelog](CHANGELOG.md) and [Windows and Linux setup](#connect-to-a-windows-or-linux-desktop).
+The computers you connect to must share their screens in one of these ways:
 
-**Upgrading from v0.1.0** — Your desktops and settings stay in place. Enter each saved RDP password once more. RDP desktops now keep their configured size when enlarged, unless you select **Fit resolution to zoom, Hero and pop-out windows** in VM Setup. For older versions, read the [changelog](CHANGELOG.md).
+- **RDP** (Remote Desktop) is built into Windows Pro and many Linux desktops.
+- **Sunshine** is a free app that streams a screen smoothly. It's the server that Moonlight uses.
 
-A separate [Linux prototype](desktop/README.md) shows all configured RDP and Sunshine desktops in a scrollable Qt 6 window.
+## Pick your version
+
+| Your computer | Download | Then follow |
+| --- | --- | --- |
+| **Mac** with an Apple chip (M1 or later) | [`Sheprdr-v0.3.0-macOS-arm64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/Sheprdr-v0.3.0-macOS-arm64.zip) | [Mac steps](#install-on-the-mac) |
+| **Mac** with an Intel processor | [`Sheprdr-v0.3.0-macOS-x86_64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/Sheprdr-v0.3.0-macOS-x86_64.zip) | [Mac steps](#install-on-the-mac) |
+| **Omarchy** or **Arch Linux** | [`sheprdr-0.3.0-1-x86_64.pkg.tar.zst`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/sheprdr-0.3.0-1-x86_64.pkg.tar.zst) | [Linux steps](#install-on-arch-linux-or-omarchy) |
+| Another kind of Linux | No ready-made download | [Build it yourself](desktop/README.md#build-and-run) |
+
+**Which Mac do I have?** Open the Apple menu and choose **About This Mac**. If you see **Chip**, get the Apple version. If you see **Processor**, get the Intel version. Both need macOS 14 or later.
+
+There is no Windows version, but you can connect to Windows computers. The [changelog](CHANGELOG.md) lists what's new.
 
 ## Install on the Mac
 
-### 1. Choose your download
+1. **Download** the ZIP file for your Mac from the table above.
+2. **Check the download.** This makes sure your file is the same one published here. Download [`SHA256SUMS`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/SHA256SUMS) to the same folder. Then open the Terminal app and paste this:
 
-Open the Apple menu and choose **About This Mac**.
+   ```sh
+   cd ~/Downloads
+   shasum -a 256 --ignore-missing -c SHA256SUMS
+   ```
 
-| About This Mac shows | Your Mac | Download |
-| --- | --- | --- |
-| **Chip**: Apple M1, M2 or later | Apple Silicon | [`Sheprdr-v0.2.0-macOS-arm64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.2.0/Sheprdr-v0.2.0-macOS-arm64.zip) |
-| **Processor**: Intel | Intel | [`Sheprdr-v0.2.0-macOS-x86_64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.2.0/Sheprdr-v0.2.0-macOS-x86_64.zip) |
+   You should see the ZIP file's name followed by `OK`. If it says `FAILED`, delete the file and download it again. If your browser already unzipped it, turn that off or use another browser, because the check needs the ZIP file.
+3. **Install it.** Quit Sheprdr if it's already open. Double-click the ZIP file, then drag **Sheprdr** into your **Applications** folder. If you're updating, choose **Replace**.
+4. **Open it.** The first time, your Mac will say it can't check Sheprdr for malicious software. That's expected. Apple only checks apps from paid developer accounts, and this project doesn't have one. To allow it:
+   1. Click **Done** or **Cancel** on the message. Don't move the app to the Trash.
+   2. Open **System Settings → Privacy & Security** and scroll down to **Security**.
+   3. Next to the message about Sheprdr, click **Open Anyway**. The button stays for about an hour after you try to open the app.
+   4. Enter your Mac password and confirm.
 
-Both have the same features. The Apple Silicon version does not open on an Intel Mac.
+You do step 4 once for each new version. If you saved passwords in Sheprdr, your Mac also asks for your login password after an update. Choose **Always Allow** so it doesn't ask again until the next one.
 
-### 2. Check the download
+<details>
+<summary>No Open Anyway button?</summary>
 
-Sheprdr is not notarized, so Apple has not scanned it. Check that your copy matches the one published here before you tell macOS to trust it. Also download [`SHA256SUMS`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.2.0/SHA256SUMS) to the same folder, then run these commands in Terminal.
-
-```sh
-cd ~/Downloads
-shasum -a 256 --ignore-missing -c SHA256SUMS
-```
-
-The ZIP file's name must be followed by `OK`. If it says `FAILED`, delete the file and download it again. If your browser already unzipped the download, turn that off or use another browser, because the check needs the ZIP file.
-
-### 3. Install
-
-1. Quit Sheprdr if an older version is open. Only one copy can manage the clipboard.
-2. Double-click the ZIP file.
-3. Drag **Sheprdr** to your **Applications** folder. If you are upgrading, choose **Replace**.
-
-### 4. Allow it to open
-
-The first time, macOS says that it can't check Sheprdr for malicious software. This is expected. Removing that message needs a paid Apple Developer account, which this project does not have.
-
-1. Open Sheprdr from **Applications**. When the message appears, click **Done** or **Cancel**. Do not move the app to the Trash.
-2. Open **System Settings → Privacy & Security** and scroll down to **Security**.
-3. Next to the message about Sheprdr, click **Open Anyway**. The button stays for about an hour after you try to open the app.
-4. Enter your Mac password, then confirm that you want to open it.
-
-You do this once for each version you install. If **Open Anyway** does not appear, you can remove the download mark in Terminal instead. This skips the macOS check for Sheprdr only, so do it only after step 2 reports `OK`.
+Do this only after the check in step 2 says `OK`. It removes the download mark from Sheprdr, so macOS skips its check for this app only.
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Sheprdr.app
@@ -58,11 +53,48 @@ xattr -dr com.apple.quarantine /Applications/Sheprdr.app
 
 A Mac managed by a company or school can block both methods. Ask its administrator.
 
-### 5. Keychain prompts after an update
+</details>
 
-If you saved passwords, macOS asks for your Mac login password when a new version first reads each one. Choose **Always Allow** so it does not ask again until the next update.
+## Install on Arch Linux or Omarchy
 
-### Build from source
+1. **Download and check it.** Open a terminal and paste this. The last line makes sure your file is the same one published here.
+
+   ```sh
+   cd ~/Downloads
+   curl -LO https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/sheprdr-0.3.0-1-x86_64.pkg.tar.zst
+   curl -LO https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/SHA256SUMS
+   sha256sum --ignore-missing -c SHA256SUMS
+   ```
+
+   You should see the package's name followed by `OK`. If it says `FAILED`, delete the file and download it again.
+2. **Install it.** Quit Sheprdr if it's already open, then run:
+
+   ```sh
+   sudo pacman -U ./sheprdr-0.3.0-1-x86_64.pkg.tar.zst
+   ```
+
+3. **Open it.** Choose **Sheprdr** from your app launcher.
+
+**Did pacman say something is missing?** Update your whole system, then try again. Use `omarchy-update` on Omarchy or `sudo pacman -Syu` on Arch. Sheprdr needs Qt 6.12 and FFmpeg 9 from your system.
+
+**To update Sheprdr,** download and install the newer package the same way. Pacman won't do it for you, because Sheprdr isn't in the Arch repositories or the AUR.
+
+**To remove it,** run `sudo pacman -R sheprdr`. Your settings and saved passwords stay.
+
+The package is for regular 64-bit Intel and AMD computers (x86-64). The [Linux guide](desktop/README.md) covers shortcuts, copy and paste, and [what differs from the Mac app](desktop/README.md#differences-from-the-mac-app).
+
+## Connect your first computer
+
+1. The setup window opens the first time you start Sheprdr. It's called **VM Setup** on a Mac and **Setup** on Linux.
+2. Type the other computer's name or IP address, or click **Scan** to look for it.
+3. Choose **RDP** or **Sunshine**, whichever that computer uses, and save.
+4. Connect.
+   - **RDP:** Sheprdr shows a long code called a fingerprint. It proves you reached the right computer. Compare it with the one on that computer before you trust it. Sign in with the user name and password you use there.
+   - **Sunshine:** Sheprdr shows a PIN. Type it into Sunshine on the other computer.
+
+Does the other computer still need setting up? See [Windows and Linux setup](#connect-to-a-windows-or-linux-desktop).
+
+## Build the Mac app from source
 
 You need an Intel or Apple Silicon Mac with macOS 14 or later, an Apple toolchain with Swift 6, Go 1.25 or later, Python 3.9 or later, Git, Make, CMake, pkg-config, OpenSSL 3 and Opus. Use Xcode or compatible Command Line Tools. The build detects Homebrew's `openssl@3` or uses `OPENSSL_ROOT_DIR` if set. Install `opus` with Homebrew to provide `libopus.a`, its pkg-config file and the license notice.
 
@@ -78,7 +110,7 @@ codesign --verify --deep --strict app/.build/Sheprdr.app
 
 `make native-deps` builds the pinned FreeRDP and Moonlight dependencies. Rerun it when upgrading to pick up self-contained Windows sign-in support and the audio and display channels. `make package-mac` produces an ad-hoc-signed bundle at `app/.build/Sheprdr.app` for the type of Mac that builds it, with the Mac clipboard helper, a signed Moonlight helper and the runtime libraries.
 
-### Configure and launch
+## Configure and launch
 
 On first launch, **VM Setup** opens with an empty workspace. Enter a hostname or IP address, or select a local network or Tailscale network and click **Scan**. Select a scan result to fill in the address and service. Sheprdr suggests a MagicDNS or local mDNS name when available and keeps the detected address for the connection.
 
@@ -86,7 +118,7 @@ If you enter an address by hand, choose **RDP (Windows, GNOME, xrdp)** or **Suns
 
 The first save creates `~/.config/sheprdr/config.toml`. For manual setup, copy the [portable starter](app/Sheprdr/Config/starter.toml) to that path and edit it. The [example configuration](config.example.toml) shows named RDP and Sunshine profiles, clipboard settings, and agent mappings. If you skip Setup, use **Add VM** or **Settings** in the sidebar at any time.
 
-For Sunshine, enter the displayed PIN on the server during first pairing. The unreleased Mac build stops before launching or resuming a stream if the server reports an unknown state. For RDP, choose **Save in Keychain** at sign-in to reuse a password.
+For Sunshine, enter the displayed PIN on the server during first pairing. The Mac app stops before launching or resuming a stream if the server reports an unknown state. For RDP, choose **Save in Keychain** at sign-in to reuse a password.
 
 You can connect several Sunshine desktops at once. Each tile runs a separate signed Moonlight helper over a private local socket. Disconnecting one tile leaves the others running. The number of smooth streams depends on the Mac's video decoder, network capacity and the selected resolutions and frame rates.
 
@@ -100,7 +132,7 @@ app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --check-config "$HOME/.config/shep
 
 To try a separate file, run `app/.build/Sheprdr.app/Contents/MacOS/Sheprdr --native /path/to/config.toml` from the checkout.
 
-### Connect to a Windows or Linux desktop
+## Connect to a Windows or Linux desktop
 
 In **VM Setup**, choose **RDP** and enter the host and port shown by the computer you want to control. You can also paste `desktop.example:3390` or `[2001:db8::1]:3390` into Quick Add or Address. This works the same way for a physical computer and a VM. No SSH account or Cotal setup is required.
 
@@ -265,7 +297,7 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 
 ## Known issues and limits
 
-For Linux, see [the desktop guide](desktop/README.md) for build requirements, [clipboard sharing](desktop/README.md#copy-and-paste), host tools and platform differences. Review builds include the features on their own branch. Track remaining work in [#25](https://github.com/jimdawdy-hub/sheprdr/issues/25).
+For Linux, see [the Linux guide](desktop/README.md) for [clipboard sharing](desktop/README.md#copy-and-paste), host tools and platform differences. The Linux app was used by hand on Omarchy with RDP and Sunshine desktops. Broadcast, screenshots, host tools and the Cotal roster have automated tests but have not been used by hand on Linux.
 
 - v0.2.0 was used on an Intel Mac and an M1 MacBook Air, both with macOS 14. Automated tests run on macOS 15 on both types of Mac. Sound, reconnecting after sleep and saved passwords have not been checked on Apple Silicon. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
 - macOS may ask for your Mac login password before Sheprdr reads a saved RDP password or Sunshine identity. **Allow** covers one read. **Always Allow** covers that entry for the installed build. Builds are ad-hoc signed, so macOS asks again after you install a new one. If a Sunshine stream times out while the prompt is open, approve it in the foreground and reconnect.
@@ -290,4 +322,4 @@ The new Linux client in `desktop/` uses [GPLv3](desktop/LICENSE).
 
 Sheprdr's original source is available under the [MIT License](LICENSE). Third-party dependencies and generated Wayland protocol files retain their own licenses and notices. The Mac bundle ships the application and dependency notices in `Contents/Resources/Licenses`, including the [GPLv3 license for the pinned Moonlight common library](https://github.com/moonlight-stream/moonlight-common-c/blob/f900dd4767759c7b9d0e93bcea666b55c69ea62f/LICENSE.txt).
 
-The [release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.2.0) includes `Sheprdr-0.2.0-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.
+The [release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.0) includes `Sheprdr-0.3.0-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.

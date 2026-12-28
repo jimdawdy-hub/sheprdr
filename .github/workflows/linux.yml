@@ -12,7 +12,10 @@ jobs:
   build:
     name: Arch Linux x86_64
     runs-on: ubuntu-24.04
-    container: archlinux:base
+    container:
+      image: archlinux:base
+      # Clear finished orphan processes, as systemd does on a real desktop.
+      options: --init
     timeout-minutes: 60
     defaults:
       run:

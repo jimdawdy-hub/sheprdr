@@ -1,5 +1,24 @@
 # Sheprdr changelog
 
+## [v.0.3.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.0) (2026-12-27)
+
+### Upgrading
+
+- **Arch Linux and Omarchy now have a package.** Follow [Install on Arch Linux or Omarchy](README.md#install-on-arch-linux-or-omarchy).
+- **The Mac app works the same as in v0.2.0.** You can keep v0.2.0. If you install v0.3.0, macOS asks you to allow it and to approve each saved password again.
+
+### Linux
+
+- Add, edit and remove desktops in **Setup**, scan for ones that announce themselves on your network, and test a connection before saving.
+- See all your desktops in Grid, Hero or Split layouts. Zoom one, pop it out into its own window, or press **Ctrl+Alt+K** to find one by name.
+- Save groups of desktops as named workspaces.
+- Copy and paste text and pictures between Linux and an RDP desktop. **Ctrl+Alt+V** sends your copy and pastes it. **Ctrl+Alt+P** does the same in a terminal.
+- Listen to the desktops you choose.
+- Sheprdr reconnects after a network drop or sleep. **Connection Doctor** explains why a desktop will not connect.
+- Type or paste into several desktops at once with **Broadcast**, watch a desktop without controlling it, and copy a full-resolution screenshot.
+- Upload files, see how busy a host is, restart a service, or wake a computer.
+- Show the optional Cotal roster.
+
 ## [v.0.2.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.2.0) (2026-12-27)
 
 ### Upgrading

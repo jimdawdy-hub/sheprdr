@@ -33,7 +33,11 @@ class LinuxWorkflowTest(unittest.TestCase):
         self.assertEqual(actions[0]["with"]["persist-credentials"], "false")
 
     def test_arch_dependencies_and_unprivileged_build(self):
-        self.assertRegex(self.job["container"], r"^archlinux:")
+        container = self.job["container"]
+        self.assertRegex(container["image"], r"^archlinux:")
+        # Without an init process, killed orphans stay as zombies and
+        # roster_test cannot see that they are gone.
+        self.assertIn("--init", container["options"].split())
         self.assertEqual(self.job["defaults"]["run"]["shell"], "bash")
         for step in self.steps:
             if "run" in step:
