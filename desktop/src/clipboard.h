@@ -26,7 +26,7 @@ protected:
     bool automatic() const;
     bool receives() const;
     void status(const QString &text, bool enabled = true);
-    static bool allowed(const QMimeData *mime, bool explicitCopy);
+    static bool allowed(const QMimeData *mime, bool explicitCopy, bool webImage = false);
     QString plain(const QMimeData *mime) const;
 private:
     QPointer<const QMimeData> lastSelection;

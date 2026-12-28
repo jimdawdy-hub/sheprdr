@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QPushButton>
+#include <QUrl>
 
 Clipboard::Clipboard(const Profile &p, Session &s, QPushButton &b)
     : profile(p), session(s), button(b) {}
@@ -34,18 +35,27 @@ void Clipboard::status(const QString &text, bool enabled) {
     button.setEnabled(enabled);
 }
 
-bool Clipboard::allowed(const QMimeData *mime, bool explicitCopy) {
+bool Clipboard::allowed(const QMimeData *mime, bool explicitCopy, bool webImage) {
     if (!mime) return false;
     const auto formats = mime->formats();
-    if (formats.isEmpty() || formats.contains("text/uri-list")) return false;
-    if (explicitCopy) return true;
-    for (const auto &format : formats) {
-        auto type = format.toLower();
-        if (type.contains("passwordmanagerhint") || type.contains("keepassxc") ||
-            type == "application/x-secret" || type == "org.nspasteboard.concealedtype" ||
-            type == "org.nspasteboard.transienttype") return false;
+    if (formats.isEmpty()) return false;
+    if (!explicitCopy) {
+        for (const auto &format : formats) {
+            auto type = format.toLower();
+            if (type.contains("passwordmanagerhint") || type.contains("keepassxc") ||
+                type == "application/x-secret" || type == "org.nspasteboard.concealedtype" ||
+                type == "org.nspasteboard.transienttype") return false;
+        }
     }
-    return true;
+    if (!formats.contains("text/uri-list")) return true;
+    // Qt may expose a browser's picture source as a URL list. Only RDP
+    // can take the image bytes. Never send a file selection or its URLs.
+    if (!webImage || !formats.contains("image/png")) return false;
+    const auto urls = mime->urls();
+    if (urls.size() != 1) return false;
+    const auto &source = urls.first();
+    return source.isValid() && !source.host().isEmpty() &&
+           (source.scheme() == "https" || source.scheme() == "http");
 }
 
 QString Clipboard::plain(const QMimeData *mime) const {

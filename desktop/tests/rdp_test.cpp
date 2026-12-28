@@ -206,6 +206,65 @@ private slots:
         QCOMPARE(peer.offers.load(), 1);
     }
 
+    void browserImage() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        Tile tile(p, store);
+        tile.show();
+        tile.activateWindow();
+        auto screen = tile.findChild<QWidget *>("screen");
+        auto button = tile.findChild<QPushButton *>("clipboard");
+        tile.findChild<QPushButton *>("connection")->click();
+        QTRY_VERIFY(screen->isVisible());
+        screen->setFocus();
+        QTRY_VERIFY(screen->hasFocus() && button->isEnabled());
+
+        QImage image(4, 3, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QBuffer png;
+        QVERIFY(png.open(QIODevice::WriteOnly));
+        QVERIFY(image.save(&png, "PNG"));
+        const QUrl page("https://assets.example/picture.png");
+        const auto file = QUrl::fromLocalFile("/example/picture.png");
+        auto select = [&](const QList<QUrl> &urls, bool concealed = false) {
+            auto mime = new QMimeData;
+            mime->setUrls(urls);
+            mime->setHtml("<img src='https://assets.example/picture.png'>");
+            mime->setData("image/png", png.data());
+            if (concealed) mime->setData("x-kde-passwordManagerHint", "secret");
+            QApplication::clipboard()->setMimeData(mime);
+        };
+        for (auto urls : {QList<QUrl>{file}, {page, file}}) {
+            select(urls);
+            button->click();
+            QCOMPARE(button->text(), "No usable copy");
+        }
+        select({page}, true);
+        QTest::qWait(120);
+        QCOMPARE(peer.offers.load(), 0);
+        // Qt translates a browser's text/x-moz-url into text/uri-list.
+        // Offer only pixels, never the accompanying link or HTML.
+        select({page});
+        QTRY_COMPARE_WITH_TIMEOUT(peer.transfers.load(), 1, 1500);
+        auto received = [&] {
+            QMutexLocker lock(&peer.clipboardLock);
+            return QImage::fromData(peer.incoming, "PNG").convertToFormat(image.format());
+        };
+        QVERIFY(received() == image);
+        tile.setFocus();
+        select({page});
+        screen->setFocus();
+        QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_COMPARE(peer.transfers.load(), 2);
+        QTRY_COMPARE(peer.keyUps[0x2f].load(), 1);
+        QVERIFY(received() == image);
+    }
+
     void images_data() {
         QTest::addColumn<int>("bitfields");
         QTest::newRow("plain") << 0;

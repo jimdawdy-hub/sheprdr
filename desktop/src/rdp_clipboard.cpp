@@ -145,7 +145,7 @@ public:
 private:
     Item local(bool manual) const {
         auto mime = board->mimeData();
-        if (!allowed(mime, manual)) return {};
+        if (!allowed(mime, manual, true)) return {};
         if (mime->hasImage()) return Item::image(board->image());
         if (mime->hasFormat("image/png")) {
             auto bytes = mime->data("image/png");
