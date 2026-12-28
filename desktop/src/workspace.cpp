@@ -27,6 +27,8 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
     keyboard->setTextFormat(Qt::PlainText);
     keyboard->setObjectName("keyboard");
     keyboard->setWordWrap(true);
+    if (!workspace.isEmpty())
+        keyboard->setToolTip(QKeySequence(workspace.first().releaseKey).toString() + " to release");
     layout->addWidget(keyboard);
     for (const auto &profile : workspace) {
         auto tile = new Tile(profile, store);
@@ -38,8 +40,7 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
                 return;
             }
             const QString status = shortcuts ? "Shortcuts remote" : "Shortcuts local";
-            keyboard->setText("Remote keyboard  ·  " + status + "  ·  " +
-                              QKeySequence(localKeyboardShortcut).toString() + " to release");
+            keyboard->setText("Remote keyboard  ·  " + status + "  ·  " + keyboard->toolTip());
         });
     }
     auto releaseOutside = [this] {

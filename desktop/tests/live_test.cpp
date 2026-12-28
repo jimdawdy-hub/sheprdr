@@ -1,4 +1,5 @@
 #include "fakes.h"
+#include "discovery.h"
 #include "workspace.h"
 #include "rdp_peer.h"
 #include "keys.h"
@@ -211,6 +212,7 @@ private slots:
     }
 
     void bothTiles() {
+        QVERIFY(testDesktop(stream.host, stream.port, true).contains("Sunshine responded"));
         MemoryStore store;
         RdpPeer peer;
         Profile rdp;

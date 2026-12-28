@@ -51,6 +51,35 @@ height = 720
 fps = 30
 ```
 
+## Set up desktops
+
+Launch without a path to use an existing `config.toml` in the working
+directory or, otherwise, `~/.config/sheprdr/config.toml` (under
+`XDG_CONFIG_HOME` if set). Setup opens automatically for an empty workspace.
+A new file starts with the Mac starter profile and Linux shortcuts. Sheprdr
+writes it only when you save.
+
+1. In **Setup**, enter the address, select RDP or Sunshine and check the
+   resolution. For RDP, set the port and optionally a username. For
+   Sunshine, use the app name shown by the server.
+2. **Scan** lists local desktops advertised through Avahi. It needs
+   `avahi-browse` and a running daemon. It does not search address ranges
+   or Tailscale. Choose a result to fill in a new profile, or type the
+   address directly.
+3. **Test Connection** checks for an RDP or Sunshine reply without signing
+   in. Choose **Save Profile**, then **Close** and **Connect**. Check the
+   certificate or pairing request before approving it.
+4. Select an existing entry to edit it. Use **Up** and **Down** to change
+   the order. **Remove** hides a profile and **Add Back** restores it.
+   Choose **Add** to create a new profile or change protocols.
+
+**Settings** saves shortcuts, clipboard mode, text size limit and optional
+Cotal details. The clipboard, layout shortcuts and live roster require their
+respective features in the installed build. Saving a change reloads the
+workspace and asks before disconnecting active sessions. An outside edit
+blocks saving until you reopen the workspace. Sheprdr keeps comments,
+unrelated fields and profiles it cannot display.
+
 To add Sheprdr to your app menu, run the following from the repository root.
 The entry starts this build and reads `config.toml` in the repository root.
 
@@ -66,8 +95,10 @@ Scrolling the active picture completely out of view releases guest input.
 Connect each tile separately. Click its picture to direct keyboard and pointer input to
 it. The green outline shows which tile has focus.
 
-**Ctrl+Alt+Shift+Z returns control to the local computer.** On a non-Latin
-layout, use the physical position of Z on a US keyboard. Ctrl+Shift+Space
+Use **Return to Local** to release the keyboard. The footer shows the keys.
+New profiles use **Ctrl+Alt+M**. Older profiles without a `mac_hotkey` use
+**Ctrl+Alt+Shift+Z**. Existing Mac shortcuts use Alt for Option and Meta for Command.
+On a non-Latin layout, the physical US letter works too. Ctrl+Shift+Space
 goes to the selected desktop. Adding Super to the release shortcut sends
 the whole combination to the desktop when shortcut forwarding is active.
 You can also click outside the picture. Changing focus releases held keys

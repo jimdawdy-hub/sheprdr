@@ -12,7 +12,8 @@
 
 class Screen final : public QWidget {
 public:
-    Screen(Tile *tile, Session *&session) : QWidget(tile), tile(tile), session(session) {
+    Screen(Tile *tile, Session *&session, QKeyCombination release)
+        : QWidget(tile), tile(tile), session(session), release(release) {
         setObjectName("screen");
         setFocusPolicy(Qt::ClickFocus);
         setMouseTracking(true);
@@ -91,10 +92,11 @@ private:
                 return true;
             }
             // Use the labelled Z on layouts such as QWERTZ. When the layout
-            // produces no ASCII character, also recognize the physical US Z.
-            const bool physicalZ = code == 'Z' && (key->key() == 0 || key->key() > Qt::Key_AsciiTilde);
-            if (down && !key->isAutoRepeat() && key->modifiers() == localKeyboardShortcut.keyboardModifiers() &&
-                (key->key() == localKeyboardShortcut.key() || physicalZ)) {
+            // produces no ASCII character, accept the configured physical US letter.
+            const bool physical = code >= 'A' && code <= 'Z' && code == release.key() &&
+                                  (key->key() == 0 || key->key() > Qt::Key_AsciiTilde);
+            if (down && !key->isAutoRepeat() && key->modifiers() == release.keyboardModifiers() &&
+                (key->key() == release.key() || physical)) {
                 tile->setFocus();
                 return true;
             }
@@ -156,6 +158,7 @@ private:
 
     Tile *tile;
     Session *&session;
+    QKeyCombination release;
     std::unique_ptr<ShortcutCapture> capture = createCapture([this](bool active) {
         if (hasFocus()) emit tile->routingChanged(true, active);
     });
@@ -226,7 +229,7 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     body->addWidget(accept, 0, Qt::AlignCenter);
     body->addStretch();
     layout->addWidget(notice, 1);
-    screen = new Screen(this, session);
+    screen = new Screen(this, session, profile.releaseKey);
     screen->hide();
     layout->addWidget(screen, 1);
 
