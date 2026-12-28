@@ -102,6 +102,10 @@ Setup::Setup(const Document &document, std::function<void(QByteArray)> update, Q
     reconnect->setObjectName("auto_reconnect");
     reconnect->addItems({"Use workspace setting", "On", "Off"});
     form->addRow("Auto-reconnect", reconnect);
+    for (auto field : QList<QWidget *>{port, width, height, fps, kind, display, reconnect}) {
+        field->setFocusPolicy(Qt::StrongFocus);
+        field->installEventFilter(this);
+    }
     connect(kind, &QComboBox::currentIndexChanged, this, &Setup::protocol);
     status = new QLabel;
     status->setObjectName("setupStatus");
@@ -174,6 +178,14 @@ Setup::Setup(const Document &document, std::function<void(QByteArray)> update, Q
     button("Close", "close", [this] { close(); });
     button("Save Profile", "saveProfile", [this] { saveProfile(); })->setDefault(true);
     refresh(doc.all.isEmpty() ? QString{} : doc.all.first().id);
+}
+
+bool Setup::eventFilter(QObject *object, QEvent *event) {
+    if (event->type() == QEvent::Wheel && !static_cast<QWidget *>(object)->hasFocus()) {
+        event->ignore();
+        return true;
+    }
+    return QDialog::eventFilter(object, event);
 }
 
 void Setup::protocol() {

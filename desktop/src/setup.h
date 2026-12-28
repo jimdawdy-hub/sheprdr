@@ -34,4 +34,5 @@ private:
     void saveProfile();
     void visibility();
     void protocol();
+    bool eventFilter(QObject *object, QEvent *event) override;
 };

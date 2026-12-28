@@ -143,6 +143,28 @@ private slots:
         QVERIFY(!QFile::exists(path));
     }
 
+    void scrollOverSettings() {
+        QTemporaryDir home;
+        MemoryStore store;
+        Launcher window(home.filePath("config.toml"), store);
+        window.show();
+        auto port = window.findChild<QSpinBox *>("port");
+        auto reconnect = window.findChild<QComboBox *>("auto_reconnect");
+        QVERIFY(port && reconnect);
+        window.findChild<QLineEdit *>("host")->setFocus();
+        auto value = port->value();
+        auto index = reconnect->currentIndex();
+        for (auto field : QList<QWidget *>{port, reconnect}) {
+            QVERIFY(!field->hasFocus());
+            QWheelEvent wheel(QPointF(5, 5), QPointF(5, 5), {}, QPoint(0, -120),
+                              Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+            QApplication::sendEvent(field, &wheel);
+            QVERIFY(!wheel.isAccepted());
+        }
+        QCOMPARE(port->value(), value);
+        QCOMPARE(reconnect->currentIndex(), index);
+    }
+
     void hostSettings() {
         QTemporaryDir home;
         auto path = home.filePath("config.toml");
