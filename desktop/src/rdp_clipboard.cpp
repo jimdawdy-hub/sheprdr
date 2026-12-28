@@ -74,7 +74,10 @@ struct Item {
 QImage bitmap(const uint8_t *dib) {
     int w = qFromLittleEndian<qint32>(dib + 4), h = qFromLittleEndian<qint32>(dib + 8);
     int step = qFromLittleEndian<quint16>(dib + 14) / 8;
-    auto pixels = dib + qFromLittleEndian<quint32>(dib);
+    auto offset = qFromLittleEndian<quint32>(dib);
+    // BITMAPINFOHEADER places three RGB masks before the pixel data.
+    if (offset == 40 && qFromLittleEndian<quint32>(dib + 16) == 3) offset += 12;
+    auto pixels = dib + offset;
     QImage image(w, qAbs(h), QImage::Format_RGB32);
     if (image.isNull()) return {};
     for (int y = 0; y < image.height(); ++y) {

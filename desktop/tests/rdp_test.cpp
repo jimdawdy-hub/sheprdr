@@ -151,7 +151,16 @@ private slots:
         QCOMPARE(peer.keyUps[0x2a].load(), 1);
     }
 
+    void images_data() {
+        QTest::addColumn<int>("bitfields");
+        QTest::newRow("plain") << 0;
+        QTest::newRow("gtk-v4") << 108;
+        QTest::newRow("v5") << 124;
+        QTest::newRow("masks-after-header") << 40;
+    }
+
     void images() {
+        QFETCH(int, bitfields);
         MemoryStore store;
         RdpPeer peer;
         Profile p;
@@ -180,10 +189,24 @@ private slots:
             QMutexLocker lock(&peer.clipboardLock);
             QVERIFY(QImage::fromData(peer.incoming, "PNG").convertToFormat(image.format()) == image);
             peer.format = 8;
-            QBuffer bmp(&peer.outgoing);
-            QVERIFY(bmp.open(QIODevice::WriteOnly));
-            QVERIFY(reflected.save(&bmp, "BMP"));
-            peer.outgoing.remove(0, 14);
+            if (!bitfields) {
+                QBuffer bmp(&peer.outgoing);
+                QVERIFY(bmp.open(QIODevice::WriteOnly));
+                QVERIFY(reflected.save(&bmp, "BMP"));
+                peer.outgoing.remove(0, 14);
+            } else {
+                // Reproduce GdkPixbuf's 32-bit BMP layout and adapt the
+                // same six pixels for the two other standard header sizes.
+                QByteArray header = QByteArray::fromHex(
+                    "6c00000003000000020000000100200003000000180000000000000000000000"
+                    "00000000000000000000ff0000ff0000ff000000000000ff42475273");
+                header[0] = char(bitfields);
+                header.resize(bitfields == 40 ? 52 : bitfields, '\0');
+                peer.outgoing = header;
+                for (int y = reflected.height() - 1; y >= 0; --y)
+                    peer.outgoing.append(reinterpret_cast<const char *>(reflected.constScanLine(y)),
+                                         reflected.bytesPerLine());
+            }
             peer.announce = true;
         }
         QTRY_VERIFY(board->image().convertToFormat(image.format()) == reflected);

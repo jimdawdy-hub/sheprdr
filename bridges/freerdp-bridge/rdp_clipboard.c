@@ -109,9 +109,24 @@ static bool valid_dib(const BYTE *data, size_t size) {
     const UINT32 image_size = winpr_Data_Get_UINT32(data + 20);
     if ((header != 40 && header != 108 && header != 124) || !valid_extent(width, height) ||
         winpr_Data_Get_UINT16(data + 12) != 1 || (depth != 24 && depth != 32) ||
-        winpr_Data_Get_UINT32(data + 16) || winpr_Data_Get_UINT32(data + 32)) return false;
+        winpr_Data_Get_UINT32(data + 32)) return false;
     const UINT32 raster = (width * depth + 31) / 32 * 4 * height;
-    return (!image_size || image_size == raster) && size == header + raster;
+    if (image_size && image_size != raster) return false;
+    const UINT32 compression = winpr_Data_Get_UINT32(data + 16);
+    if (compression == BI_RGB) return size == header + raster;
+#ifdef __linux__
+    // The Linux decoder can also read GdkPixbuf's BGRA layout. Accept only
+    // that byte order. The 40-byte header stores three masks after it.
+    if (compression != BI_BITFIELDS || depth != 32 ||
+        size != (header == 40 ? 52 : header) + raster) return false;
+    const UINT32 alpha = header == 40 ? 0 : winpr_Data_Get_UINT32(data + 52);
+    return winpr_Data_Get_UINT32(data + 40) == 0x00ff0000 &&
+           winpr_Data_Get_UINT32(data + 44) == 0x0000ff00 &&
+           winpr_Data_Get_UINT32(data + 48) == 0x000000ff &&
+           (!alpha || alpha == 0xff000000);
+#else
+    return false;
+#endif
 }
 
 static bool valid_payload(UINT32 format, const BYTE *data, size_t size) {

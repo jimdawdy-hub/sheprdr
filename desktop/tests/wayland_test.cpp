@@ -49,8 +49,8 @@ private slots:
         QCOMPARE(peer.offers.load(), 0);
         QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
         QTRY_COMPARE(peer.transfers.load(), 1);
-        owner.terminate();
-        QVERIFY(owner.waitForFinished());
+        auto button = tile.findChild<QPushButton *>("clipboard");
+        QTRY_VERIFY(button->isEnabled());
 
         QImage image(3, 2, QImage::Format_RGB32);
         image.fill(Qt::green);
@@ -64,6 +64,8 @@ private slots:
             peer.announce = true;
         }
         QTRY_VERIFY(board->image().convertToFormat(image.format()) == image);
+        owner.terminate();
+        QVERIFY(owner.waitForFinished());
         // An editor in another process needs an actual PNG offer on the wire.
         QProcess reader;
         reader.start(QCoreApplication::applicationDirPath() + "/pattern", {"--read-image"});
