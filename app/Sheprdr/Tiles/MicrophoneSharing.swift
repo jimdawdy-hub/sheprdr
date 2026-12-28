@@ -116,6 +116,20 @@ final class MicrophoneSharing {
         enabled ? connect(tile, generation: generation) : nil
     }
 
+    var shortcuts: [MicrophoneCommand: String] {
+        get {
+            let saved = defaults.dictionary(forKey: "microphone.shortcuts") ?? [:]
+            return Dictionary(uniqueKeysWithValues: MicrophoneCommand.allCases.compactMap { command in
+                (saved[command.rawValue] as? String).map { (command, $0) }
+            })
+        }
+        set {
+            let assigned = newValue.filter { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }
+            defaults.set(Dictionary(uniqueKeysWithValues: assigned.map { ($0.key.rawValue, $0.value) }),
+                         forKey: "microphone.shortcuts")
+        }
+    }
+
     private func deviceKey(_ tile: String?) -> String {
         tile.map { "microphone.tile." + $0 } ?? "microphone.default"
     }

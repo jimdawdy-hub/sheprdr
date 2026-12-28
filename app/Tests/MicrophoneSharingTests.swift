@@ -38,6 +38,19 @@ final class TestMicrophone: MicrophoneInput {
 struct MicrophoneSharingTests {
     private let mic = SHEPRDR_MICROPHONE
 
+    @Test func microphoneShortcutsStayLocalAndCanBeCleared() throws {
+        let suite = "Sheprdr-mic-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sharing = MicrophoneSharing(input: TestMicrophone(), defaults: defaults)
+        #expect(sharing.shortcuts.isEmpty)
+        sharing.shortcuts = [.stopAll: "ctrl+cmd+m", .share: ""]
+        let reopened = MicrophoneSharing(input: TestMicrophone(), defaults: defaults)
+        #expect(reopened.shortcuts == [.stopAll: "ctrl+cmd+m"])
+        reopened.shortcuts = [:]
+        #expect(sharing.shortcuts.isEmpty)
+    }
+
     @Test func localMeterIsExclusiveAndClosingItCancelsAnOutstandingPrompt() async throws {
         let input = TestMicrophone()
         let sharing = MicrophoneSharing(input: input)
