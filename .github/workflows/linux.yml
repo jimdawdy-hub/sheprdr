@@ -1,0 +1,56 @@
+name: Linux
+on:
+  pull_request:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Arch Linux x86_64
+    runs-on: ubuntu-24.04
+    container: archlinux:base
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Install Git before checkout so build.sh can archive the tracked sources.
+      - name: Install build and test dependencies
+        run: |
+          test "$(uname -m)" = x86_64
+          pacman -Syu --noconfirm --needed \
+            base-devel git cmake ninja go desktop-file-utils wayland-protocols libx11 libxfixes \
+            qt6-base qt6-wayland libsecret ffmpeg openssl opus wayland libglvnd libxkbcommon \
+            glib2 libcups libusb alsa-lib libpulse sndio fuse3 krb5 systemd-libs jansson icu zlib \
+            python-yaml ttf-dejavu
+          useradd --create-home --user-group builder
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test as the package user
+        run: |
+          chown -R --no-dereference builder:builder "$GITHUB_WORKSPACE"
+          runuser -u builder -- env -i HOME=/home/builder USER=builder PATH=/usr/bin LANG=C.UTF-8 \
+            bash -euc '
+              python3 desktop/tests/test_linux_workflow.py
+              desktop/arch/build.sh
+            '
+      # A multi-path upload succeeds when just one pattern matches.
+      - name: Require both the package and its source
+        run: |
+          shopt -s failglob
+          for file in desktop/build/sheprdr-*.pkg.tar.zst desktop/build/sheprdr-*-source.tar.gz; do
+            [[ -f "$file" && -s "$file" && ! -L "$file" ]]
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sheprdr-Arch-Linux-x86_64
+          path: |
+            desktop/build/sheprdr-*.pkg.tar.zst
+            desktop/build/sheprdr-*-source.tar.gz
+          if-no-files-found: error
+          compression-level: 0

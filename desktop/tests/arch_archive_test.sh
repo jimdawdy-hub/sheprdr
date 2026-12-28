@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+out=${1:?Pass the package output directory}
+version=${2:?Pass the package version}
+pkg="$out/sheprdr-$version-1-x86_64.pkg.tar.zst"
+sources="$out/sheprdr-$version-source.tar.gz"
+test -s "$pkg" || { echo "Missing pacman package" >&2; exit 1; }
+pacman -Qp "$pkg" | grep -Fx "sheprdr $version-1"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+bsdtar -xf "$pkg" -C "$work"
+"$(dirname "$0")/arch_test.sh" "$work"
+test -s "$sources" || { echo "Missing source archive" >&2; exit 1; }
+bsdtar -tf "$sources" >"$work/sources"
+for source in desktop/src/main.cpp desktop/arch/PKGBUILD desktop/arch/build.sh scripts/build-deps.sh \
+              vendor/src/freerdp/LICENSE vendor/src/moonlight-common-c/{LICENSE.txt,enet/LICENSE,nanors/LICENSE} \
+              desktop/build/deps/toml.hpp; do
+    grep -Fxq "sheprdr-$version/$source" "$work/sources" || { echo "Missing $source" >&2; exit 1; }
+done
+if grep -Eq '/(config\.toml|\.git/|[^/]*\.local\.toml)$' "$work/sources"; then exit 1; fi
+echo "Arch package metadata and source archive passed."

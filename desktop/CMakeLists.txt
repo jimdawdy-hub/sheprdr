@@ -98,3 +98,7 @@ if(BUILD_TESTING)
         -Wl,--wrap=sheprdr_moonlight_button -Wl,--wrap=sheprdr_moonlight_scroll)
     add_dependencies(live_test pattern rdp_source sheprdr-moonlight-helper)
 endif()
+
+if(SHEPRDR_ARCH)
+    include(arch/install.cmake)
+endif()

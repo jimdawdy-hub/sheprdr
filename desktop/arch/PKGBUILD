@@ -1,0 +1,20 @@
+# Run through desktop/arch/build.sh from a Sheprdr checkout.
+pkgname=sheprdr
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="RDP and Sunshine desktops in one workspace"
+arch=(x86_64)
+url="https://github.com/jimdawdy-hub/sheprdr"
+license=(GPL-3.0-only MIT Apache-2.0)
+depends=(qt6-base qt6-wayland libsecret ffmpeg openssl opus wayland libglvnd libxkbcommon
+         glib2 libcups libusb alsa-lib libpulse sndio fuse3 krb5 systemd-libs jansson icu zlib)
+optdepends=('openssh: Sunshine clipboard and SSH host tools'
+            'avahi: discover advertised desktops'
+            'gnome-keyring: store credentials in a desktop keyring')
+makedepends=(git cmake ninja go wayland-protocols libx11 libxfixes desktop-file-utils)
+options=(!debug !lto)
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$SHEPRDR_BUILD" --prefix /usr --component arch
+    "$SHEPRDR_ROOT/desktop/tests/arch_test.sh" "$pkgdir"
+}

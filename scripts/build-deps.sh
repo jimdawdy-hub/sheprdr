@@ -71,8 +71,13 @@ if [[ -n "$openssl_root" ]]; then
     cxx_flags+=" -I\"$openssl_include\""
 fi
 
+# Keep the runtime paths of the Arch package independent of its staging directory.
+runtime_prefix="$build_dir/freerdp-prefix"
+if [[ $(uname -s) == Linux && ${SHEPRDR_ARCH_PACKAGE:-} == 1 ]]; then
+    runtime_prefix=/usr/lib/sheprdr
+fi
 cmake -U '*OPENSSL*' -S "$source_dir/freerdp" -B "$build_dir/freerdp" \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$build_dir/freerdp-prefix" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$runtime_prefix" \
     "-DCMAKE_C_FLAGS=$c_flags" "-DCMAKE_CXX_FLAGS=$cxx_flags" \
     -DWITH_CLIENT_COMMON=ON -DWITH_CLIENT=OFF -DWITH_SERVER=OFF \
     -DWITH_SAMPLE=OFF -DBUILD_TESTING=OFF -DWITH_MANPAGES=OFF \
@@ -81,7 +86,7 @@ cmake -U '*OPENSSL*' -S "$source_dir/freerdp" -B "$build_dir/freerdp" \
     -DCHANNEL_RDPSND=ON -DCHANNEL_RDPSND_CLIENT=ON \
     "${platform_flags[@]}" "${freerdp_codec_flags[@]}"
 cmake --build "$build_dir/freerdp" --parallel "$jobs"
-cmake --install "$build_dir/freerdp"
+cmake --install "$build_dir/freerdp" --prefix "$build_dir/freerdp-prefix"
 
 moonlight_flags=(-DBUILD_SHARED_LIBS=OFF)
 moonlight_c_flags=$c_flags

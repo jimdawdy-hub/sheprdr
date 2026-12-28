@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ "$#" -eq 0 ]; then
+    set -- "${XDG_CONFIG_HOME:-$HOME/.config}/sheprdr/config.toml"
+fi
+exec /usr/lib/sheprdr/sheprdr "$@"
