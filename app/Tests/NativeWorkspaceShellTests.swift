@@ -162,10 +162,44 @@ struct NativeWorkspaceShellTests {
         #expect(throws: GuestPasteError.unsupportedText) { try GuestPasteText("a\0b", limit: 1024) }
     }
 
+    @Test func microphoneSettingsRequireExplicitTestingAndStopOnTabChange() async throws {
+        let input = TestMicrophone()
+        try await withWorkspace(prepare: { $0.microphone.input = input }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let settings = try #require(buttons("Settings", in: window).first)
+            settings.performClick(nil)
+            let editor = try #require(NSApp.windows.first { $0.title == "VM Setup" && $0.isVisible })
+            defer { editor.close() }
+            func tabs(_ view: NSView) -> NSSegmentedControl? {
+                if let control = view as? NSSegmentedControl, control.segmentCount == 5 { return control }
+                for child in view.subviews { if let control = tabs(child) { return control } }
+                return nil
+            }
+            let bar = try #require(editor.contentView.flatMap(tabs))
+            bar.selectedSegment = 4
+            _ = bar.sendAction(bar.action, to: bar.target)
+            #expect(editor.title == "Audio & Video" && input.requests.isEmpty)
+            let enable = try #require(buttons("Enable microphone sharing on new RDP connections", in: editor).first)
+            #expect(enable.state == .off)
+            enable.performClick(nil)
+            #expect(shell.microphone.enabled && input.requests.isEmpty)
+            let test = try #require(buttons("Test Microphone", in: editor).first)
+            test.performClick(nil)
+            try #require(input.requests.count == 1)
+            input.requests[0](true)
+            #expect(input.running && shell.microphone.owner == nil)
+            let reopened = try #require(editor.contentView.flatMap(tabs))
+            reopened.selectedSegment = 1
+            _ = reopened.sendAction(reopened.action, to: reopened.target)
+            #expect(!input.running && !shell.microphone.testing)
+        }
+    }
+
     @Test func microphoneNamesItsDesktopAndSurvivesFocusMuteAndPopOutUntilSleep() async throws {
         let input = TestMicrophone()
         try await withWorkspace(prepare: { workspace in
             workspace.microphone.input = input
+            workspace.microphone.enabled = true
             workspace.presentAlert = { _ in .alertFirstButtonReturn }
         }) { window in
             let shell = try #require(window.delegate as? NativeWorkspace)

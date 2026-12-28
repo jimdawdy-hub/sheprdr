@@ -4,6 +4,17 @@ import Foundation
 import Testing
 @testable import SheprdrCompanion
 
+@Test @MainActor func missingMacMicrophoneCannotStartOrChooseAnotherDevice() {
+    let input = MacMicrophone()
+    let missing = MicrophoneDevice(id: 0, uid: "not-attached", name: "Missing")
+    #expect(!input.running)
+    #expect(throws: MicrophoneProblem.self) {
+        try input.start(missing, rate: 44100) { _, _ in Issue.record("Unexpected microphone audio") }
+    }
+    input.stop()
+    #expect(!input.running)
+}
+
 @Test func microphoneConvertsContinuousMacAudioToNegotiatedMonoPCM() throws {
     let source = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
                                            channels: 1, interleaved: true))
