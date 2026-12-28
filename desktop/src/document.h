@@ -8,12 +8,15 @@ public:
     void save(const QByteArray &updated);
     QVariantMap fields(const QString &id) const;
     QList<Profile> visible() const;
+    QStringList visibleIds() const;
     QStringList order() const;
     QStringList reordered(const QStringList &ids) const;
+    QByteArray arrangement(const QString &name) const;
 
     QByteArray source;
     QList<Profile> all;
     QStringList hidden;
+    QMap<QString, QStringList> workspaces;
     QString release, zoom, shortcutWarning;
     bool numbers = true;
 private:

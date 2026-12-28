@@ -9,8 +9,15 @@ public:
 private:
     void showSetup();
     void showPreferences();
+    void refreshWorkspaces();
+    void openWorkspace(const QString &name);
+    void saveWorkspace();
+    void deleteWorkspace(const QString &name);
+    void updateWorkspace(const QString &name, const QVariant &members);
     void reload();
     void save(const QByteArray &source);
     Document document;
     CredentialStore &store;
+    QMenu *workspaces;
+    QMenu *deletions;
 };

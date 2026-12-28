@@ -80,6 +80,20 @@ workspace and asks before disconnecting active sessions. An outside edit
 blocks saving until you reopen the workspace. Sheprdr keeps comments,
 unrelated fields and profiles it cannot display.
 
+### Saved workspaces
+
+Choose **Workspaces → Save Current Workspace** to name the current group.
+Sheprdr saves the desktop order, including offline tiles, but leaves out
+profiles removed in Setup. Enter an existing name to replace that group.
+Saving a name or deleting a group leaves your connections in place.
+
+Choose a saved name to show those desktops in order. **All Hosts** brings
+back the other profiles. Changing the active group can reload the workspace
+and close connections. Review the prompt before saving. If a different app
+edited the file, reopen it to see the new settings.
+
+### Add the source build to your menu
+
 To add Sheprdr to your app menu, run the following from the repository root.
 The entry starts this build and reads `config.toml` in the repository root.
 
