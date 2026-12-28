@@ -38,6 +38,11 @@ private slots:
         auto setup = window.findChild<QDialog *>("setup");
         QVERIFY(setup);
         QTRY_VERIFY(setup->isVisible());
+        if (QGuiApplication::platformName() == "wayland") {
+            // A mapped dialog behind the workspace cannot take input.
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            QTRY_VERIFY(setup->isActiveWindow());
+        }
         QVERIFY(!QFile::exists(path));
         auto address = setup->findChild<QLineEdit *>("host");
         QVERIFY(address);
@@ -166,6 +171,7 @@ private slots:
         Launcher window(path, store);
         window.show();
         auto setup = window.findChild<QDialog *>("setup");
+        QTRY_VERIFY(setup->isVisible());
         QVERIFY(setup->findChild<QPushButton *>("scan"));
         auto address = setup->findChild<QLineEdit *>("host");
         address->setText(QHostAddress(QHostAddress::LocalHost).toString());
@@ -249,7 +255,9 @@ private slots:
         window.show();
         auto menu = window.findChild<QAction *>("showPreferences");
         QVERIFY(menu);
-        window.findChild<QDialog *>("setup")->close();
+        auto setup = window.findChild<QDialog *>("setup");
+        QTRY_VERIFY(setup->isVisible());
+        setup->close();
         menu->trigger();
         auto panel = window.findChild<QDialog *>("settings");
         QVERIFY(panel);

@@ -51,7 +51,9 @@ void Launcher::save(const QByteArray &source) {
 void Launcher::showSetup() {
     auto setup = new Setup(document, [this](const QByteArray &bytes) { save(bytes); }, this);
     setup->setAttribute(Qt::WA_DeleteOnClose);
-    setup->open();
+    // On Wayland a dialog mapped before its parent can end up behind it.
+    if (isVisible()) setup->open();
+    else QMetaObject::invokeMethod(setup, &QDialog::open, Qt::QueuedConnection);
 }
 
 void Launcher::showPreferences() {
