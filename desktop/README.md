@@ -125,6 +125,26 @@ The entry starts this build and reads `config.toml` in the repository root.
 cmake --install desktop/build --component menu --prefix ~/.local
 ```
 
+## Switch desktops
+
+Use **Hosts** to show the sidebar. Click a row to select that desktop or
+double-click to connect. Connected desktops come first, followed by ones
+that are connecting and then offline. **Offline** collapses the idle tiles.
+Use **Ctrl+Alt+1** through **Ctrl+Alt+9** to focus a desktop by position.
+
+| Control | Shortcut | What it does |
+| --- | --- | --- |
+| Grid | Ctrl+Alt+G | Show all desktops in equal cells. |
+| Zoom | Ctrl+Alt+Z | Switch between the selected desktop and the last layout. |
+| Hero | Ctrl+Alt+H | Enlarge one desktop. Scroll the filmstrip and click a preview to switch. |
+| Split | Ctrl+Alt+S | Show two desktops. Right-click a tile header and choose **Pin for Split** to keep it in the pair. |
+| Pop Out | Ctrl+Alt+O | Move the selected desktop to its own window. Close it or use the shortcut again to return it. |
+| Find | Ctrl+Alt+K | Type part of a desktop or action name, use the arrow keys, then Enter. Escape cancels. |
+
+These controls scale the configured desktop without changing the remote
+resolution. Adjusting the guest resolution to follow the window remains
+Mac-only. The clipboard shortcuts use V and P. Linux uses O for pop-out.
+
 ## Use the workspace
 
 Sheprdr shows every RDP and Sunshine desktop in file order. Resize the

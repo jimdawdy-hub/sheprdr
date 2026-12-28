@@ -15,8 +15,14 @@ class Tile final : public QWidget {
 public:
     Tile(Profile profile, CredentialStore &store);
     ~Tile() override;
+    const Profile &configuration() const { return profile; }
+    bool connecting() const { return session != nullptr; }
+    bool ready() const;
+    void focusDesktop();
+    QImage frame() const;
     quint64 presentedFrames() const;
 signals:
+    void stateChanged();
     void routingChanged(bool selected, bool shortcuts);
 private:
     friend class Screen;

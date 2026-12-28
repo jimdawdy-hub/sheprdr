@@ -632,6 +632,8 @@ private slots:
         QTRY_VERIFY(screen->isVisible());
         QTest::mouseClick(screen, Qt::LeftButton);
         const auto ctrl = Qt::ControlModifier, alt = Qt::AltModifier, shift = Qt::ShiftModifier;
+        // Moving Zoom off Ctrl+Alt+Z must return that chord to the guest.
+        window.setProperty("zoomKey", QVariant::fromValue(QKeyCombination(ctrl | alt, Qt::Key_X)));
         struct Shortcut {
             int key, scan;
             Qt::KeyboardModifiers modifiers;

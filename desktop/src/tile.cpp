@@ -25,6 +25,7 @@ public:
         image = std::move(frame);
         update();
     }
+    QImage frame() const { return image; }
     quint64 presented = 0;
 
     void releaseAll() {
@@ -248,6 +249,7 @@ Tile::Tile(Profile p, CredentialStore &credentials)
         auto picture = session->takeFrame();
         if (picture.image.isNull()) return;
         state->setText((profile.app.isEmpty() ? "RDP · " : "Sunshine · ") + picture.decoder);
+        if (screen->isHidden()) QTimer::singleShot(0, this, &Tile::stateChanged);
         screen->present(std::move(picture.image));
         notice->hide();
         screen->show();
@@ -258,6 +260,19 @@ Tile::Tile(Profile p, CredentialStore &credentials)
         }
     });
     timer->start(16);
+}
+
+bool Tile::ready() const {
+    return !screen->isHidden();
+}
+
+void Tile::focusDesktop() {
+    if (ready() && screen->isEnabled()) screen->setFocus();
+    else setFocus();
+}
+
+QImage Tile::frame() const {
+    return ready() ? screen->frame() : QImage{};
 }
 
 quint64 Tile::presentedFrames() const {
@@ -326,10 +341,12 @@ void Tile::toggle(bool replacePassword) {
         notice->show();
         session->deleteLater();
         session = nullptr;
+        emit stateChanged();
         state->setText(profile.app.isEmpty() ? "RDP" : "Sunshine");
         newPassword->setVisible(!profile.username.isEmpty());
         action->setText("Reconnect");
         action->setEnabled(true);
     });
     session->start();
+    emit stateChanged();
 }
