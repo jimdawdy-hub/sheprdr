@@ -4,6 +4,8 @@
 
 **See and use all your computers in one window.** Sheprdr shows the screens of your other computers side by side. Click one to use it, make it bigger, or give it its own window. It's free and runs on Macs, Arch Linux and Omarchy.
 
+![Sheprdr on a Mac showing four remote desktops in a grid: three over RDP and one Omarchy desktop over Sunshine. Private names and addresses are blurred.](assets/screenshots/workspace.png)
+
 The computers you connect to must share their screens in one of these ways:
 
 - **RDP** (Remote Desktop) is built into Windows Pro and many Linux desktops.
