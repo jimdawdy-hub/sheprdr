@@ -12,6 +12,10 @@ extern "C" {
 typedef struct SheprdrMedia SheprdrMedia;
 typedef struct SheprdrMediaSession SheprdrMediaSession;
 typedef enum { SHEPRDR_MICROPHONE, SHEPRDR_CAMERA } SheprdrMediaKind;
+enum {
+    SHEPRDR_MEDIA_MAX_AUDIO_BYTES = 4800 * sizeof(int16_t),
+    SHEPRDR_MEDIA_MAX_VIDEO_BYTES = 1920 * 1080 * 2
+};
 typedef enum {
     SHEPRDR_MEDIA_OFF,
     SHEPRDR_MEDIA_WAITING,
@@ -49,8 +53,9 @@ uint64_t sheprdr_media_guest_open(SheprdrMediaSession *session, SheprdrMediaKind
 bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t open);
 
 // Pass monotonic milliseconds and the capture ID saved when starting the source.
-// Submit never waits for a consumer. Take hands off the newest complete packet
-// to the transport. Stop discards packets that have not yet been handed off.
+// A false submit drops just this packet. Check status to decide when to close.
+// Take hands off the latest packet to the transport. Early reads and short
+// buffers return zero without consuming it. Stop discards pending packets.
 bool sheprdr_media_submit(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t capture,
                           const void *data, size_t size, uint64_t recorded_ms);
 size_t sheprdr_media_take(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t capture,
