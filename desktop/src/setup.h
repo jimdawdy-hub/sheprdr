@@ -3,6 +3,7 @@
 #include <QDialog>
 #include <functional>
 
+class QCheckBox;
 class QComboBox;
 class QFormLayout;
 class QLabel;
@@ -22,7 +23,9 @@ private:
     QPushButton *toggle, *up, *down;
     QFormLayout *form;
     QLineEdit *label, *host, *user, *pin, *app, *ssh, *login;
-    QComboBox *kind, *display;
+    QComboBox *kind, *display, *reconnect;
+    QCheckBox *usage;
+    QLineEdit *directory, *wake;
     QSpinBox *port, *width, *height, *fps;
     QLabel *status;
     QString id;
@@ -31,4 +34,5 @@ private:
     void saveProfile();
     void visibility();
     void protocol();
+    bool eventFilter(QObject *object, QEvent *event) override;
 };

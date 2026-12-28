@@ -110,6 +110,11 @@ writes it only when you save.
 4. Select an existing entry to edit it. Use **Up** and **Down** to change
    the order. **Remove** hides a profile and **Add Back** restores it.
    Choose **Add** to create a new profile or change protocols.
+5. For host tools, enter the SSH target and optional upload folder. Check
+   **Show host usage over SSH** only on a trusted Linux host. Wake-on-LAN
+   needs the hardware address of the network adapter. **Auto-reconnect**
+   overrides the workspace setting for just this profile. Choose **Use
+   workspace setting** to remove the override.
 
 After a failed connection, choose **Connection Doctor** on the tile.
 It repeats the service check for that desktop and shows the original
@@ -401,3 +406,19 @@ in each Qt widget. CPU includes the Qt test process and its Moonlight helper.
 One busy logical CPU counts as 100%. The servers, virtual displays and
 compositor run in separate processes and are excluded. Both sources target 1280×720
 at 30 fps. RDP changes a 64×64 patch. Sunshine streams a moving rectangle.
+
+## Differences from the Mac app
+
+- This client uses the Linux desktop keyring and normal window controls.
+  Modifier keys and window switching follow the Linux desktop. On X11,
+  system shortcuts stay local. Wayland shortcut forwarding depends on
+  the compositor. The Mac menu bar and companion are Mac-only.
+- Linux uses H.264 for Sunshine and keeps the configured RDP resolution
+  when a tile grows. Per-tile audio is manual. The Mac's optional dynamic
+  RDP resolution and audio-follow-focus controls are absent.
+- Setup scans advertised services with Avahi. It skips address-range and
+  Tailscale discovery. Connection Doctor checks the configured desktop
+  service. Verify SSH access in your terminal.
+- Saving Setup or Settings can close active connections after confirmation.
+  Keeping settings in the same file preserves Mac-only options. Linux
+  review builds contain only the features included in their branch.
