@@ -2,6 +2,7 @@
 #include "clipboard.h"
 #include "broadcast.h"
 #include "session.h"
+#include "host.h"
 #include "shortcuts.h"
 #include <QActionGroup>
 #include <QApplication>
@@ -284,6 +285,8 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     layout->addWidget(notice, 1);
     screen = new Screen(this, session, profile.releaseKey);
     screen->hide();
+    if (!profile.sshTarget.isEmpty() || !profile.wakeMac.isEmpty())
+        header->addWidget(new HostTools(profile, this, screen));
     layout->addWidget(screen, 1);
     auto footer = new QHBoxLayout;
     viewOnly = menu->addAction("View Only");

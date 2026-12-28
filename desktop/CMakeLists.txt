@@ -47,7 +47,7 @@ target_link_libraries(video PUBLIC Qt6::Gui PRIVATE PkgConfig::AV)
 add_library(tiles STATIC src/profile.cpp src/linux/keys.cpp src/session.cpp src/rdp.cpp src/tile.cpp src/workspace.cpp
     src/broadcast.cpp
     src/clipboard.cpp src/rdp_clipboard.cpp src/sunshine_clipboard.cpp
-    src/sunshine.cpp src/sunshine_http.cpp src/stream.cpp
+    src/sunshine.cpp src/sunshine_http.cpp src/stream.cpp src/host.cpp
     src/linux/shortcuts.cpp shortcuts-inhibit.c shortcuts-inhibit.h)
 target_sources(tiles PRIVATE src/recovery.cpp)
 target_link_libraries(tiles PRIVATE Qt6::DBus)
@@ -89,6 +89,7 @@ if(BUILD_TESTING)
         add_test(NAME ${name} COMMAND ${name})
         set_tests_properties(${name} PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endfunction()
+    desktop_test(host_test)
     desktop_test(profile_test)
     desktop_test(settings_io_test)
     desktop_test(preferences_test)
