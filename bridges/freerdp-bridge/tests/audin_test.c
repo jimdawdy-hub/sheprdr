@@ -163,7 +163,7 @@ int main(void) {
     capture = source.capture;
     assert(sheprdr_media_submit(session, mic, capture, samples, 2, 100));
     expect_audio(&office, silence);
-    assert(sheprdr_media_submit(session, mic, capture, samples, sizeof(samples), 100));
+    assert(sheprdr_media_submit(session, mic, capture, samples + 2, sizeof(samples) - 2, 100));
     expect_audio(&office, samples);
 
     BYTE oversized[] = {3, 0xc1,0x12,0,0, 0,0,0,0}; // 4,801 frames at 48 kHz

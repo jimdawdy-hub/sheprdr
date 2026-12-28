@@ -24,7 +24,8 @@ static UINT set_format(IAudinDevice *device, const AUDIO_FORMAT *format, UINT32 
 static UINT guest_open(IAudinDevice *device, AudinReceive receive, void *receiver) {
     RDPAudin *mic = (RDPAudin *)device;
     if (!mic->frames || !receive || mic->open) return ERROR_INVALID_DATA;
-    mic->open = sheprdr_media_guest_open_microphone(mic->session);
+    mic->open = sheprdr_media_guest_open_microphone(mic->session, mic->format.nSamplesPerSec,
+                                                     mic->frames);
     if (!mic->open) return CHANNEL_RC_BAD_CHANNEL_HANDLE;
     mic->receive = receive;
     mic->receiver = receiver;

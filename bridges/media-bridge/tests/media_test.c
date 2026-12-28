@@ -8,7 +8,7 @@
 
 static void guest_needs_permission(SheprdrMediaSession *office) {
     const SheprdrMediaKind mic = SHEPRDR_MICROPHONE;
-    uint64_t open = sheprdr_media_guest_open_microphone(office);
+    uint64_t open = sheprdr_media_guest_open_microphone(office, 48000, 480);
     assert(open);
     assert(sheprdr_media_status(office, mic).state == SHEPRDR_MEDIA_OFF);
     uint64_t grant = sheprdr_media_request(office, mic, 7);
@@ -26,7 +26,7 @@ static void guest_needs_permission(SheprdrMediaSession *office) {
     assert(sheprdr_media_guest_close(office, mic, open));
     assert(sheprdr_media_status(office, mic).state == SHEPRDR_MEDIA_READY);
     assert(!sheprdr_media_status(office, mic).capture);
-    uint64_t next = sheprdr_media_guest_open_microphone(office);
+    uint64_t next = sheprdr_media_guest_open_microphone(office, 48000, 480);
     assert(next && next != open);
     assert(!sheprdr_media_guest_close(office, mic, open));
     SheprdrMediaStatus resumed = sheprdr_media_status(office, mic);
@@ -39,7 +39,7 @@ static void guest_needs_permission(SheprdrMediaSession *office) {
 static void demand_cannot_answer_prompt(SheprdrMediaSession *office) {
     const SheprdrMediaKind mic = SHEPRDR_MICROPHONE;
     uint64_t grant = sheprdr_media_request(office, mic, 7);
-    uint64_t open = sheprdr_media_guest_open_microphone(office);
+    uint64_t open = sheprdr_media_guest_open_microphone(office, 48000, 480);
     assert(grant && open);
     assert(sheprdr_media_status(office, mic).state == SHEPRDR_MEDIA_WAITING);
     assert(!sheprdr_media_status(office, mic).capture);
@@ -60,8 +60,8 @@ static void move_requires_stop(SheprdrMediaSession *office, SheprdrMediaSession 
     assert(!sheprdr_media_permission(home, camera, office_mic, true));
     assert(sheprdr_media_permission(office, mic, office_mic, true));
     assert(sheprdr_media_permission(home, camera, home_camera, true));
-    uint64_t office_open = sheprdr_media_guest_open_microphone(office);
-    uint64_t home_open = sheprdr_media_guest_open_microphone(home);
+    uint64_t office_open = sheprdr_media_guest_open_microphone(office, 48000, 480);
+    uint64_t home_open = sheprdr_media_guest_open_microphone(home, 48000, 480);
     uint64_t camera_open = sheprdr_media_guest_open_camera(home, home_camera);
     assert(office_open && home_open && camera_open);
     uint64_t live = sheprdr_media_status(office, mic).capture;
@@ -124,11 +124,11 @@ static void stop_invalidates_samples(SheprdrMedia *media, SheprdrMediaSession *o
     assert(received == 0);
 }
 
-static void latest_packet_only(SheprdrMediaSession *office) {
+static void microphone_preserves_order(SheprdrMediaSession *office) {
     const SheprdrMediaKind mic = SHEPRDR_MICROPHONE;
     uint64_t grant = sheprdr_media_request(office, mic, 7);
     assert(sheprdr_media_permission(office, mic, grant, true));
-    uint64_t open = sheprdr_media_guest_open_microphone(office);
+    uint64_t open = sheprdr_media_guest_open_microphone(office, 16000, 1);
     assert(open);
     uint64_t capture = sheprdr_media_status(office, mic).capture;
     assert(capture);
@@ -137,6 +137,8 @@ static void latest_packet_only(SheprdrMediaSession *office) {
     assert(sheprdr_media_submit(office, mic, capture, &old, sizeof(old), 100));
     assert(sheprdr_media_submit(office, mic, capture, &next, sizeof(next), 120));
     assert(!sheprdr_media_submit(office, mic, capture, &old, sizeof(old), 110));
+    assert(sheprdr_media_take(office, mic, capture, &output, sizeof(output), 121) == sizeof(old));
+    assert(output == old);
     assert(sheprdr_media_take(office, mic, capture, &output, sizeof(output), 121) == sizeof(next));
     assert(output == next);
     assert(!sheprdr_media_take(office, mic, capture, &output, sizeof(output), 122));
@@ -145,7 +147,7 @@ static void latest_packet_only(SheprdrMediaSession *office) {
     assert(output == next);
     assert(sheprdr_media_submit(office, mic, capture, &old, sizeof(old), 300));
     assert(sheprdr_media_guest_close(office, mic, open));
-    open = sheprdr_media_guest_open_microphone(office);
+    open = sheprdr_media_guest_open_microphone(office, 16000, 1);
     uint64_t resumed = sheprdr_media_status(office, mic).capture;
     assert(resumed && resumed != capture);
     assert(!sheprdr_media_submit(office, mic, capture, &old, sizeof(old), 301));
@@ -158,6 +160,49 @@ static void latest_packet_only(SheprdrMediaSession *office) {
     assert(output == old);
     assert(sheprdr_media_guest_close(office, mic, open));
     assert(sheprdr_media_stop(office, mic, grant));
+}
+
+static void microphone_packetizes_and_expires(SheprdrMediaSession *office) {
+    const SheprdrMediaKind mic = SHEPRDR_MICROPHONE;
+    assert(!sheprdr_media_guest_open_microphone(office, 0, 400));
+    assert(!sheprdr_media_guest_open_microphone(office, 8000, 801));
+    assert(!sheprdr_media_guest_open_microphone(office, 8000, 0));
+    uint64_t open = sheprdr_media_guest_open_microphone(office, 8000, 400);
+    assert(open);
+    uint64_t grant = sheprdr_media_request(office, mic, 7);
+    assert(sheprdr_media_permission(office, mic, grant, true));
+    SheprdrMediaStatus status = sheprdr_media_status(office, mic);
+    assert(status.rate == 8000 && status.frames == 400 && status.capture);
+    uint64_t capture = status.capture;
+    int16_t audio[1200], packet[400];
+    for (int i = 0; i < 1200; ++i) audio[i] = i;
+    assert(!sheprdr_media_submit(office, mic, capture, audio, 1, 90));
+    assert(sheprdr_media_submit(office, mic, capture, audio, 300, 100));
+    assert(!sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 101));
+    assert(sheprdr_media_submit(office, mic, capture, audio + 150, 1300, 120));
+    assert(!sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 119));
+    assert(sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 121) == sizeof(packet));
+    for (int i = 0; i < 400; ++i) assert(packet[i] == i);
+    // At 8 kHz the 100 ms queue can hold only the newest 800 samples.
+    assert(sheprdr_media_submit(office, mic, capture, audio, 800, 130));
+    assert(sheprdr_media_submit(office, mic, capture, audio + 800, 800, 140));
+    assert(sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 150) == sizeof(packet));
+    for (int i = 0; i < 400; ++i) assert(packet[i] == i);
+    assert(sheprdr_media_submit(office, mic, capture, audio, 800, 210));
+    assert(sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 240) == sizeof(packet));
+    for (int i = 0; i < 400; ++i) assert(packet[i] == i);
+    assert(!sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 241));
+    assert(sheprdr_media_submit(office, mic, capture, audio, 200, 250));
+    assert(sheprdr_media_guest_close(office, mic, open));
+    status = sheprdr_media_status(office, mic);
+    assert(!status.rate && !status.frames && !status.capture);
+    open = sheprdr_media_guest_open_microphone(office, 44100, 441);
+    status = sheprdr_media_status(office, mic);
+    assert(status.capture != capture && status.rate == 44100 && status.frames == 441);
+    assert(sheprdr_media_submit(office, mic, status.capture, audio, 800, 260));
+    assert(!sheprdr_media_take(office, mic, status.capture, audio, sizeof(audio), 261));
+    assert(sheprdr_media_stop(office, mic, grant));
+    assert(sheprdr_media_guest_close(office, mic, open));
 }
 
 typedef struct {
@@ -219,7 +264,8 @@ int main(void) {
     one_owner(office, home);
     move_requires_stop(office, home);
     stop_invalidates_samples(media, office, home);
-    latest_packet_only(office);
+    microphone_preserves_order(office);
+    microphone_packetizes_and_expires(office);
     sheprdr_media_session_destroy(home);
     replacement_retires_callbacks(media, office);
     sheprdr_media_session_destroy(office);
