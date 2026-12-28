@@ -300,6 +300,19 @@ text, so check the destination first. An unmarked item looks like any other copy
 Wayland compositors may restrict clipboard access while the app is in the
 background. Use the explicit shortcut after selecting a desktop in that case.
 
+### Broadcast input
+
+Choose **Broadcast…** and tick at least two connected desktops visible
+in the main window. Check the names and addresses before choosing
+**Start Broadcast**. The red banner counts the recipients and a red
+border marks each one. Every recipient gets your keystrokes and explicit
+pastes, including passwords. The mouse stays on one desktop. Automatic
+clipboard sharing pauses, and `none` still blocks paste.
+
+Press **Esc** or click the banner to stop. Hiding or losing a recipient,
+leaving the window, switching outside the group or suspending through
+systemd-logind also stops the broadcast. The build needs Qt DBus.
+
 ## Tests and measurements
 
 The desktop tests need the OpenSSL and FFmpeg commands, including libx264

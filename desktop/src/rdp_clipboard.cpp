@@ -127,6 +127,15 @@ public:
         session.withRdp([&](auto handle) { sheprdr_rdp_set_clipboard_active(handle, receives()); });
     }
 
+    void broadcast(bool active, bool recipient) override {
+        if (sending) finish(false);
+        pending = {};
+        last.clear();
+        selected = recipient;
+        paused = active;
+        session.withRdp([&](auto handle) { sheprdr_rdp_set_clipboard_active(handle, receives()); });
+    }
+
     void send(Action action) override {
         if (sending || (action != Copy && !selected)) return;
         auto item = local(true);

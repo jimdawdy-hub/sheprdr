@@ -45,6 +45,7 @@ target_include_directories(video PUBLIC src)
 target_compile_options(video PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(video PUBLIC Qt6::Gui PRIVATE PkgConfig::AV)
 add_library(tiles STATIC src/profile.cpp src/linux/keys.cpp src/session.cpp src/rdp.cpp src/tile.cpp src/workspace.cpp
+    src/broadcast.cpp
     src/clipboard.cpp src/rdp_clipboard.cpp src/sunshine_clipboard.cpp
     src/sunshine.cpp src/sunshine_http.cpp src/stream.cpp
     src/linux/shortcuts.cpp shortcuts-inhibit.c shortcuts-inhibit.h)
@@ -62,6 +63,7 @@ target_sources(tiles PRIVATE src/settings_io.cpp src/preferences.cpp src/documen
 set(starter_dir "${CMAKE_CURRENT_SOURCE_DIR}/../app/Sheprdr/Config")
 qt_add_resources(tiles starter PREFIX / BASE "${starter_dir}" FILES "${starter_dir}/starter.toml")
 add_executable(sheprdr src/main.cpp src/linux/credentials.cpp)
+target_link_libraries(tiles PRIVATE Qt6::DBus)
 target_link_libraries(sheprdr PRIVATE tiles PkgConfig::SECRET)
 set(icons "${CMAKE_CURRENT_SOURCE_DIR}/../assets/icon")
 qt_add_resources(sheprdr icon PREFIX / BASE "${icons}" FILES "${icons}/sheprdr-256.png")

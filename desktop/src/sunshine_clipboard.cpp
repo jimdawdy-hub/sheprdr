@@ -69,6 +69,13 @@ public:
         write({{"kind", "focus"}, {"target", active ? profile.id : QString{}}});
     }
 
+    void broadcast(bool active, bool recipient) override {
+        if (push) push->cancelled = true;
+        sampled = revision;
+        paused = active;
+        focus(recipient);
+    }
+
     void send(Action action) override {
         if (push || (action != Copy && !selected)) return;
         if (profile.sshTarget.isEmpty() && action != Copy) {

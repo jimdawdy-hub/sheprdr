@@ -1,5 +1,6 @@
 #include "tile.h"
 #include "clipboard.h"
+#include "broadcast.h"
 #include "session.h"
 #include "shortcuts.h"
 #include <QBoxLayout>
@@ -33,7 +34,7 @@ public:
     quint64 presented = 0;
 
     void releaseAll() {
-        for (int key : std::exchange(keys, {})) session->send({Input::Key, key});
+        for (int key : std::exchange(keys, {})) tile->keyInput({Input::Key, key});
         for (int button : std::exchange(buttons, {}))
             session->send({Input::Button, button, false, false, last});
     }
@@ -56,8 +57,8 @@ private:
                 ++presented;
             }
         }
-        if (hasFocus()) {
-            painter.setPen(QPen(QColor("#50d9be"), 2));
+        if (hasFocus() || tile->recipient) {
+            painter.setPen(tile->recipient ? QPen(QColor("#ff354b"), 6) : QPen(QColor("#50d9be"), 2));
             painter.drawRect(rect().adjusted(1, 1, -1, -1));
         }
     }
@@ -113,7 +114,7 @@ private:
                 input.locks = keyboardLocks(key->nativeModifiers());
                 syncLocks = false;
             }
-            session->send(input);
+            tile->keyInput(input);
             return true;
         }
         return QWidget::event(event);
@@ -215,10 +216,10 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     copy->setVisible(profile.clipboardMode != "none");
     header->addWidget(copy);
     connect(copy, &QPushButton::clicked, this, [this] {
-        if (clipboard) clipboard->send(Clipboard::Copy);
+        if (clipboard && !broadcast) clipboard->send(Clipboard::Copy);
     });
     connect(this, &Tile::routingChanged, this, [this](bool active, bool) {
-        if (clipboard) clipboard->focus(active);
+        if (clipboard && !broadcast) clipboard->focus(active);
     });
     header->addWidget(action);
     layout->addLayout(header);
@@ -289,7 +290,8 @@ Tile::Tile(Profile p, CredentialStore &credentials)
         if (!clipboard && profile.clipboardMode != "none") {
             clipboard = profile.app.isEmpty() ? Clipboard::rdp(profile, *session, *copy)
                                               : Clipboard::sunshine(profile, *session, *copy);
-            clipboard->focus(screen->hasFocus());
+            if (broadcast) clipboard->broadcast(true, recipient);
+            else clipboard->focus(screen->hasFocus());
         }
     });
     timer->start(16);
@@ -312,7 +314,27 @@ quint64 Tile::presentedFrames() const {
     return screen->presented;
 }
 
+QWidget *Tile::picture() const { return screen; }
+
+void Tile::setBroadcast(Broadcast *group, bool selected) {
+    screen->releaseAll();
+    broadcast = group;
+    recipient = selected;
+    if (clipboard) clipboard->broadcast(group != nullptr, selected);
+    screen->update();
+}
+
+void Tile::keyInput(const Input &event) {
+    if (broadcast && recipient) broadcast->key(event);
+    else if (!broadcast && session) session->send(event);
+}
+
 void Tile::paste(bool terminal) {
+    if (broadcast && recipient) broadcast->paste(terminal);
+    else if (!broadcast) pasteHere(terminal);
+}
+
+void Tile::pasteHere(bool terminal) {
     if (clipboard) clipboard->send(terminal ? Clipboard::Terminal : Clipboard::Paste);
 }
 

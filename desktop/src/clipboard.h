@@ -13,6 +13,7 @@ public:
     enum Action { Copy, Paste, Terminal };
     Clipboard(const Profile &p, Session &s, QPushButton &button);
     virtual void focus(bool active) { selected = active; }
+    virtual void broadcast(bool active, bool recipient) = 0;
     virtual void send(Action action) = 0;
     static Clipboard *sunshine(const Profile &, Session &, QPushButton &);
     static Clipboard *rdp(const Profile &, Session &, QPushButton &);
@@ -20,7 +21,7 @@ protected:
     const Profile &profile;
     Session &session;
     QPushButton &button;
-    bool selected = false;
+    bool selected = false, paused = false;
 
     bool repeatedSelection();
     bool automatic() const;

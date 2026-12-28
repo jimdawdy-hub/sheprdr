@@ -5,6 +5,8 @@
 #include "keys.h"
 #include <QLineEdit>
 #include <QClipboard>
+#include <QCheckBox>
+#include <QDialog>
 #include <QMimeData>
 #include "stream_probe.h"
 #include "sunshine_http.h"
@@ -425,6 +427,35 @@ private slots:
             QTest::mouseClick(right, Qt::LeftButton);
             copy.kill();
             copy.waitForFinished();
+            auto banner = window.findChild<QPushButton *>("broadcast");
+            QVERIFY(banner);
+            banner->click();
+            auto choose = window.findChild<QDialog *>("chooseDesktops");
+            QVERIFY(choose);
+            QTRY_VERIFY(choose->isVisible());
+            auto choices = choose->findChildren<QCheckBox *>();
+            QCOMPARE(choices.size(), 2);
+            for (auto box : choices) box->click();
+            choose->findChild<QPushButton *>("start")->click();
+            QTRY_VERIFY(left->hasFocus() && banner->text().contains("Esc"));
+            auto next = QUuid::createUuid().toString();
+            board->setText(next);
+            QTest::qWait(250);
+            QCOMPARE(peer.offers.load(), 1);
+            QVERIFY(remote() != hash(next));
+            sendKey(38, true);
+            sendKey(38, false);
+            QTRY_COMPARE(probe.releases.load(), before + 3);
+            QTRY_COMPARE(peer.releases.load(), 1);
+            QTest::keyClick(left, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
+            QTRY_COMPARE(peer.releases.load(), 3);
+            QTRY_COMPARE(probe.releases.load(), before + 5);
+            QVERIFY(remote() == hash(next));
+            QTest::keyClick(left, Qt::Key_Escape);
+            QVERIFY(!banner->text().contains("Esc"));
+            peer.releases = 0;
+            peer.presses = 0;
+            QTest::mouseClick(right, Qt::LeftButton);
             owner.kill();
             owner.waitForFinished();
         }
