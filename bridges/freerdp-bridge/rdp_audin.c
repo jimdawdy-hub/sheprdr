@@ -13,6 +13,8 @@ static UINT set_format(IAudinDevice *device, const AUDIO_FORMAT *format, UINT32 
     if (mic->open || !supported(device, format) || !frames || frames > format->nSamplesPerSec / 10)
         return ERROR_INVALID_DATA;
     mic->format = *format;
+    // FreeRDP's stereo fallback changes the channel count but keeps the wire byte rate.
+    mic->format.nAvgBytesPerSec = format->nSamplesPerSec * format->nBlockAlign;
     mic->format.cbSize = 0;
     mic->format.data = NULL;
     mic->frames = frames;
@@ -48,11 +50,17 @@ UINT rdp_audin_register(PFREERDP_AUDIN_DEVICE_ENTRY_POINTS entry, RDPAudin *mic,
     return entry->pRegisterAudinDevice(entry->plugin, &mic->device);
 }
 
+RDPAudinSource rdp_audin_source(const RDPAudin *mic) {
+    if (!mic->open) return (RDPAudinSource){0};
+    uint64_t capture = sheprdr_media_status(mic->session, SHEPRDR_MICROPHONE).capture;
+    return (RDPAudinSource){capture, mic->format.nSamplesPerSec, mic->frames};
+}
+
 UINT rdp_audin_send(RDPAudin *mic, uint64_t now_ms) {
     if (!mic->open) return CHANNEL_RC_BAD_CHANNEL_HANDLE;
     const size_t bytes = mic->frames * sizeof(int16_t);
     BYTE pcm[SHEPRDR_MEDIA_MAX_AUDIO_BYTES];
-    uint64_t capture = sheprdr_media_status(mic->session, SHEPRDR_MICROPHONE).capture;
+    uint64_t capture = rdp_audin_source(mic).capture;
     if (sheprdr_media_take(mic->session, SHEPRDR_MICROPHONE, capture, pcm, sizeof(pcm), now_ms) != bytes)
         memset(pcm, 0, bytes);
     return mic->receive(&mic->format, pcm, bytes, mic->receiver);
