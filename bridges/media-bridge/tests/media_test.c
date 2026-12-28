@@ -8,7 +8,7 @@
 
 static void guest_needs_permission(SheprdrMediaSession *office) {
     const SheprdrMediaKind mic = SHEPRDR_MICROPHONE;
-    uint64_t open = sheprdr_media_guest_open(office, mic);
+    uint64_t open = sheprdr_media_guest_open_microphone(office);
     assert(open);
     assert(sheprdr_media_status(office, mic).state == SHEPRDR_MEDIA_OFF);
     uint64_t grant = sheprdr_media_request(office, mic, 7);
@@ -26,7 +26,7 @@ static void guest_needs_permission(SheprdrMediaSession *office) {
     assert(sheprdr_media_guest_close(office, mic, open));
     assert(sheprdr_media_status(office, mic).state == SHEPRDR_MEDIA_READY);
     assert(!sheprdr_media_status(office, mic).capture);
-    uint64_t next = sheprdr_media_guest_open(office, mic);
+    uint64_t next = sheprdr_media_guest_open_microphone(office);
     assert(next && next != open);
     assert(!sheprdr_media_guest_close(office, mic, open));
     SheprdrMediaStatus resumed = sheprdr_media_status(office, mic);
@@ -37,18 +37,18 @@ static void guest_needs_permission(SheprdrMediaSession *office) {
 }
 
 static void demand_cannot_answer_prompt(SheprdrMediaSession *office) {
-    const SheprdrMediaKind camera = SHEPRDR_CAMERA;
-    uint64_t grant = sheprdr_media_request(office, camera, 7);
-    uint64_t open = sheprdr_media_guest_open(office, camera);
+    const SheprdrMediaKind mic = SHEPRDR_MICROPHONE;
+    uint64_t grant = sheprdr_media_request(office, mic, 7);
+    uint64_t open = sheprdr_media_guest_open_microphone(office);
     assert(grant && open);
-    assert(sheprdr_media_status(office, camera).state == SHEPRDR_MEDIA_WAITING);
-    assert(!sheprdr_media_status(office, camera).capture);
-    assert(sheprdr_media_guest_close(office, camera, open));
-    assert(sheprdr_media_status(office, camera).state == SHEPRDR_MEDIA_WAITING);
-    assert(sheprdr_media_permission(office, camera, grant, true));
-    assert(!sheprdr_media_permission(office, camera, grant, true));
-    assert(sheprdr_media_status(office, camera).state == SHEPRDR_MEDIA_READY);
-    assert(sheprdr_media_stop(office, camera, grant));
+    assert(sheprdr_media_status(office, mic).state == SHEPRDR_MEDIA_WAITING);
+    assert(!sheprdr_media_status(office, mic).capture);
+    assert(sheprdr_media_guest_close(office, mic, open));
+    assert(sheprdr_media_status(office, mic).state == SHEPRDR_MEDIA_WAITING);
+    assert(sheprdr_media_permission(office, mic, grant, true));
+    assert(!sheprdr_media_permission(office, mic, grant, true));
+    assert(sheprdr_media_status(office, mic).state == SHEPRDR_MEDIA_READY);
+    assert(sheprdr_media_stop(office, mic, grant));
 }
 
 static void move_requires_stop(SheprdrMediaSession *office, SheprdrMediaSession *home) {
@@ -60,9 +60,9 @@ static void move_requires_stop(SheprdrMediaSession *office, SheprdrMediaSession 
     assert(!sheprdr_media_permission(home, camera, office_mic, true));
     assert(sheprdr_media_permission(office, mic, office_mic, true));
     assert(sheprdr_media_permission(home, camera, home_camera, true));
-    uint64_t office_open = sheprdr_media_guest_open(office, mic);
-    uint64_t home_open = sheprdr_media_guest_open(home, mic);
-    uint64_t camera_open = sheprdr_media_guest_open(home, camera);
+    uint64_t office_open = sheprdr_media_guest_open_microphone(office);
+    uint64_t home_open = sheprdr_media_guest_open_microphone(home);
+    uint64_t camera_open = sheprdr_media_guest_open_camera(home, home_camera);
     assert(office_open && home_open && camera_open);
     uint64_t live = sheprdr_media_status(office, mic).capture;
     assert(live && sheprdr_media_status(home, camera).capture);
@@ -78,7 +78,7 @@ static void move_requires_stop(SheprdrMediaSession *office, SheprdrMediaSession 
     assert(sheprdr_media_stop(home, mic, moved));
     assert(sheprdr_media_status(home, camera).capture);
     assert(sheprdr_media_stop(home, camera, home_camera));
-    assert(sheprdr_media_guest_close(home, camera, camera_open));
+    assert(!sheprdr_media_guest_close(home, camera, camera_open));
     assert(sheprdr_media_guest_close(home, mic, home_open));
     assert(sheprdr_media_guest_close(office, mic, office_open));
 }
@@ -88,8 +88,12 @@ static void stop_invalidates_samples(SheprdrMedia *media, SheprdrMediaSession *o
     const SheprdrMediaKind mic = SHEPRDR_MICROPHONE, camera = SHEPRDR_CAMERA;
     uint64_t pending = sheprdr_media_request(office, mic, 21);
     uint64_t grant = sheprdr_media_request(home, camera, 22);
-    assert(pending && sheprdr_media_permission(home, camera, grant, true));
-    assert(sheprdr_media_guest_open(home, camera));
+    assert(pending && grant);
+    assert(!sheprdr_media_guest_open_camera(home, grant));
+    assert(sheprdr_media_permission(home, camera, grant, true));
+    assert(!sheprdr_media_guest_open_camera(office, grant));
+    assert(!sheprdr_media_guest_open_camera(home, 0));
+    assert(sheprdr_media_guest_open_camera(home, grant));
     uint64_t capture = sheprdr_media_status(home, camera).capture;
     assert(capture);
     uint8_t frame = 42, received = 0;
@@ -105,6 +109,9 @@ static void stop_invalidates_samples(SheprdrMedia *media, SheprdrMediaSession *o
     assert(sheprdr_media_status(home, camera).state == SHEPRDR_MEDIA_OFF);
     uint64_t again = sheprdr_media_request(home, camera, 22);
     assert(sheprdr_media_permission(home, camera, again, true));
+    assert(sheprdr_media_status(home, camera).state == SHEPRDR_MEDIA_READY);
+    assert(!sheprdr_media_guest_open_camera(home, grant));
+    assert(sheprdr_media_guest_open_camera(home, again));
     uint64_t fresh = sheprdr_media_status(home, camera).capture;
     assert(fresh && fresh != capture);
     assert(!sheprdr_media_stop(home, camera, grant));
@@ -121,7 +128,7 @@ static void latest_packet_only(SheprdrMediaSession *office) {
     const SheprdrMediaKind mic = SHEPRDR_MICROPHONE;
     uint64_t grant = sheprdr_media_request(office, mic, 7);
     assert(sheprdr_media_permission(office, mic, grant, true));
-    uint64_t open = sheprdr_media_guest_open(office, mic);
+    uint64_t open = sheprdr_media_guest_open_microphone(office);
     assert(open);
     uint64_t capture = sheprdr_media_status(office, mic).capture;
     assert(capture);
@@ -138,7 +145,7 @@ static void latest_packet_only(SheprdrMediaSession *office) {
     assert(output == next);
     assert(sheprdr_media_submit(office, mic, capture, &old, sizeof(old), 300));
     assert(sheprdr_media_guest_close(office, mic, open));
-    open = sheprdr_media_guest_open(office, mic);
+    open = sheprdr_media_guest_open_microphone(office);
     uint64_t resumed = sheprdr_media_status(office, mic).capture;
     assert(resumed && resumed != capture);
     assert(!sheprdr_media_submit(office, mic, capture, &old, sizeof(old), 301));
@@ -180,14 +187,14 @@ static void replacement_retires_callbacks(SheprdrMedia *media, SheprdrMediaSessi
     uint64_t pending = sheprdr_media_request(old, mic, 11);
     uint64_t live = sheprdr_media_request(old, camera, 12);
     assert(pending && sheprdr_media_permission(old, camera, live, true));
-    assert(sheprdr_media_guest_open(old, camera));
+    assert(sheprdr_media_guest_open_camera(old, live));
     assert(sheprdr_media_status(old, camera).capture);
     SheprdrMediaSession *replacement = sheprdr_media_connect(media, "office", 2);
     assert(replacement);
     assert(!sheprdr_media_permission(old, mic, pending, true));
     assert(!sheprdr_media_status(old, camera).capture);
     assert(!sheprdr_media_request(old, mic, 11));
-    assert(!sheprdr_media_guest_open(old, camera));
+    assert(!sheprdr_media_guest_open_camera(old, live));
     assert(!sheprdr_media_connect(media, "office", 2));
     assert(!sheprdr_media_connect(media, "office", 1));
     assert(sheprdr_media_status(replacement, mic).state == SHEPRDR_MEDIA_OFF);

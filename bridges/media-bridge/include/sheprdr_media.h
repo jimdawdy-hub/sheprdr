@@ -48,8 +48,10 @@ bool sheprdr_media_permission(SheprdrMediaSession *session, SheprdrMediaKind kin
 bool sheprdr_media_stop(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t grant);
 void sheprdr_media_stop_all(SheprdrMedia *media);
 
-// An open records demand even while Off. It never grants access.
-uint64_t sheprdr_media_guest_open(SheprdrMediaSession *session, SheprdrMediaKind kind);
+// A microphone can stay open and silent while Off. A camera is advertised
+// for one specific grant. Revoking that grant also retires its guest open.
+uint64_t sheprdr_media_guest_open_microphone(SheprdrMediaSession *session);
+uint64_t sheprdr_media_guest_open_camera(SheprdrMediaSession *session, uint64_t advertised_grant);
 bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t open);
 
 // Pass monotonic milliseconds and the capture ID saved when starting the source.

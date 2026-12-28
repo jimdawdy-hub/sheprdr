@@ -28,8 +28,8 @@ int main(void) {
     uint64_t b = sheprdr_media_request(home, SHEPRDR_CAMERA, 8);
     assert(sheprdr_media_permission(office, SHEPRDR_MICROPHONE, a, true));
     assert(sheprdr_media_permission(home, SHEPRDR_CAMERA, b, true));
-    assert(sheprdr_media_guest_open(office, SHEPRDR_MICROPHONE));
-    assert(sheprdr_media_guest_open(home, SHEPRDR_CAMERA));
+    assert(sheprdr_media_guest_open_microphone(office));
+    assert(sheprdr_media_guest_open_camera(home, b));
     mic = sheprdr_media_status(office, SHEPRDR_MICROPHONE).capture;
     uint64_t camera = sheprdr_media_status(home, SHEPRDR_CAMERA).capture;
     int16_t received[480];
