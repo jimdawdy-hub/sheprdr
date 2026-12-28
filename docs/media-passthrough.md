@@ -1,0 +1,248 @@
+# Microphone and camera passthrough
+
+Proposed design for [Sheprdr #42](https://github.com/jimdawdy-hub/sheprdr/issues/42).
+The first target is an Intel Mac connecting to a compatible Windows 11 host over
+native RDP. The shared design must also support a future Windows client.
+The features and performance targets below still need hardware verification.
+
+## What the user can do
+
+Join a meeting on one remote desktop and keep working on another. Choose where
+the microphone and camera go independently of keyboard focus and speaker playback.
+Only the chosen connection may receive each stream. A guest application can
+request a device, but only the local user can authorize sharing.
+
+### Controls
+
+- Place microphone and camera buttons beside the existing speaker in each tile
+  header. Both start off. Click to share or stop. Use the context menu to select
+  a device or camera quality. Identify the destination before requesting access.
+- Show each device as **Off**, **Waiting for permission**, **Ready** (available
+  to the guest), or **Capturing** (the guest has opened the stream). Give each
+  state a distinct icon, accessible label and tooltip. Explain unavailable,
+  denied and reconnect-required states and offer a next action.
+- Keep a workspace banner visible while either device is shared, including
+  while Ready. Name the destination of each device and provide **Stop All**.
+  Preserve the indicator in zoom and pop-outs. Use macOS's recording indicators
+  for active capture. Defer a custom menu bar item.
+- Expose Share Microphone, Share Camera, Stop Sharing Microphone, Stop Sharing
+  Camera, Stop All Media Sharing, Select Microphone and Select Camera in the
+  command palette and shortcut editor.
+- In **Settings → Audio & Video**, choose default devices, test microphone level,
+  preview the camera, select quality and set focus or visibility preferences.
+  Permit per-desktop overrides. Test and preview require an explicit start, are
+  local only, and end on dismissal. Opening Settings never starts capture.
+
+### Routing rules
+
+| Event | Expected behavior |
+| --- | --- |
+| Switch focus, change layout, pop out, minimize or switch apps | Keep sharing with the original desktop unless the user enabled a stop preference. |
+| Mute speakers or change Audio Follows Focus | Leave microphone and camera routing unchanged. |
+| Start keyboard broadcast | Never include media in broadcast. |
+| Share a device already in use by another desktop | Ask to move it, naming both desktops. Cancel leaves the original session untouched. Stop the old stream before attaching the new one. |
+| Remote app releases a device | Close physical capture and return to Ready while the local grant remains valid. |
+| Local stop, sleep, disconnect, connection replacement or quit | Revoke the affected grants, discard queued samples and release devices. A reconnect starts Off, including automatic recovery. |
+| Unplug, revoke permission or lose a device | Stop the affected stream, notify the user and require explicit reselection. Never switch silently to another source. |
+
+A physical device has at most one remote owner. Microphone and camera can go
+to different desktops. A local preview must never take over another session's
+device or send preview samples to a guest.
+
+## Architecture
+
+Use the [shared C controller](../bridges/media-bridge/include/sheprdr_media.h)
+for ownership, authorization, bounded queues and shutdown. Keep UI and
+platform objects behind adapters. Swift, Qt and a future Windows frontend must
+be able to call the same interface without depending on one another.
+
+Run `make test-native-media` without Apple frameworks or a remote desktop.
+The controller permits one microphone route and one camera route per workspace.
+A local request reserves a route until denial or Stop. To move a device, the
+UI must confirm the move, revoke the old grant, and release the old source
+before it requests the new one. A guest open and permission together issue a
+capture ID. Save it with the source. Never fetch a fresh ID for an old callback.
+
+The provider negotiates a format and submits complete packets. The controller
+retains only the latest packet for each route and drops input on contention.
+It expires audio at 100 ms and video at 250 ms. These limits bound queue age.
+Measure end-to-end latency separately.
+
+| Client | Capture | Echo control to evaluate | Hardware H.264 candidate | Local preferences |
+| --- | --- | --- | --- | --- |
+| macOS | AVAudioEngine/Core Audio and AVFoundation | Apple voice processing | VideoToolbox | UserDefaults |
+| Linux | PipeWire and V4L2 as appropriate | PipeWire audio processing | VA-API or supported hardware encoder | Per-user local state |
+| Windows | WASAPI and Media Foundation | Windows audio processing where supported | Media Foundation hardware transforms | Per-user local state |
+
+The controller issues a grant per device, tile and connection generation. Check
+it again when permission completes, when the guest opens a stream and before
+handing data to the transport. Reject callbacks from retired generations, even
+if the same tile ID reconnects. Invalidate the grant before asynchronous teardown.
+Never block a capture callback on network I/O. Bound queues, drop stale frames
+and keep media samples and device identifiers out of logs.
+
+### RDP integration
+
+Extend the [existing FreeRDP bridge](../bridges/freerdp-bridge/rdp_session.c)
+using its static `sys:sheprdr` speaker provider as the pattern. Preserve RDPSND
+playback. Provide app-controlled devices for AUDIN (MS-RDPEAI) and RDPECAM.
+FreeRDP handles the wire protocols. Sheprdr owns device selection, opening,
+closing, routing and permissions. Never fall back to a provider that opens
+devices outside these controls.
+
+The [dependency build](../scripts/build-deps.sh) pins FreeRDP at
+`65bcca1913a28cbdd7eb913599f692bd2b707991`. Keep macOS builds free of new
+FFmpeg and swscale dependencies and keep `WITH_MACAUDIO=OFF`. Recheck these
+integration points whenever the pin changes.
+
+- [AUDIN's device API](https://github.com/FreeRDP/FreeRDP/blob/65bcca1913a28cbdd7eb913599f692bd2b707991/include/freerdp/client/audin.h)
+  is public. Test a custom provider that negotiates without opening Core Audio.
+  Require local authorization, OS permission, current session ownership and a
+  [guest open request](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/97db7244-249b-4a79-ad50-7e45e2f760a0)
+  before capturing. While Off, refuse the request or supply synthetic silence
+  if needed to preserve the channel. Verify that an already-open guest stream
+  can be muted and resumed without a reconnect.
+- The [camera hardware interface](https://github.com/FreeRDP/FreeRDP/blob/65bcca1913a28cbdd7eb913599f692bd2b707991/channels/rdpecam/client/camera.h)
+  is internal to the channel. Isolate any version-specific adapter in the RDP
+  bridge. Advertise only the selected camera. The pinned
+  [enumerator](https://github.com/FreeRDP/FreeRDP/blob/65bcca1913a28cbdd7eb913599f692bd2b707991/channels/rdpecam/client/camera_device_enum_main.c)
+  sends device-added notifications during negotiation. Verify runtime removal
+  and re-addition separately. Protocol support alone does not establish that
+  FreeRDP and the receiving app handle both.
+- Prefer live changes. If enabling a channel needs a fresh connection, explain
+  why and offer an explicit reconnect. Stopping capture must always work locally
+  without reconnecting or waiting for a guest acknowledgment.
+
+### Audio and camera quality
+
+Integrate acoustic echo cancellation in the first microphone milestone. The
+[Mac audio engine](../app/Sheprdr/Tiles/DesktopAudio.swift) is shared across
+desktops. [Apple voice processing](https://developer.apple.com/videos/play/wwdc2019/510/)
+requires a stopped engine when changing modes. Test graph changes with two
+audible desktops and verify that muting the last speaker leaves an active
+microphone working. Test speaker echo with a remote listener.
+
+Opening a [Bluetooth headset microphone](https://support.apple.com/en-us/102217)
+can reduce playback quality. Keep physical input closed while idle, including
+when the Settings meter is hidden. Support separate input and output choices.
+
+| Camera preset | Maximum resolution | Maximum frame rate |
+| --- | --- | --- |
+| Low bandwidth | 640 × 360 | 15 fps |
+| Balanced, default | 1280 × 720 | 30 fps |
+| High | 1920 × 1080 | 30 fps |
+| Custom | Supported by device and guest | Negotiated |
+
+Evaluate the pinned [NV12 conversion path](https://github.com/FreeRDP/FreeRDP/blob/65bcca1913a28cbdd7eb913599f692bd2b707991/libfreerdp/codec/video.c)
+and [VideoToolbox encoder](https://github.com/FreeRDP/FreeRDP/blob/65bcca1913a28cbdd7eb913599f692bd2b707991/libfreerdp/codec/h264_videotoolbox.m)
+before writing an encoder. Verify actual hardware use. If unavailable, try
+efficient negotiated MJPEG or lower resolution and frame rate. Report
+unsupported combinations instead of silently starting CPU-heavy H.264 encoding.
+
+Target 48 kHz mono audio with negotiated fallback, under 100 ms additional
+microphone latency on a LAN, camera startup under 3 seconds and camera latency
+under 250 ms. Block new media delivery immediately on Stop and aim to release
+hardware within 250 ms. Measure these independently of packets already in flight.
+
+## Permissions and settings
+
+Request each permission separately, only after a local action. Explain the
+destination and how to stop. Add `NSMicrophoneUsageDescription` and
+`NSCameraUsageDescription` to [Info.plist](../app/Info.plist). For hardened
+runtime builds, verify the signed app carries `com.apple.security.device.audio-input`
+and `com.apple.security.device.camera`. Test after replacing an ad-hoc signed
+build because macOS may reassess earlier grants. See Apple's
+[capture permissions](https://developer.apple.com/documentation/bundleresources/requesting-authorization-for-media-capture-on-macos)
+and [hardened runtime](https://developer.apple.com/documentation/security/hardened-runtime).
+
+Denial, a busy device or an unsupported guest must leave the ordinary desktop
+usable. Offer Open System Settings for denied permissions. Show device availability,
+permissions and negotiated channels in Connection Doctor.
+
+The proposed shared `config.toml` settings allow each tile to override camera quality.
+
+```toml
+[media]
+camera_quality = "balanced"
+camera_fps = 30
+stop_on_focus_loss = false
+stop_when_hidden = false
+
+[[tiles]]
+id = "office"
+label = "Office PC"
+kind = "rdp"
+camera_quality = "high"
+```
+
+Keep device identifiers and per-tile device choices local to each machine.
+Never persist a live sharing grant. Preserve existing settings, comments and
+unknown sections when any client edits the workspace.
+
+## Phase 0 decisions before production UI
+
+Record each result in the issue or PR. Use a real Intel Mac and a compatible
+Windows 11 RDP host for end-to-end checks. Evaluate microphone and camera
+independently so camera work cannot hold up a working microphone.
+
+| Check | Evidence required to proceed |
+| --- | --- |
+| Custom microphone | AUDIN registers and delivers test audio with FreeRDP Mac audio disabled. |
+| Live microphone | An open request while Off leaves the device closed. Windows can start and stop receiving real audio mid-session without reconnecting. |
+| Echo control | A remote listener can converse on MacBook speakers without sustained echo or interruption to other desktops. |
+| Camera provider | A custom RDPECAM provider builds and streams on macOS without FFmpeg. |
+| Encoder | VideoToolbox reports hardware encoding on the Intel test machine under load. |
+| Camera changes | Windows Camera and Chrome detect addition, removal and re-addition. Moving the device between two sessions leaves only one receiver. |
+| Isolation | A second tile, late callbacks and automatic reconnect cannot acquire an existing grant. |
+| Portability | The shared controller and synthetic device tests compile and run without Apple frameworks. |
+
+If a check fails, document the limitation and resolve the affected design before
+promising that capability. In particular, distinguish live device removal from
+stopping delivery while a guest still lists the device.
+
+## Code review gates
+
+Record the revision, test evidence, and verdict for each gate. Claude reviews
+all four. Invite Footnote when available. His findings are advisory and never
+hold up a gate. Fix confirmed blockers with a regression test. Keep hardware
+results separate from synthetic tests.
+
+| Gate | Review point | Evidence |
+| --- | --- | --- |
+| 1 | Shared controller, before adding providers | Two desktops, independent owners, denied and late permission, Stop All, queued samples, and replacement connections. |
+| 2 | Microphone path | Custom AUDIN registration, negotiated audio, and stop and resume on an open channel. Verify ordinary speaker playback still works. |
+| 3 | Camera path | Selected camera only, guest open and close, bounded frames, and immediate local stop. Record what the guest still lists. |
+| 4 | Final pull requests | Claude and Spark each review the final changes together, including build results, limitations, and remaining hardware checks. Jim initiates Spark's review. |
+
+Gates 2 and 3 can proceed independently after gate 1. A provider needs its
+own Phase 0 hardware evidence before production controls can ship.
+
+## Delivery and acceptance
+
+1. **Intel Mac microphone.** Land the controller, AUDIN provider, permissions,
+   echo control and tile controls. Verify Windows Sound Recorder and a browser
+   with built-in, wired, USB and Bluetooth devices. Check the idle input state.
+2. **Intel Mac camera.** Add the camera provider, preview and quality controls.
+   Test built-in and external cameras separately. Run a 30-minute meeting with
+   both devices and four connected desktops. Measure CPU, thermal behavior,
+   dropped frames, latency and release time.
+3. **Apple Silicon and Linux guests.** Repeat Mac acceptance checks. Test
+   [xrdp microphone redirection](https://github.com/neutrinolabs/xrdp/wiki/How-to-set-up-audio-redirection)
+   with the required audio modules. Treat upstream xrdp camera redirection as
+   unsupported for this release.
+4. **Linux client.** Implement native capture and permissions, test X11 and
+   Wayland, and reuse the same device ownership and RDP tests.
+5. **Windows client.** Implement the Windows adapters independently of the
+   frontend framework. Test Windows-to-Windows RDP and microphone redirection
+   to a compatible xrdp guest.
+6. **Sunshine feasibility.** Track separately from RDP. Verify both ends of the
+   transport before advertising support. Review the
+   [upstream microphone roadmap](https://github.com/LizardByte/roadmap/issues/56)
+   before considering a guest companion.
+
+Use small PRs. Write focused failing tests first with synthetic devices and
+disposable servers. Cover permission denial, stale permission replies, unplug,
+Stop All, sleep, quit, reconnect, focus changes, broadcast and two concurrent
+desktops. Verify that only the intended guest receives each device. Retest
+speaker playback, clipboard, display and keyboard routing, plus existing Mac
+and Linux builds. Record real hardware results separately from simulated tests.

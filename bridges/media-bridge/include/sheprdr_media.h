@@ -1,0 +1,67 @@
+#ifndef SHEPRDR_MEDIA_H
+#define SHEPRDR_MEDIA_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct SheprdrMedia SheprdrMedia;
+typedef struct SheprdrMediaSession SheprdrMediaSession;
+typedef enum { SHEPRDR_MICROPHONE, SHEPRDR_CAMERA } SheprdrMediaKind;
+enum {
+    SHEPRDR_MEDIA_MAX_AUDIO_BYTES = 4800 * sizeof(int16_t),
+    SHEPRDR_MEDIA_MAX_VIDEO_BYTES = 1920 * 1080 * 2
+};
+typedef enum {
+    SHEPRDR_MEDIA_OFF,
+    SHEPRDR_MEDIA_WAITING,
+    SHEPRDR_MEDIA_READY,
+    SHEPRDR_MEDIA_CAPTURING
+} SheprdrMediaState;
+
+typedef struct {
+    SheprdrMediaState state;
+    uint64_t device;  // Local opaque handle. Zero means no selection.
+    uint64_t grant;   // Identifies one local request, including the permission prompt.
+    uint64_t capture; // Nonzero only for the lifetime of one authorized guest open.
+} SheprdrMediaStatus;
+
+// One controller per workspace. Drain callbacks before destroying a session,
+// then destroy the controller after all its sessions.
+SheprdrMedia *sheprdr_media_create(void);
+void sheprdr_media_destroy(SheprdrMedia *media);
+SheprdrMediaSession *sheprdr_media_connect(SheprdrMedia *media, const char *tile, uint64_t generation);
+// Disconnect invalidates callbacks immediately. A newer generation does this
+// automatically for the previous connection to the same tile.
+void sheprdr_media_disconnect(SheprdrMediaSession *session);
+void sheprdr_media_session_destroy(SheprdrMediaSession *session);
+SheprdrMediaStatus sheprdr_media_status(SheprdrMediaSession *session, SheprdrMediaKind kind);
+
+// Only a local action may request a device. Zero means the request was refused.
+uint64_t sheprdr_media_request(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t device);
+bool sheprdr_media_permission(SheprdrMediaSession *session, SheprdrMediaKind kind,
+                              uint64_t grant, bool allowed);
+bool sheprdr_media_stop(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t grant);
+void sheprdr_media_stop_all(SheprdrMedia *media);
+
+// An open records demand even while Off. It never grants access.
+uint64_t sheprdr_media_guest_open(SheprdrMediaSession *session, SheprdrMediaKind kind);
+bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t open);
+
+// Pass monotonic milliseconds and the capture ID saved when starting the source.
+// A false submit drops just this packet. Check status to decide when to close.
+// Take hands off the latest packet to the transport. Early reads and short
+// buffers return zero without consuming it. Stop discards pending packets.
+bool sheprdr_media_submit(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t capture,
+                          const void *data, size_t size, uint64_t recorded_ms);
+size_t sheprdr_media_take(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t capture,
+                          void *data, size_t capacity, uint64_t now_ms);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
