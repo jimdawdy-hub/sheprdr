@@ -189,6 +189,12 @@ void Workspace::select(Tile *tile) {
         tile->raise();
         tile->activateWindow();
     } else {
+        if (!window()->isActiveWindow()) {
+            // A compositor may decline activation. Release the old guest first.
+            if (auto focus = QApplication::focusWidget()) focus->clearFocus();
+            window()->raise();
+            window()->activateWindow();
+        }
         if (zoomed) zoomed = selected;
         if (view == View::Split && pins.size() == 2 && !pins.contains(tile)) zoomed = tile;
         refresh();
@@ -215,9 +221,10 @@ void Workspace::toggleZoom() {
         return;
     }
     bool typing = selected && selected->findChild<QWidget *>("screen")->hasFocus();
+    auto previous = selected;
     zoomed = zoomed ? nullptr : selected;
     refresh();
-    if (typing && selected && selected->isVisible()) selected->focusDesktop();
+    if (typing && previous->isVisible()) previous->focusDesktop();
     else setFocus();
 }
 

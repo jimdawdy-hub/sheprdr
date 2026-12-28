@@ -144,6 +144,57 @@ private slots:
         QCOMPARE(tiles[0]->findChild<QPushButton *>("connection")->text(), "Disconnect");
     }
 
+    void dockFromPopout() {
+        MemoryStore store;
+        RdpPeer peer;
+        Workspace window(withServer(peer), store);
+        openFirst(window);
+        auto tiles = window.findChildren<Tile *>();
+        auto screen = tiles[0]->findChild<QWidget *>("screen");
+        const auto mods = Qt::ControlModifier | Qt::AltModifier;
+        QTest::keyClick(screen, Qt::Key_O, mods);
+        tiles[0]->activateWindow();
+        QTRY_VERIFY(screen->hasFocus());
+        QTest::keyClick(screen, Qt::Key_2, mods);
+        QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow() && !screen->hasFocus(), 800);
+        sendKey(38, true);
+        sendKey(38, false);
+        QTest::qWait(100);
+        QCOMPARE(peer.presses.load(), 0);
+    }
+
+    void modalShortcuts() {
+        MemoryStore store;
+        Workspace window(desks(), store);
+        window.show();
+        auto tile = window.findChild<Tile *>();
+        const auto mods = Qt::ControlModifier | Qt::AltModifier;
+        QTest::keyClick(&window, Qt::Key_O, mods);
+        QVERIFY(tile->isWindow());
+        QTest::keyClick(tile, Qt::Key_K, mods);
+        auto palette = QApplication::activeModalWidget();
+        QVERIFY(palette);
+        QTest::keyClick(palette, Qt::Key_O, mods);
+        QVERIFY(tile->isWindow());
+    }
+
+    void unzoomOutsidePair() {
+        MemoryStore store;
+        RdpPeer peer;
+        Workspace window(withServer(peer), store);
+        openFirst(window);
+        auto tiles = window.findChildren<Tile *>();
+        for (auto tile : tiles.mid(1)) tile->findChild<QAction *>("pin")->trigger();
+        const auto mods = Qt::ControlModifier | Qt::AltModifier;
+        QTest::keyClick(&window, Qt::Key_S, mods);
+        QTest::keyClick(&window, Qt::Key_1, mods);
+        auto screen = tiles[0]->findChild<QWidget *>("screen");
+        QTRY_VERIFY(screen->hasFocus());
+        QTest::keyClick(screen, Qt::Key_Z, mods);
+        QVERIFY(!screen->isVisible());
+        QVERIFY(window.hasFocus());
+    }
+
     void zoom() {
         MemoryStore store;
         Workspace window(desks(), store);

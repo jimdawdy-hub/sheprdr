@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include <QApplication>
 #include "shortcuts.h"
 #include <QVBoxLayout>
 #include <QEvent>
@@ -101,7 +102,7 @@ bool Workspace::eventFilter(QObject *watched, QEvent *event) {
         }
         if ((owner || widget->window() == window()) &&
             event->type() == QEvent::KeyPress &&
-            shortcut(static_cast<QKeyEvent *>(event))) return true;
+            !QApplication::activeModalWidget() && shortcut(static_cast<QKeyEvent *>(event))) return true;
     }
     if (watched == area->viewport() && event->type() == QEvent::Resize) {
         if (!resizing) {
