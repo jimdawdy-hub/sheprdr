@@ -126,7 +126,7 @@ private slots:
         QVERIFY(!QFile::exists(folder.filePath("uploaded")));
         QMimeData data;
         data.setUrls({local});
-        QDragEnterEvent drag({5, 5}, Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, {});
+        QDragEnterEvent drag(QPoint(5, 5), Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, {});
         QApplication::sendEvent(&tile, &drag);
         QVERIFY(drag.isAccepted());
         QDropEvent drop({5, 5}, Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, {});
