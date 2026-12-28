@@ -1,8 +1,11 @@
 #include "launcher.h"
 #include "setup.h"
 #include "preferences.h"
+#include "settings_io.h"
 #include <QDialogButtonBox>
+#include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
@@ -17,8 +20,75 @@ Launcher::Launcher(const QString &path, CredentialStore &credentials)
     setup->setObjectName("showSetup");
     auto settings = menuBar()->addAction("Settings", this, &Launcher::showPreferences);
     settings->setObjectName("showPreferences");
+    workspaces = menuBar()->addMenu("Workspaces");
+    workspaces->setObjectName("workspaces");
+    deletions = new QMenu("Delete Workspace", workspaces);
+    deletions->setObjectName("deleteWorkspace");
+    refreshWorkspaces();
     reload();
     if (document.visible().isEmpty()) showSetup();
+}
+
+void Launcher::refreshWorkspaces() {
+    workspaces->clear();
+    deletions->clear();
+    workspaces->addAction("Save Current Workspace…", this, &Launcher::saveWorkspace)
+        ->setObjectName("saveWorkspace");
+    workspaces->addAction("All Hosts", this, [this] { openWorkspace({}); })->setObjectName("allHosts");
+    if (document.workspaces.isEmpty()) return;
+    workspaces->addSection("Saved Workspaces");
+    for (const auto &name : document.workspaces.keys()) {
+        auto label = QString(name).replace('&', "&&");
+        workspaces->addAction(label, this, [this, name] { openWorkspace(name); })->setData(name);
+        deletions->addAction(label, this, [this, name] { deleteWorkspace(name); })->setData(name);
+    }
+    workspaces->addSeparator();
+    workspaces->addMenu(deletions);
+}
+
+void Launcher::openWorkspace(const QString &name) {
+    try {
+        save(document.arrangement(name));
+    } catch (const QString &why) { statusBar()->showMessage(why); }
+}
+
+void Launcher::saveWorkspace() {
+    const auto ids = document.visibleIds();
+    auto input = new QInputDialog(this);
+    input->setAttribute(Qt::WA_DeleteOnClose);
+    input->setWindowTitle("Save Current Workspace");
+    input->setLabelText("Save the visible desktops in their current order.\n"
+                        "Enter an existing name to replace it.\n\nWorkspace name");
+    input->setOkButtonText("Save");
+    connect(input, &QInputDialog::textValueSelected, this, [this, ids](const QString &name) {
+        updateWorkspace(name.trimmed(), ids);
+    });
+    input->open();
+}
+
+void Launcher::deleteWorkspace(const QString &name) {
+    auto question = new QMessageBox(QMessageBox::Question, "Delete Workspace", {},
+                                    QMessageBox::Yes | QMessageBox::Cancel, this);
+    question->setAttribute(Qt::WA_DeleteOnClose);
+    question->setTextFormat(Qt::PlainText);
+    question->setText(QString("Delete the saved workspace “%1”?").arg(name));
+    question->setInformativeText("Your desktops and current connections will stay in place.");
+    question->button(QMessageBox::Yes)->setText("Delete");
+    question->setDefaultButton(QMessageBox::Cancel);
+    connect(question, &QMessageBox::finished, this, [this, name](int result) {
+        if (result == QMessageBox::Yes) updateWorkspace(name, {});
+    });
+    question->open();
+}
+
+void Launcher::updateWorkspace(const QString &name, const QVariant &members) {
+    try {
+        auto source = patchSettings(document.source, "workspaces", {{name, members}});
+        // Editing the list of named groups leaves the live desktops alone.
+        document.save(source);
+        refreshWorkspaces();
+        statusBar()->showMessage(members.isValid() ? "Workspace saved." : "Workspace deleted.", 3000);
+    } catch (const QString &why) { statusBar()->showMessage(why); }
 }
 
 void Launcher::reload() {
@@ -30,7 +100,11 @@ void Launcher::reload() {
         empty->setAlignment(Qt::AlignCenter);
         setCentralWidget(empty);
     } else {
-        setCentralWidget(new Workspace(visible, store));
+        auto view = new Workspace(visible, store);
+        view->setProperty("zoomKey", QVariant::fromValue(parseShortcut(document.zoom)));
+        view->setProperty("releaseKey", QVariant::fromValue(parseShortcut(document.release)));
+        view->setProperty("numberShortcuts", document.numbers);
+        setCentralWidget(view);
     }
 }
 

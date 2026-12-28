@@ -1,4 +1,8 @@
 #include "preferences.h"
+#include "fakes.h"
+#include "launcher.h"
+#include <QTemporaryDir>
+#include <QFile>
 #include <QLabel>
 #include <QCheckBox>
 #include <QLineEdit>
@@ -55,6 +59,32 @@ private slots:
                                 "command+9", "shift+opt+ctrl+q"}) {
             zoom->setText(text);
             QVERIFY_THROWS_EXCEPTION(QString, prefs.apply(source));
+        }
+    }
+
+    void bindingsReachWorkspace() {
+        MemoryStore store;
+        QTemporaryDir home;
+        auto path = home.filePath("config.toml");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[window]\nzoom_hotkey='ctrl+opt+x'\nmac_hotkey='ctrl+opt+h'\nnumber_shortcuts=false\n");
+        for (QByteArray id : {"a","b"})
+            file.write("[[tiles]]\nid='" + id + "'\nkind='rdp'\nlabel='Desk'\n"
+                       "host='lab.example'\nport=3389\nwidth=800\nheight=600\n");
+        file.close();
+        Launcher window(path, store);
+        window.show();
+        auto view = window.centralWidget();
+        QCOMPARE(view->property("zoomKey").value<QKeyCombination>(), parseShortcut("ctrl+opt+x"));
+        QCOMPARE(view->property("releaseKey").value<QKeyCombination>(), parseShortcut("ctrl+opt+h"));
+        QCOMPARE(view->property("numberShortcuts"), QVariant(false));
+        if (view->findChild<QWidget *>("zoom")) {
+            auto tiles = view->findChildren<Tile *>();
+            QTest::keyClick(view, Qt::Key_X, Qt::ControlModifier | Qt::AltModifier);
+            QTRY_VERIFY(!tiles[1]->isVisible());
+            QTest::keyClick(view, Qt::Key_2, Qt::ControlModifier | Qt::AltModifier);
+            QVERIFY(!tiles[1]->isVisible());
         }
     }
 

@@ -8,15 +8,20 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QFile>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 class SetupTest : public QObject {
     Q_OBJECT
@@ -28,6 +33,23 @@ class SetupTest : public QObject {
         auto b = w.findChild<QPushButton *>(name);
         QVERIFY(b);
         b->click();
+    }
+    static QByteArray groupSource() {
+        QByteArray text = "# keep\n[navigator]\norder=['c','extra','a','b'] # order\n"
+                          "hidden=['b','extra'] # hidden\nfuture=42\n"
+                          "[workspaces]\nOther=['a'] # untouched\n"
+                          "'R&D' = [\n  'b', # inside\n  'c'\n] # group\n"
+                          "[[tiles]]\nid='extra'\nkind='future'\nlabel='Extra'\n";
+        for (QByteArray id : {"a", "b", "c"})
+            text += "[[tiles]]\nid='" + id + "'\nlabel='" + id + "'\nkind='rdp'\nhost='" +
+                    id + ".test'\nport=3389\nwidth=800\nheight=600\n";
+        return text.replace("\n", "\r\n");
+    }
+    static QAction *namedAction(QMenu *menu, const QString &name) {
+        if (menu)
+            for (auto action : menu->actions())
+                if (action->data().toString() == name) return action;
+        return nullptr;
     }
 private slots:
     void firstRun() {
@@ -130,6 +152,190 @@ private slots:
         auto saved = bytes(path);
         QVERIFY(saved.left(saved.indexOf("[[tiles]]")).contains("extra"));
         QCOMPARE(Document(path).order(), QStringList({"b", "a"}));
+    }
+
+    void invalidWorkspace_data() {
+        QTest::addColumn<QByteArray>("entry");
+        QTest::newRow("blank name") << QByteArray("'   ' = ['a']");
+        QTest::newRow("duplicate") << QByteArray("Team = ['a', 'a']");
+        QTest::newRow("missing") << QByteArray("Team = ['unknown']");
+        QTest::newRow("local") << QByteArray("Team = ['mac']");
+        QTest::newRow("not a list") << QByteArray("Team = 'a'");
+    }
+
+    void invalidWorkspace() {
+        QFETCH(QByteArray, entry);
+        QTemporaryDir home;
+        auto path = home.filePath("config.toml");
+        Document doc(path);
+        doc.save(doc.source + "\n[[tiles]]\nid='a'\nlabel='A'\nkind='rdp'\nhost='a.test'\n"
+                              "port=3389\nwidth=800\nheight=600\n");
+        const auto before = doc.source;
+        QVERIFY_THROWS_EXCEPTION(QString, doc.save(before + "[workspaces]\n" + entry + "\n"));
+        QCOMPARE(doc.source, before);
+        QCOMPARE(bytes(path), before);
+    }
+
+    void saveWorkspace_data() {
+        QTest::addColumn<QString>("name");
+        QTest::newRow("new") << QString("Équipe #1 = \"Build.test\"");
+        QTest::newRow("replace") << QString("R&D");
+    }
+
+    void saveWorkspace() {
+        QFETCH(QString, name);
+        QTemporaryDir home;
+        auto path = home.filePath("config.toml");
+        const auto original = groupSource();
+        Document(path).save(original);
+        MemoryStore store;
+        Launcher window(path, store);
+        window.show();
+        const auto session = window.centralWidget();
+        auto menu = window.findChild<QMenu *>("workspaces");
+        QVERIFY(menu);
+        auto save = menu->findChild<QAction *>("saveWorkspace");
+        QVERIFY(save);
+        save->trigger();
+        auto input = window.findChild<QInputDialog *>();
+        QVERIFY(input && input->isVisible());
+        input->setTextValue("  " + name + "  ");
+        input->accept();
+        QCOMPARE(window.centralWidget(), session);
+        const auto saved = Document(path).workspaces;
+        QVERIFY(namedAction(menu, name));
+        QCOMPARE(saved.value(name), QStringList({"c", "a"}));
+        QCOMPARE(saved.value("Other"), QStringList({"a"}));
+        QCOMPARE(saved.size(), name == "R&D" ? 2 : 3);
+        const auto after = bytes(path);
+        QVERIFY(after.startsWith(original.first(original.indexOf("[workspaces]"))));
+        QVERIFY(after.endsWith(original.sliced(original.indexOf("[[tiles]]"))));
+        QVERIFY(after.contains("Other=['a'] # untouched\r\n"));
+        QVERIFY(after.contains("# inside\r\n"));
+        QVERIFY(after.contains("# group\r\n"));
+    }
+
+    void workspaceConflict_data() {
+        QTest::addColumn<QByteArray>("original");
+        QTest::newRow("changed group") << groupSource();
+        QTest::newRow("same members") << groupSource().replace("Other=['a']", "Other=['c','a']");
+    }
+
+    void workspaceConflict() {
+        QFETCH(QByteArray, original);
+        QTemporaryDir home;
+        auto path = home.filePath("config.toml");
+        Document(path).save(original);
+        MemoryStore store;
+        Launcher window(path, store);
+        auto save = window.findChild<QAction *>("saveWorkspace");
+        QVERIFY(save);
+        save->trigger();
+        auto input = window.findChild<QInputDialog *>();
+        QVERIFY(input);
+        auto edited = groupSource().replace("Other=['a']", "Other=['b']") + "# outside edit\r\n";
+        Document(path).save(edited);
+        input->setTextValue("Other");
+        input->accept();
+        QCOMPARE(bytes(path), edited);
+        QVERIFY(window.statusBar()->currentMessage().contains("changed on disk"));
+    }
+
+    void deleteOnlySelectedWorkspace() {
+        QTemporaryDir home;
+        auto path = home.filePath("config.toml");
+        const auto original = groupSource();
+        Document(path).save(original);
+        MemoryStore store;
+        Launcher window(path, store);
+        window.show();
+        auto session = window.centralWidget();
+        auto menu = window.findChild<QMenu *>("workspaces");
+        auto remove = window.findChild<QMenu *>("deleteWorkspace");
+        auto group = namedAction(remove, "R&D");
+        QVERIFY(menu && group);
+        group->trigger();
+        QPointer<QMessageBox> question = window.findChild<QMessageBox *>();
+        QVERIFY(question && question->text().contains("R&D"));
+        question->reject();
+        QTRY_VERIFY(question.isNull());
+        QCOMPARE(bytes(path), original);
+        group->trigger();
+        question = window.findChild<QMessageBox *>();
+        QVERIFY(question && question->button(QMessageBox::Yes));
+        question->button(QMessageBox::Yes)->click();
+        QCOMPARE(window.centralWidget(), session);
+        QCOMPARE(Document(path).workspaces.keys(), QStringList{"Other"});
+        QVERIFY(namedAction(menu, "Other"));
+        QVERIFY(!namedAction(menu, "R&D"));
+        QVERIFY(!namedAction(remove, "R&D"));
+        const auto after = bytes(path);
+        QVERIFY(after.startsWith(original.first(original.indexOf("'R&D'"))));
+        QVERIFY(after.contains("# inside\r\n"));
+        QVERIFY(after.contains("# group\r\n"));
+        QVERIFY(after.endsWith(original.sliced(original.indexOf("[[tiles]]"))));
+    }
+
+    void openWorkspaceAndRestoreHosts() {
+        QTemporaryDir home;
+        auto path = home.filePath("config.toml");
+        const auto original = groupSource();
+        Document(path).save(original);
+        MemoryStore store;
+        Launcher window(path, store);
+        auto menu = window.findChild<QMenu *>("workspaces");
+        auto group = namedAction(menu, "R&D");
+        QVERIFY(group);
+        QCOMPARE(group->text(), "R&&D");
+        group->trigger();
+        Document current(path);
+        QCOMPARE(current.order(), QStringList({"b", "c", "a"}));
+        QCOMPARE(current.visible().size(), 2);
+        QCOMPARE(current.visible().first().id, "b");
+        QCOMPARE(current.visible().last().id, "c");
+        QVERIFY(current.hidden.contains("a"));
+        QVERIFY(current.hidden.contains("extra"));
+        QVERIFY(current.source.contains("[\"b\", \"extra\", \"c\", \"a\"] # order\r\n"));
+        QVERIFY(current.source.endsWith(original.sliced(original.indexOf("future=42"))));
+        auto title = window.centralWidget()->findChild<QLabel *>("title");
+        QVERIFY(title);
+        QCOMPARE(title->text(), "b");
+        auto session = window.centralWidget();
+        group->trigger();
+        QCOMPARE(window.centralWidget(), session);
+        auto all = menu->findChild<QAction *>("allHosts");
+        QVERIFY(all);
+        all->trigger();
+        Document restored(path);
+        QCOMPARE(restored.order(), current.order());
+        QCOMPARE(restored.visible().size(), 3);
+        QCOMPARE(restored.hidden, QStringList{"extra"});
+        QCOMPARE(restored.workspaces, current.workspaces);
+    }
+
+    void cancelWorkspaceSwitch() {
+        QTemporaryDir home;
+        auto path = home.filePath("config.toml");
+        const auto original = groupSource();
+        Document(path).save(original);
+        MemoryStore store;
+        Launcher window(path, store);
+        auto group = namedAction(window.findChild<QMenu *>("workspaces"), "Other");
+        auto connection = window.centralWidget()->findChild<QPushButton *>("connection");
+        QVERIFY(group && connection);
+        // Exercise the launcher's disconnect guard without starting a connection.
+        connection->setText("Disconnect");
+        bool asked = false;
+        QTimer::singleShot(0, &window, [&] {
+            if (auto question = window.findChild<QMessageBox *>()) {
+                asked = true;
+                question->reject();
+            }
+        });
+        group->trigger();
+        QVERIFY(asked);
+        QCOMPARE(bytes(path), original);
+        QCOMPARE(window.centralWidget()->findChild<QPushButton *>("connection"), connection);
     }
 
     void sshValidation() {

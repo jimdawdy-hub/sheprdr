@@ -76,21 +76,32 @@ void Document::load(const QByteArray &text) {
             }
         }
     }
-    auto ids = [&](const char *field) {
+    auto ids = [&](const toml::node *raw, bool group = false) {
         QStringList result;
-        auto raw = doc["navigator"][field];
-        if (raw && !raw.is_array()) throw QString("Expected a navigator list.");
-        if (auto array = raw.as_array()) {
-            for (auto &v : *array) {
-                auto id = QString::fromStdString(v.value_or(std::string{}));
-                if (!values.contains(id) || result.contains(id)) throw QString("Invalid navigator entry.");
-                result << id;
-            }
+        if (!raw) return result;
+        const auto list = raw->as_array();
+        const QString section = group ? "workspaces" : "navigator";
+        if (!list) throw QString("Expected a list of desktop IDs in [%1].").arg(section);
+        for (const auto &v : *list) {
+            auto id = QString::fromStdString(v.value_or(std::string{}));
+            if (!values.contains(id) || result.contains(id) ||
+                (group && values.value(id).value("kind") == "mac_anchor"))
+                throw QString("Invalid or duplicate desktop ID in [%1].").arg(section);
+            result << id;
         }
         return result;
     };
-    saved = ids("order");
-    hidden = ids("hidden");
+    saved = ids(doc["navigator"]["order"].node());
+    hidden = ids(doc["navigator"]["hidden"].node());
+    workspaces.clear();
+    if (auto groups = doc.get("workspaces")) {
+        if (!groups->is_table()) throw QString("Expected a [workspaces] table.");
+        for (const auto &[key, members] : *groups->as_table()) {
+            auto name = QString::fromStdString(std::string(key.str()));
+            if (name.trimmed().isEmpty()) throw QString("Enter a workspace name.");
+            workspaces.insert(name, ids(&members, true));
+        }
+    }
     QHash<QString, int> rank;
     for (int i = 0; i < saved.size(); ++i) rank.insert(saved[i], i);
     std::stable_sort(all.begin(), all.end(), [&](const Profile &a, const Profile &b) {
@@ -124,6 +135,29 @@ QList<Profile> Document::visible() const {
     return result;
 }
 
+QStringList Document::visibleIds() const {
+    QStringList ids;
+    for (const auto &profile : all)
+        if (!hidden.contains(profile.id)) ids << profile.id;
+    return ids;
+}
+
+QByteArray Document::arrangement(const QString &name) const {
+    const auto desktops = order();
+    if (!name.isEmpty() && !workspaces.contains(name)) throw QString("Workspace no longer exists.");
+    auto members = name.isEmpty() ? desktops : workspaces.value(name);
+    // Only change desktops supported here. Keep other kinds in their saved
+    // positions and preserve their hidden state when restoring All Hosts.
+    members.removeIf([&](const QString &id) { return !desktops.contains(id); });
+    if (members == visibleIds()) return source;
+    auto remaining = desktops;
+    remaining.removeIf([&](const QString &id) { return members.contains(id); });
+    auto removed = hidden;
+    removed.removeIf([&](const QString &id) { return desktops.contains(id); });
+    return patchSettings(source, "navigator", {{"order", reordered(members + remaining)},
+                                                {"hidden", removed + remaining}});
+}
+
 void Document::save(const QByteArray &updated) {
     Document next = *this;
     next.load(updated);
@@ -138,6 +172,8 @@ void Document::save(const QByteArray &updated) {
     QFileInfo info(file);
     if (info.isSymLink() || info.exists() != exists || (exists && readFile(file) != source))
         throw QString("The workspace changed on disk. Reopen it before saving.");
+    // An unchanged group still needs the conflict check before reporting success.
+    if (exists && updated == source) return;
     QSaveFile output(file);
     if (!output.open(QIODevice::WriteOnly) ||
         !output.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) ||

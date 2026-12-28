@@ -179,7 +179,7 @@ Preferences::Preferences(const QByteArray &source, QWidget *parent)
     numbers->setObjectName("keys.numberShortcuts");
     numbers->setChecked(window.value("number_shortcuts").toBool());
     keys->addRow(numbers);
-    auto pending = note("This build saves Zoom and number shortcuts for the Mac. Linux switching is coming later.");
+    auto pending = note("Zoom and number shortcuts apply to the desktop layout controls. Return to Local takes priority.");
     pending->setObjectName("keys.pending");
     keys->addRow(pending);
 
