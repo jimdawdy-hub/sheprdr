@@ -64,6 +64,8 @@ static void disconnect_guest(Guest *guest) {
     assert(rdp_audin_service(&guest->owner.mic, 100) == INFINITE);
     IWTSPlugin *plugin = guest->peer.plugin;
     assert(plugin->Terminated(plugin) == CHANNEL_RC_OK);
+    // FreeRDP unloads the other configured add-ins during disconnect.
+    assert(freerdp_disconnect(guest->owner.instance));
     freerdp_context_free(guest->owner.instance);
     freerdp_free(guest->owner.instance);
     CloseHandle(guest->owner.wake);
