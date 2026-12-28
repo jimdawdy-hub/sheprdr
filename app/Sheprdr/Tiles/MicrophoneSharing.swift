@@ -85,14 +85,52 @@ final class MicrophoneSharing {
     }
 
     private let media = WorkspaceMedia()
+    private let defaults: UserDefaults
     private var share: Share?
     private var capture: UInt64 = 0
-    private(set) var state = State.off
+    private(set) var state = State.off {
+        didSet { if oldValue != state { onChange() } }
+    }
     var input: any MicrophoneInput
     var owner: String? { share?.route.tile }
+    var destination: String? { share?.label }
+    var onChange: () -> Void = {}
     var onProblem: (MicrophoneProblem) -> Void = { _ in }
 
-    init(input: any MicrophoneInput) { self.input = input }
+    init(input: any MicrophoneInput, defaults: UserDefaults = .standard) {
+        self.input = input
+        self.defaults = defaults
+    }
+
+    var enabled: Bool {
+        get { defaults.bool(forKey: "microphone.enabled") }
+        set {
+            if !newValue { stop() }
+            defaults.set(newValue, forKey: "microphone.enabled")
+        }
+    }
+
+    func routeForConnection(_ tile: String, generation: UInt64) -> MicrophoneRoute? {
+        enabled ? connect(tile, generation: generation) : nil
+    }
+
+    private func deviceKey(_ tile: String?) -> String {
+        tile.map { "microphone.tile." + $0 } ?? "microphone.default"
+    }
+
+    func selectedUID(for tile: String?) -> String? {
+        defaults.string(forKey: deviceKey(tile))
+    }
+
+    func select(_ device: MicrophoneDevice?, for tile: String?) {
+        defaults.set(device?.uid, forKey: deviceKey(tile))
+    }
+
+    func device(for tile: String?) -> MicrophoneDevice? {
+        let devices = input.devices
+        guard let uid = selectedUID(for: tile) ?? selectedUID(for: nil) else { return devices.first }
+        return devices.first { $0.uid == uid }
+    }
 
     func connect(_ tile: String, generation: UInt64) -> MicrophoneRoute? {
         MicrophoneRoute(media, tile: tile, generation: generation)
@@ -107,6 +145,14 @@ final class MicrophoneSharing {
         guard grant != 0 else { return onProblem(.channel) }
         share = Share(route: route, label: label, device: device, grant: grant)
         state = .waiting
+        // Display updates slow down when a window is covered or minimized.
+        Task { [weak self] in
+            while self?.share?.grant == grant {
+                try await Task.sleep(for: .milliseconds(50))
+                guard self?.share?.grant == grant else { return }
+                self?.refresh()
+            }
+        }
         input.requestPermission { [weak self] allowed in
             guard let self, self.share?.grant == grant else { return }
             let accepted = sheprdr_media_permission(route.raw, SHEPRDR_MICROPHONE, grant, allowed)
@@ -127,6 +173,10 @@ final class MicrophoneSharing {
     func refresh() {
         guard let share else { return }
         let status = sheprdr_media_status(share.route.raw, SHEPRDR_MICROPHONE)
+        if status.unavailable {
+            stop()
+            return onProblem(.channel)
+        }
         guard status.grant == share.grant else { return stop() }
         guard status.state != SHEPRDR_MEDIA_WAITING else { return }
         guard input.authorized else {
@@ -152,6 +202,10 @@ final class MicrophoneSharing {
                     return onProblem(.capture)
                 }
             }
+        }
+        if capture != 0 && !input.running {
+            stop()
+            return onProblem(.capture)
         }
         state = capture == 0 ? .ready : .capturing
     }

@@ -38,6 +38,83 @@ final class TestMicrophone: MicrophoneInput {
 struct MicrophoneSharingTests {
     private let mic = SHEPRDR_MICROPHONE
 
+    @Test func guestOpeningAndClosingDrivesCaptureEvenWithoutDisplayUpdates() async throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let remote = try #require(sharing.connect("covered", generation: 1))
+        sharing.share(remote, label: "Covered", device: input.usb) { _ in true }
+        defer { sharing.stop() }
+        input.requests[0](true)
+        #expect(sharing.state == .ready && !input.running)
+        let open = sheprdr_media_guest_open_microphone(remote.raw, 44100, 441)
+        for _ in 0..<100 where !input.running { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(input.running)
+        #expect(sheprdr_media_guest_close(remote.raw, mic, open))
+        for _ in 0..<100 where input.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!input.running && sharing.state == .ready && input.stops == 1)
+    }
+
+    @Test func inputStopsOrChannelFailsReleaseOnlyTheCurrentShareAndNotifyTheUI() throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let office = try #require(sharing.connect("office", generation: 1))
+        #expect(sheprdr_media_guest_open_microphone(office.raw, 44100, 441) != 0)
+        var problems: [MicrophoneProblem] = []
+        var states: [MicrophoneSharing.State] = []
+        sharing.onProblem = { problems.append($0) }
+        sharing.onChange = { [weak sharing] in states.append(sharing?.state ?? .off) }
+        for attempt in 0..<2 {
+            sharing.share(office, label: "Office", device: input.builtIn) { _ in true }
+            input.requests[attempt](true)
+            #expect(sharing.destination == "Office")
+            if attempt == 0 { input.running = false }
+            else { sheprdr_media_microphone_failed(office.raw) }
+            sharing.refresh()
+            #expect(sharing.state == .off && !input.running && sharing.destination == nil)
+        }
+        #expect(problems == [.capture, .channel])
+        #expect(states == [.waiting, .capturing, .off, .waiting, .capturing, .off])
+    }
+
+    @Test func aMissingPreferredMicrophoneNeverFallsBackToAnotherSource() throws {
+        let suite = "Sheprdr-mic-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input, defaults: defaults)
+        #expect(sharing.device(for: "first") == input.builtIn)
+        sharing.select(input.usb, for: nil)
+        sharing.select(input.builtIn, for: "second")
+        let restored = MicrophoneSharing(input: input, defaults: defaults)
+        #expect(restored.device(for: "first") == input.usb)
+        #expect(restored.device(for: "second") == input.builtIn)
+        input.unplugged = true
+        #expect(restored.device(for: "second") == nil)
+        restored.select(nil, for: "second")
+        #expect(restored.device(for: "second") == input.usb)
+        #expect(input.requests.isEmpty && !input.running)
+    }
+
+    @Test func preparingNewConnectionsIsOptInAndNeverSavesPermission() throws {
+        let suite = "Sheprdr-mic-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input, defaults: defaults)
+        #expect(sharing.routeForConnection("office", generation: 1) == nil)
+        sharing.enabled = true
+        let route = try #require(sharing.routeForConnection("office", generation: 2))
+        #expect(sheprdr_media_status(route.raw, mic).state == SHEPRDR_MEDIA_OFF)
+        #expect(input.requests.isEmpty)
+        sharing.share(route, label: "Office", device: input.builtIn) { _ in true }
+        input.requests[0](true)
+        let next = MicrophoneSharing(input: TestMicrophone(), defaults: defaults)
+        #expect(next.enabled && next.owner == nil && next.state == .off)
+        sharing.enabled = false
+        #expect(sharing.state == .off && sheprdr_media_status(route.raw, mic).grant == 0)
+        #expect(sharing.routeForConnection("other", generation: 3) == nil)
+    }
+
     @Test func largeMacCallbacksKeepTheUnfinishedXrdpPacket() throws {
         let input = TestMicrophone()
         let sharing = MicrophoneSharing(input: input)
