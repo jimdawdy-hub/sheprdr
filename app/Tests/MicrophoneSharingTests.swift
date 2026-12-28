@@ -38,6 +38,36 @@ final class TestMicrophone: MicrophoneInput {
 struct MicrophoneSharingTests {
     private let mic = SHEPRDR_MICROPHONE
 
+    @Test func localMeterIsExclusiveAndClosingItCancelsAnOutstandingPrompt() async throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let desktop = try #require(sharing.connect("office", generation: 1))
+        #expect(sheprdr_media_guest_open_microphone(desktop.raw, 44100, 441) != 0)
+        var levels: [Double] = []
+        sharing.startTest(input.usb) { levels.append($0) }
+        #expect(sharing.testing && !input.running)
+        sharing.stopTest()
+        input.requests[0](true)
+        #expect(input.starts.isEmpty)
+        sharing.startTest(input.usb) { levels.append($0) }
+        input.requests[1](true)
+        let test = try #require(input.starts.first?.2)
+        [Int16(0), -16384].withUnsafeBufferPointer { test($0, 100) }
+        await Task.yield()
+        #expect(levels.last == 0.5 && sheprdr_media_status(desktop.raw, mic).grant == 0)
+        sharing.stopTest()
+        #expect(!input.running && !sharing.testing)
+        sharing.share(desktop, label: "Office", device: input.builtIn) { _ in true }
+        input.requests[2](true)
+        sharing.startTest(input.usb) { levels.append($0) }
+        sharing.stopTest()
+        #expect(input.requests.count == 3 && sharing.owner == "office" && input.running)
+        [Int16.max].withUnsafeBufferPointer { test($0, 101) }
+        await Task.yield()
+        #expect(levels == [0.5])
+        sharing.stop()
+    }
+
     @Test func guestOpeningAndClosingDrivesCaptureEvenWithoutDisplayUpdates() async throws {
         let input = TestMicrophone()
         let sharing = MicrophoneSharing(input: input)

@@ -87,6 +87,8 @@ final class MicrophoneSharing {
     private let media = WorkspaceMedia()
     private let defaults: UserDefaults
     private var share: Share?
+    private var testID: UUID?
+    var testing: Bool { testID != nil }
     private var capture: UInt64 = 0
     private(set) var state = State.off {
         didSet { if oldValue != state { onChange() } }
@@ -162,12 +164,59 @@ final class MicrophoneSharing {
     }
 
     func stop() {
+        stopTest()
         guard let share else { return }
         _ = sheprdr_media_stop(share.route.raw, SHEPRDR_MICROPHONE, share.grant)
         self.share = nil
         capture = 0
         input.stop()
         state = .off
+    }
+
+    func startTest(_ device: MicrophoneDevice, level: @escaping @MainActor (Double) -> Void) {
+        guard !testing, share == nil else { return }
+        let id = UUID()
+        testID = id
+        onChange()
+        input.requestPermission { [weak self] allowed in
+            guard let self, self.testID == id else { return }
+            guard allowed && self.input.authorized else {
+                self.stopTest()
+                return self.onProblem(.permission)
+            }
+            guard self.input.devices.contains(device) else {
+                self.stopTest()
+                return self.onProblem(.device)
+            }
+            do {
+                try self.input.start(device, rate: 48000) { [weak self] samples, _ in
+                    let peak = samples.reduce(0) { max($0, abs(Int($1))) }
+                    Task { @MainActor in
+                        if self?.testID == id { level(Double(peak) / 32768) }
+                    }
+                }
+            } catch {
+                self.stopTest()
+                return self.onProblem(.capture)
+            }
+            Task { [weak self] in
+                while self?.testID == id {
+                    try await Task.sleep(for: .milliseconds(100))
+                    guard let self, self.testID == id else { return }
+                    if !self.input.authorized || !self.input.running || !self.input.devices.contains(device) {
+                        self.stopTest()
+                        return self.onProblem(self.input.authorized ? .device : .permission)
+                    }
+                }
+            }
+        }
+    }
+
+    func stopTest() {
+        guard testing else { return }
+        testID = nil
+        input.stop()
+        onChange()
     }
 
     func refresh() {
