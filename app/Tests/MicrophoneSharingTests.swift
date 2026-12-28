@@ -38,6 +38,26 @@ final class TestMicrophone: MicrophoneInput {
 struct MicrophoneSharingTests {
     private let mic = SHEPRDR_MICROPHONE
 
+    @Test func captureBuffersAreBoundedAndNeverReuseAFrameDuringConversion() {
+        final class Buffer { var value = 0 }
+        let queue = MicrophoneBuffers([Buffer(), Buffer()])
+        #expect(queue.offer(at: 20) { $0.value = 1; return true })
+        #expect(queue.offer(at: 24) { $0.value = 2; return true })
+        var output: [Int] = []
+        let consumed = queue.take(at: 30) { first, time in
+            #expect(time == 20)
+            #expect(!queue.offer(at: 32) { $0.value = 3; return true })
+            output.append(first.value)
+        }
+        #expect(consumed)
+        #expect(queue.offer(at: 40) { $0.value = 4; return true })
+        #expect(queue.take(at: 124) { _, _ in Issue.record("Expired audio reached the converter") })
+        #expect(queue.take(at: 125) { buffer, _ in output.append(buffer.value) })
+        #expect(!queue.offer(at: 130) { _ in false })
+        #expect(!queue.take(at: 130) { _, _ in Issue.record("Empty queue returned audio") })
+        #expect(output == [1, 4])
+    }
+
     @Test func optionalStopsRespectTheOwnerAndNeverRestoreAGrant() throws {
         let suite = "Sheprdr-mic-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
