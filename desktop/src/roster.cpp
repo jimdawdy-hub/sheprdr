@@ -3,6 +3,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QStyle>
 #include <QVBoxLayout>
 
@@ -169,6 +170,7 @@ void Roster::refresh() {
 void Roster::renderRows() {
     const auto &roster = watch.roster();
     const auto previous = selected();
+    const int position = list->verticalScrollBar()->value();
     displayed = roster.agents;
     list->clear();
     auto heading = [this](const QString &title) {
@@ -212,4 +214,8 @@ void Roster::renderRows() {
     for (const auto &p : document.all) group(p.label, mapped.value(p.id), p.id);
     group("Mac", mac);
     group("Unassigned", unassigned);
+    // Selecting an early row can reset the range before later rows exist.
+    // Lay out the complete list before restoring the pixel offset.
+    list->doItemsLayout();
+    list->verticalScrollBar()->setValue(position);
 }

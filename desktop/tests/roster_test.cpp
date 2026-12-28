@@ -10,6 +10,7 @@
 #include <QMenu>
 #include <QPointer>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTest>
@@ -237,6 +238,43 @@ private slots:
         QVERIFY(!item->toolTip().contains(QChar(0x202e)));
         QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(item).center());
         QVERIFY(!window.centralWidget()->findChildren<Tile *>().last()->hasFocus());
+    }
+
+    void scrollPositionSurvivesStatusUpdate_data() {
+        QTest::addColumn<bool>("selected");
+        QTest::newRow("no selection") << false;
+        QTest::newRow("selection above viewport") << true;
+    }
+
+    void scrollPositionSurvivesStatusUpdate() {
+        QFETCH(bool, selected);
+        Fixture f;
+        f.prepare("enabled=true\n",
+                  "cat \"$0.input\"\nwhile [ ! -f \"$0.status\" ]; do /bin/sleep 0.02; done\n"
+                  "cat \"$0.input\"\nexec /bin/sleep 20\n");
+        QByteArray agents;
+        for (int i = 0; i < 80; ++i) {
+            auto n = QByteArray::number(i);
+            agents += "{\"id\":\"agent-" + n + "\",\"name\":\"Agent " + n + "\"},";
+        }
+        auto input = QByteArray(snapshot).replace("\"agents\":[", "\"agents\":[" + agents);
+        writeFile(f.program + ".input", input);
+        Launcher window(f.path, f.store);
+        window.show();
+        auto list = window.findChild<QListWidget *>("agentRoster");
+        QVERIFY(list);
+        auto scroll = list->verticalScrollBar();
+        QTRY_VERIFY(row(list, "Build.bot") && scroll->maximum() > list->viewport()->height());
+        if (selected) list->setCurrentItem(row(list, "Build.bot"));
+        const int position = scroll->maximum() / 2;
+        scroll->setValue(position);
+        QVERIFY(list->visualItemRect(row(list, "Build.bot")).bottom() < 0);
+        writeFile(f.program + ".input", input.replace("idle", "ready"));
+        writeFile(f.program + ".status", "");
+        QTRY_VERIFY(row(list, "Build.bot") && row(list, "Build.bot")->text().contains("ready"));
+        QCoreApplication::processEvents();
+        QCOMPARE(scroll->value(), position);
+        if (selected) QCOMPARE(list->currentItem(), row(list, "Build.bot"));
     }
 
     void selectionFollowsIdentityDuringUpdates() {
