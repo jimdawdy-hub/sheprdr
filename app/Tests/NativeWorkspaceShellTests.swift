@@ -188,7 +188,7 @@ struct NativeWorkspaceShellTests {
             settings.performClick(nil)
             let editor = try #require(NSApp.windows.first { $0.title == "VM Setup" && $0.isVisible })
             defer { editor.close() }
-            func tabs(_ view: NSView) -> NSSegmentedControl? {
+            @MainActor func tabs(_ view: NSView) -> NSSegmentedControl? {
                 if let control = view as? NSSegmentedControl, control.segmentCount == 5 { return control }
                 for child in view.subviews { if let control = tabs(child) { return control } }
                 return nil
