@@ -16,6 +16,7 @@
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTcpServer>
 
 class SetupTest : public QObject {
     Q_OBJECT
@@ -176,6 +177,27 @@ private slots:
         QVERIFY(!QFile::exists(path));
         QVERIFY(store.values.isEmpty());
         QCOMPARE(peer.frames.load(), 0);
+    }
+
+    void doctorQuit() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        auto address = server.serverAddress().toString();
+        MemoryStore store;
+        Profile p;
+        p.host = address;
+        p.port = server.serverPort();
+        Tile tile(p, store);
+        tile.show();
+        tile.findChild<QPushButton *>("doctor")->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto connection = server.nextPendingConnection();
+        QTRY_VERIFY(connection->bytesAvailable() > 0);
+        QElapsedTimer clock;
+        clock.start();
+        QVERIFY(QMetaObject::invokeMethod(qApp, "aboutToQuit"));
+        QVERIFY(clock.elapsed() < 1500);
+        QTRY_COMPARE_WITH_TIMEOUT(connection->state(), QAbstractSocket::UnconnectedState, 500);
     }
 
     void connectionDoctor() {

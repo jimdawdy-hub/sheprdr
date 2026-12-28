@@ -290,9 +290,8 @@ void Tile::diagnose() {
         }
     });
     connect(worker, &QThread::finished, dialog, [report, result, reason] { report->setText(reason + *result); });
-    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     dialog->open();
-    worker->start();
+    startDiscovery(worker);
 }
 
 void Tile::showStatus(QString text) {
