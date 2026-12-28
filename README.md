@@ -3,7 +3,7 @@
 <img src="assets/icon/sheprdr-256.png" width="96" alt="Sheprdr icon: a shepherd's crook hooking a computer screen">
 
 Sheprdr puts RDP and Sunshine desktops in one Mac workspace. Switch layouts, move a desktop to another monitor, and paste text into the focused guest. Cotal is optional and off by default.
-Linux version coming very soon.
+[Install the Linux client on Arch or Omarchy](desktop/README.md#install-on-arch-linux) using a package from a successful Linux build.
 
 **[Download v0.2.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.2.0)** for Apple Silicon and Intel Macs with macOS 14 or later. See [how to install it](#install-on-the-mac), the [changelog](CHANGELOG.md) and [Windows and Linux setup](#connect-to-a-windows-or-linux-desktop).
 

@@ -117,3 +117,7 @@ if(BUILD_TESTING)
     add_dependencies(guest_fixture clipboard_helper)
     add_dependencies(live_test pattern rdp_source sheprdr-moonlight-helper guest_fixture)
 endif()
+
+if(SHEPRDR_ARCH)
+    include(arch/install.cmake)
+endif()

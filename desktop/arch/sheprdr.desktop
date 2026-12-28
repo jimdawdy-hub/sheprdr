@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Sheprdr
+Comment=Use RDP and Sunshine desktops in one workspace
+Exec=/usr/bin/sheprdr %f
+Icon=sheprdr
+Categories=Network;RemoteAccess;
+Terminal=false

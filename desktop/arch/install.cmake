@@ -1,0 +1,28 @@
+# Both helpers locate their siblings relative to the real executable.
+set_target_properties(sheprdr PROPERTIES INSTALL_RPATH "$ORIGIN/lib")
+install(TARGETS sheprdr sheprdr-moonlight-helper RUNTIME DESTINATION lib/sheprdr COMPONENT arch)
+if(TARGET clipboard_helper)
+    install(PROGRAMS "${CMAKE_BINARY_DIR}/cliphub-desktop" DESTINATION lib/sheprdr COMPONENT arch)
+endif()
+foreach(library freerdp3 freerdp-client3 winpr3)
+    file(REAL_PATH "${prefix}/lib/lib${library}.so.3" binary)
+    # makepkg scans executable files for required library versions.
+    install(PROGRAMS "${binary}" RENAME "lib${library}.so.3" DESTINATION lib/sheprdr/lib COMPONENT arch)
+endforeach()
+install(PROGRAMS arch/sheprdr DESTINATION bin COMPONENT arch)
+install(FILES arch/sheprdr.desktop DESTINATION share/applications COMPONENT arch)
+install(FILES "${icons}/sheprdr.svg" DESTINATION share/icons/hicolor/scalable/apps COMPONENT arch)
+install(FILES "${icons}/sheprdr-256.png" RENAME sheprdr.png
+    DESTINATION share/icons/hicolor/256x256/apps COMPONENT arch)
+
+function(notice file name)
+    install(FILES "${file}" RENAME "${name}.txt" DESTINATION share/licenses/sheprdr COMPONENT arch)
+endfunction()
+notice(../LICENSE sheprdr)
+notice(LICENSE desktop)
+notice(../vendor/src/freerdp/LICENSE freerdp)
+notice(../vendor/src/moonlight-common-c/LICENSE.txt moonlight-common-c)
+notice(../vendor/src/moonlight-common-c/enet/LICENSE enet)
+notice(../vendor/src/moonlight-common-c/nanors/LICENSE nanors)
+notice("${CMAKE_BINARY_DIR}/deps/toml.hpp" toml++)
+notice("${CMAKE_BINARY_DIR}/shortcuts-inhibit.c" wayland)

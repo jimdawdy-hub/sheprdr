@@ -3,6 +3,44 @@
 This Qt 6 client is a prototype. Files in this directory use GPL-3.0-only.
 The existing Sheprdr bridges and Mac app retain their original licenses.
 
+## Install on Arch Linux
+
+Use an up-to-date x86-64 Arch or Omarchy system. The build links to the
+distribution's Qt and FFmpeg versions. Choose a recent build after a major
+system upgrade. Pacman checks the FFmpeg and ICU library versions. If an
+upgrade needs newer libraries, remove the old package, complete the system
+upgrade and install an updated build. Keep dependency checks enabled.
+
+1. Sign in to GitHub, open the [Linux workflow](https://github.com/jimdawdy-hub/sheprdr/actions/workflows/linux.yml)
+   and select a successful run on the branch you trust. For a review build,
+   check its commit against the PR. Download the Arch artifact and extract
+   the ZIP. It contains the package and a separate archive of the sources
+   for that build.
+2. Open the `.pkg.tar.zst` file with a graphical package installer such as
+   Pamac if you have one, review the dependencies and approve the install.
+   With pacman, open the extracted folder in a terminal and run
+   `sudo pacman -U ./sheprdr-*-x86_64.pkg.tar.zst` with just one package there.
+3. Choose **Sheprdr** from the applications menu. The installed launcher uses
+   `~/.config/sheprdr/config.toml` or the corresponding directory under
+   `XDG_CONFIG_HOME`. To use a different file, run `sheprdr /path/to/config.toml`.
+   Builds before the Setup window require an existing workspace. The example
+   below shows the format.
+
+**Update** by quitting Sheprdr and installing the newer package with the
+same steps. These are standalone build artifacts. Pacman does not fetch
+updates for them automatically.
+
+**Remove** Sheprdr in your package manager or run `sudo pacman -R sheprdr`.
+This leaves your workspace and saved credentials in place. Package notices
+are installed under `/usr/share/licenses/sheprdr/`.
+
+To build the package yourself, install `base-devel` and the dependencies
+listed in [PKGBUILD](arch/PKGBUILD). Install `openssl-3` if the system
+OpenSSL is version 4. Run `desktop/arch/build.sh` as an
+ordinary user from a clean checkout. It builds the pinned libraries, runs
+CTest, packages the app with makepkg and checks the extracted result in
+`desktop/build/`. No system installation is required for these tests.
+
 ## Build and run
 
 Build from the repository root. Use Go 1.25+, CMake 3.22+, a C++20 compiler,
