@@ -116,6 +116,24 @@ final class MicrophoneSharing {
         enabled ? connect(tile, generation: generation) : nil
     }
 
+    var stopOnFocusLoss: Bool {
+        get { defaults.bool(forKey: "microphone.stopOnFocusLoss") }
+        set { defaults.set(newValue, forKey: "microphone.stopOnFocusLoss") }
+    }
+
+    var stopWhenHidden: Bool {
+        get { defaults.bool(forKey: "microphone.stopWhenHidden") }
+        set { defaults.set(newValue, forKey: "microphone.stopWhenHidden") }
+    }
+
+    func focusChanged(to tile: String?) {
+        if let owner, owner != tile, stopOnFocusLoss { stop() }
+    }
+
+    func visibilityChanged(for tile: String, visible: Bool) {
+        if !visible && owner == tile && stopWhenHidden { stop() }
+    }
+
     var shortcuts: [MicrophoneCommand: String] {
         get {
             let saved = defaults.dictionary(forKey: "microphone.shortcuts") ?? [:]

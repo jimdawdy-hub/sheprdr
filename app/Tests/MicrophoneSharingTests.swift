@@ -38,6 +38,36 @@ final class TestMicrophone: MicrophoneInput {
 struct MicrophoneSharingTests {
     private let mic = SHEPRDR_MICROPHONE
 
+    @Test func optionalStopsRespectTheOwnerAndNeverRestoreAGrant() throws {
+        let suite = "Sheprdr-mic-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input, defaults: defaults)
+        let route = try #require(sharing.connect("office", generation: 1))
+        sharing.share(route, label: "Office", device: input.builtIn) { _ in true }
+        sharing.focusChanged(to: "other")
+        sharing.visibilityChanged(for: "office", visible: false)
+        #expect(sharing.owner == "office")
+        sharing.stopOnFocusLoss = true
+        sharing.focusChanged(to: "office")
+        #expect(sharing.owner == "office")
+        sharing.focusChanged(to: "other")
+        input.requests[0](true)
+        #expect(sharing.owner == nil)
+        sharing.share(route, label: "Office", device: input.builtIn) { _ in true }
+        input.requests[1](true)
+        sharing.stopWhenHidden = true
+        sharing.visibilityChanged(for: "other", visible: false)
+        sharing.visibilityChanged(for: "office", visible: true)
+        #expect(sharing.state == .ready)
+        sharing.visibilityChanged(for: "office", visible: false)
+        sharing.visibilityChanged(for: "office", visible: true)
+        #expect(sharing.owner == nil)
+        let reopened = MicrophoneSharing(input: input, defaults: defaults)
+        #expect(reopened.stopOnFocusLoss && reopened.stopWhenHidden && reopened.owner == nil)
+    }
+
     @Test func editingAnActiveDeviceStopsWithoutMovingAnExistingGrant() throws {
         let suite = "Sheprdr-mic-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
