@@ -271,6 +271,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { sidebar.refreshIdentity() }
+    func applicationDidHide(_ notification: Notification) { microphone.stopTest() }
     func windowDidResignKey(_ notification: Notification) { clearInput() }
     func windowWillMiniaturize(_ notification: Notification) { clearInput() }
     func applicationDidResignActive(_ notification: Notification) {
