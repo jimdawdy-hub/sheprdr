@@ -20,6 +20,7 @@ public:
 signals:
     void routingChanged(bool selected, bool shortcuts);
 private:
+    friend class RecoveryTest;
     void toggle(bool replacePassword = false);
     void switchSession(bool replacePassword, bool retrying);
     void watchNetwork();

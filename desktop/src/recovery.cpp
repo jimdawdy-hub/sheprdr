@@ -42,6 +42,7 @@ void Tile::prepareForSleep(bool sleeping) {
 
 void Tile::networkChanged() {
     if (!eligible) return;
+    delay = 2;
     retry->stop();
     delete std::exchange(probe, nullptr);
     if (session) {

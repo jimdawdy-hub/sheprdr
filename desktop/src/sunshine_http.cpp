@@ -9,6 +9,22 @@
 #include <QTimer>
 #include <QUuid>
 
+static bool networkFailure(QNetworkReply::NetworkError error, bool timedOut) {
+    switch (error) {
+    case QNetworkReply::ConnectionRefusedError:
+    case QNetworkReply::RemoteHostClosedError:
+    case QNetworkReply::HostNotFoundError:
+    case QNetworkReply::TimeoutError:
+    case QNetworkReply::TemporaryNetworkFailureError:
+    case QNetworkReply::NetworkSessionFailedError:
+        return true;
+    case QNetworkReply::OperationCanceledError:
+        return timedOut;
+    default:
+        return false;
+    }
+}
+
 void Pairing::loadClient() {
     QBuffer buffer(&bundle);
     if (!buffer.open(QIODevice::ReadOnly) ||
@@ -58,8 +74,11 @@ QByteArray SunshineHttp::get(QByteArray endpoint, QByteArray arguments, int seco
     // Fresh connections give every request its own pre-send certificate check.
     QNetworkAccessManager manager;
     manager.setProxy(QNetworkProxy::NoProxy);
+    return readReply(manager.get(request), seconds);
+}
+
+QByteArray SunshineHttp::readReply(QNetworkReply *reply, int seconds) const {
     QEventLoop loop;
-    auto reply = manager.get(request);
     bool verified = !tls, changed = false;
     auto verify = [&] {
         const auto leaf = reply->sslConfiguration().peerCertificate();
@@ -80,15 +99,25 @@ QByteArray SunshineHttp::get(QByteArray endpoint, QByteArray arguments, int seco
         if (reply->bytesAvailable() > limit) reply->abort();
     });
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    QTimer::singleShot(seconds * 1000, reply, &QNetworkReply::abort);
+    // Qt reports our deadline and a user cancellation as the same error.
+    bool timedOut = false;
+    QTimer::singleShot(seconds * 1000, &loop, [&] {
+        if (reply->isFinished()) return;
+        timedOut = true;
+        reply->abort();
+    });
     std::stop_callback cancel(stop, [reply] {
         QMetaObject::invokeMethod(reply, &QNetworkReply::abort, Qt::QueuedConnection);
     });
     if (!reply->isFinished()) loop.exec();
     if (changed) throw QString("Sunshine certificate changed. Connection blocked.");
-    if (!verified || reply->error() != QNetworkReply::NoError ||
-        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200 ||
-        reply->bytesAvailable() > limit)
+    if (stop.stop_requested()) throw QString("Disconnected");
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (transient && (!status || status == 200) && networkFailure(reply->error(), timedOut)) {
+        *transient = true;
+        throw QString("Sunshine network connection lost.");
+    }
+    if (!verified || reply->error() != QNetworkReply::NoError || status != 200 || reply->bytesAvailable() > limit)
         throw QString("Could not complete the Sunshine request. Check the server and pairing.");
     return reply->readAll();
 }
