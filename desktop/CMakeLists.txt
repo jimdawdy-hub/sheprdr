@@ -47,6 +47,7 @@ add_library(tiles STATIC src/profile.cpp src/linux/keys.cpp src/session.cpp src/
     src/sunshine.cpp src/sunshine_http.cpp src/stream.cpp
     src/linux/shortcuts.cpp shortcuts-inhibit.c shortcuts-inhibit.h)
 target_include_directories(tiles PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/deps" "${CMAKE_CURRENT_BINARY_DIR}")
+target_sources(tiles PRIVATE src/views.cpp src/palette.cpp)
 target_compile_options(tiles PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(tiles PUBLIC Qt6::Widgets Qt6::Network PRIVATE sheprdr_rdp freerdp winpr
     sheprdr_moonlight video Qt6::GuiPrivate PkgConfig::WAYLAND)
@@ -77,6 +78,10 @@ if(BUILD_TESTING)
     target_sources(keyring_test PRIVATE src/linux/credentials.cpp)
     target_link_libraries(keyring_test PRIVATE PkgConfig::SECRET)
     target_link_options(keyring_test PRIVATE -Wl,--wrap=secret_password_lookup_sync -Wl,--wrap=secret_password_search_sync)
+    desktop_test(palette_test)
+    desktop_test(layout_test)
+    target_sources(layout_test PRIVATE tests/rdp_peer.cpp)
+    target_link_libraries(layout_test PRIVATE freerdp winpr)
     desktop_test(sunshine_test)
     desktop_test(http_test)
     desktop_test(rdp_test)

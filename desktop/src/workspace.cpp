@@ -6,6 +6,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 
@@ -51,8 +52,8 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
     };
     connect(area->verticalScrollBar(), &QScrollBar::valueChanged, this, releaseOutside);
     connect(area->horizontalScrollBar(), &QScrollBar::valueChanged, this, releaseOutside);
-    area->viewport()->installEventFilter(this);
-    arrange();
+    setupViews(layout);
+    refresh();
     setStyleSheet(R"(
         QWidget { background: #171d26; color: #e5ebf3; font-size: 14px; }
         QLabel#title { font-size: 17px; font-weight: 600; }
@@ -69,6 +70,24 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
 }
 
 bool Workspace::eventFilter(QObject *watched, QEvent *event) {
+    if (event->type() == QEvent::FocusIn || event->type() == QEvent::Close ||
+        event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+        auto widget = qobject_cast<QWidget *>(watched);
+        if (!widget) return false;
+        auto tile = widget;
+        while (tile && tile != this && !qobject_cast<Tile *>(tile)) tile = tile->parentWidget();
+        auto owner = qobject_cast<Tile *>(tile);
+        if (owner && !tiles.contains(owner)) return false;
+        if (owner && event->type() == QEvent::FocusIn) selected = owner;
+        if (owner && widget == owner && owner->isWindow() && event->type() == QEvent::Close) {
+            event->ignore();
+            pop(owner);
+            return true;
+        }
+        if ((owner || widget->window() == window()) &&
+            (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) &&
+            shortcut(static_cast<QKeyEvent *>(event))) return true;
+    }
     if (watched == area->viewport() && event->type() == QEvent::Resize) {
         if (!resizing) {
             resizing = true;
@@ -86,16 +105,20 @@ bool Workspace::eventFilter(QObject *watched, QEvent *event) {
 }
 
 void Workspace::arrange() {
-    const int count = int(tiles.size());
-    const int across = qBound(1, area->viewport()->width() / 500, qMax(1, count));
+    const auto current = visibleTiles();
+    const int count = int(current.size());
+    const int across = view == View::Split ? 2 :
+        qBound(1, area->viewport()->width() / 500, qMax(1, count));
     if (columns == across) return;
     // Keep the widgets and their live connections in place while reflowing.
     while (grid->count()) delete grid->takeAt(0);
     for (int i = 0; i < grid->columnCount(); ++i) grid->setColumnStretch(i, 0);
     for (int i = 0; i < grid->rowCount(); ++i) grid->setRowStretch(i, 0);
     columns = across;
+    for (auto tile : tiles)
+        if (!tile->isWindow()) tile->setVisible(current.contains(tile));
     for (int i = 0; i < count; ++i) {
-        grid->addWidget(tiles[i], i / columns, i % columns);
+        grid->addWidget(current[i], i / columns, i % columns);
         grid->setColumnStretch(i % columns, 1);
         grid->setRowStretch(i / columns, 1);
     }
