@@ -202,7 +202,7 @@ final class MicrophoneSharing {
         // Display updates slow down when a window is covered or minimized.
         Task { [weak self] in
             while self?.share?.grant == grant {
-                try await Task.sleep(for: .milliseconds(50))
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
                 guard self?.share?.grant == grant else { return }
                 self?.refresh()
             }
@@ -253,7 +253,7 @@ final class MicrophoneSharing {
             }
             Task { [weak self] in
                 while self?.testID == id {
-                    try await Task.sleep(for: .milliseconds(100))
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
                     guard let self, self.testID == id else { return }
                     if !self.input.authorized || !self.input.running || !self.input.devices.contains(device) {
                         self.stopTest()
