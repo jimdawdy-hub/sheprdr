@@ -1,0 +1,131 @@
+#include "document.h"
+#include "preferences.h"
+#include "settings_io.h"
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QScopeGuard>
+#include <algorithm>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#include <toml.hpp>
+
+static QByteArray readFile(const QString &path) {
+    QFile input(path);
+    if (!input.open(QIODevice::ReadOnly)) throw QString("Cannot open the workspace.");
+    auto text = input.read(1048577);
+    if (input.error() != QFileDevice::NoError || text.size() > 1048576)
+        throw QString("Cannot read the workspace. The limit is 1 MiB.");
+    return text;
+}
+
+Document::Document(const QString &path) {
+    QFileInfo info(path);
+    exists = info.exists();
+    file = exists ? info.canonicalFilePath() : info.absoluteFilePath();
+    if (file.isEmpty() || (!exists && info.isSymLink()) || (exists && !info.isFile()))
+        throw QString("Expected a workspace file.");
+    if (exists) { load(readFile(file)); return; }
+    Q_INIT_RESOURCE(starter);
+    auto base = readFile(":/starter.toml");
+    load(patchSettings(base, "window", {{"zoom_hotkey", "ctrl+opt+z"}, {"mac_hotkey", "ctrl+opt+m"}}));
+}
+
+void Document::load(const QByteArray &text) {
+    if (text.size() > 1048576) throw QString("The workspace exceeds 1 MiB.");
+    all = profiles(text, true);
+    auto doc = toml::parse(std::string_view(text.constData(), text.size()));
+    values.clear();
+    auto window = doc["window"];
+    release = QString::fromStdString(window["mac_hotkey"].value_or(std::string("ctrl+opt+shift+z")));
+    zoom = QString::fromStdString(window["zoom_hotkey"].value_or(std::string("ctrl+opt+z")));
+    numbers = window["number_shortcuts"].value_or(true);
+    const auto key = parseShortcut(release);
+    for (auto &profile : all) profile.releaseKey = key;
+    if (key == parseShortcut(zoom))
+        throw QString("Zoom and Return to Local must use different shortcuts.");
+    if (auto tiles = doc["tiles"].as_array()) {
+        for (auto &tile : *tiles) {
+            auto id = QString::fromStdString((*tile.as_table())["id"].value_or(std::string{}));
+            if (id.isEmpty() || values.contains(id)) throw QString("Missing or duplicate tile ID.");
+            auto &fields = values[id];
+            for (const auto &[name, node] : *tile.as_table()) {
+                auto key = QString::fromStdString(std::string(name.str()));
+                if (node.is_boolean()) fields[key] = node.as_boolean()->get();
+                if (node.is_string()) fields[key] = QString::fromStdString(node.as_string()->get());
+                if (node.is_integer()) fields[key] = int(node.as_integer()->get());
+            }
+        }
+    }
+    auto ids = [&](const char *field) {
+        QStringList result;
+        auto raw = doc["navigator"][field];
+        if (raw && !raw.is_array()) throw QString("Expected a navigator list.");
+        if (auto array = raw.as_array()) {
+            for (auto &v : *array) {
+                auto id = QString::fromStdString(v.value_or(std::string{}));
+                if (!values.contains(id) || result.contains(id)) throw QString("Invalid navigator entry.");
+                result << id;
+            }
+        }
+        return result;
+    };
+    saved = ids("order");
+    hidden = ids("hidden");
+    QHash<QString, int> rank;
+    for (int i = 0; i < saved.size(); ++i) rank.insert(saved[i], i);
+    std::stable_sort(all.begin(), all.end(), [&](const Profile &a, const Profile &b) {
+        return rank.value(a.id, rank.size()) < rank.value(b.id, rank.size());
+    });
+    source = text;
+}
+
+QVariantMap Document::fields(const QString &id) const {
+    return values.value(id);
+}
+
+QStringList Document::order() const {
+    QStringList ids;
+    for (const auto &p : all) ids << p.id;
+    return ids;
+}
+
+QStringList Document::reordered(const QStringList &ids) const {
+    // Leave any unsupported kinds in their original slots.
+    auto result = saved;
+    int next = 0;
+    for (auto &id : result)
+        if (ids.contains(id)) id = ids.at(next++);
+    return result + ids.mid(next);
+}
+
+QList<Profile> Document::visible() const {
+    auto result = all;
+    result.removeIf([this](const Profile &p) { return hidden.contains(p.id); });
+    return result;
+}
+
+void Document::save(const QByteArray &updated) {
+    Document next = *this;
+    next.load(updated);
+    // Lock the directory, matching WorkspaceSettingsStore on the Mac. The
+    // config file itself is replaced atomically and has no stable inode.
+    auto dir = QFileInfo(file).absolutePath();
+    if (!QDir().mkpath(dir)) throw QString("Cannot create the workspace folder.");
+    int lock = open(QFile::encodeName(dir).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (lock < 0) throw QString("Cannot open the workspace folder.");
+    auto unlock = qScopeGuard([&] { close(lock); });
+    if (flock(lock, LOCK_EX | LOCK_NB) != 0) throw QString("Another save is in progress. Try again.");
+    QFileInfo info(file);
+    if (info.isSymLink() || info.exists() != exists || (exists && readFile(file) != source))
+        throw QString("The workspace changed on disk. Reopen it before saving.");
+    QSaveFile output(file);
+    if (!output.open(QIODevice::WriteOnly) ||
+        !output.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) ||
+        output.write(updated) != updated.size() || !output.commit())
+        throw QString("Could not save the workspace. Check the folder permissions.");
+    next.exists = true;
+    *this = std::move(next);
+}

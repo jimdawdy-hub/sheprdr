@@ -33,7 +33,7 @@ bool validHost(QString host) {
 }
 }
 
-QList<Profile> profiles(const QByteArray &text) {
+QList<Profile> profiles(const QByteArray &text, bool allowEmpty) {
     toml::table config;
     try {
         config = toml::parse(std::string_view(text.constData(), text.size()));
@@ -83,6 +83,6 @@ QList<Profile> profiles(const QByteArray &text) {
             result << p;
         }
     }
-    if (result.isEmpty()) throw QString("No supported desktops in config.toml.");
+    if (!allowEmpty && result.isEmpty()) throw QString("No supported desktops in config.toml.");
     return result;
 }

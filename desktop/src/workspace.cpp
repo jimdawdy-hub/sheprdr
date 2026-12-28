@@ -15,6 +15,8 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
     keyboard->setTextFormat(Qt::PlainText);
     keyboard->setObjectName("keyboard");
     keyboard->setWordWrap(true);
+    if (!workspace.isEmpty())
+        keyboard->setToolTip(QKeySequence(workspace.first().releaseKey).toString() + " to release");
     layout->addWidget(keyboard);
     bool haveRdp = false, haveStream = false;
     for (const auto &profile : workspace) {
@@ -29,8 +31,7 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
                 return;
             }
             const QString status = shortcuts ? "Shortcuts remote" : "Shortcuts local";
-            keyboard->setText("Remote keyboard  ·  " + status + "  ·  " +
-                              QKeySequence(localKeyboardShortcut).toString() + " to release");
+            keyboard->setText("Remote keyboard  ·  " + status + "  ·  " + keyboard->toolTip());
         });
     }
     setStyleSheet(R"(
