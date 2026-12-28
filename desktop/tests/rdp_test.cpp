@@ -42,9 +42,18 @@ private slots:
         if (mode == "none") {
             screen->setFocus();
             board->setText(sample());
-            QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
-            QTest::qWait(150);
-            QVERIFY(!peer.clipboard && !peer.offers && !peer.presses);
+            QTRY_VERIFY(screen->hasFocus());
+            for (auto key : {Qt::Key_V, Qt::Key_P}) {
+                for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+                    QKeyEvent event(type, key, Qt::ControlModifier | Qt::AltModifier,
+                                    key == Qt::Key_V ? 55 : 33, 0, 0);
+                    QApplication::sendEvent(screen, &event);
+                }
+            }
+            QTRY_COMPARE_WITH_TIMEOUT(peer.releases.load(), 2, 800);
+            QCOMPARE(peer.keyUps[0x2f].load(), 1);
+            QCOMPARE(peer.keyUps[0x19].load(), 1);
+            QVERIFY(!peer.clipboard && !peer.offers);
             return;
         }
         QTRY_VERIFY(peer.clipboard.load());

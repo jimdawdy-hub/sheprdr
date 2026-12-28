@@ -81,7 +81,8 @@ private:
             bool down = type == QEvent::KeyPress;
             int code = physicalKey(key->nativeScanCode());
             auto mods = key->modifiers();
-            if ((key->key() == Qt::Key_V || key->key() == Qt::Key_P) &&
+            if (tile->profile.clipboardMode != "none" &&
+                (key->key() == Qt::Key_V || key->key() == Qt::Key_P) &&
                 mods == (Qt::ControlModifier | Qt::AltModifier)) {
                 if (down && !key->isAutoRepeat()) {
                     releaseAll();
