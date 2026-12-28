@@ -2,12 +2,79 @@
 #include "keys.h"
 #include "workspace.h"
 #include <QLabel>
+#include <QClipboard>
+#include <QBuffer>
+#include <QProcess>
 #include <QPushButton>
 #include <QTest>
 
 class WaylandTest : public QObject {
     Q_OBJECT
 private slots:
+    void returningToDesktop() {
+        QVERIFY(QFile::exists("/run/sheprdr-test") && !QFile::exists("/dev/uinput"));
+        QCOMPARE(QGuiApplication::platformName(), "wayland");
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        Tile tile(p, store);
+        tile.show();
+        QTRY_VERIFY(tile.isActiveWindow());
+        auto screen = tile.findChild<QWidget *>("screen");
+        tile.findChild<QPushButton *>("connection")->click();
+        QTRY_VERIFY(screen->isVisible());
+        screen->setFocus();
+        QTRY_VERIFY(screen->hasFocus());
+        QTRY_VERIFY(peer.clipboard.load());
+        QTest::qWait(150);
+
+        // An independent client owns text. When it hides its window the
+        // compositor delivers that selection again to the returning tile.
+        QProcess owner;
+        owner.start(QCoreApplication::applicationDirPath() + "/pattern", {"--external-selection"});
+        QTRY_VERIFY(!screen->hasFocus());
+        QTRY_VERIFY(owner.bytesAvailable());
+        owner.closeWriteChannel();
+        QTRY_VERIFY(screen->hasFocus());
+        auto board = QApplication::clipboard();
+        QTRY_VERIFY(!board->ownsClipboard() && !board->text().isEmpty());
+        // Some compositors announce the same external selection again
+        // after keyboard focus. No local copy happened in between.
+        board->dataChanged();
+        QTest::qWait(200);
+        QCOMPARE(peer.offers.load(), 0);
+        QTest::keyClick(screen, Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_COMPARE(peer.transfers.load(), 1);
+        auto button = tile.findChild<QPushButton *>("clipboard");
+        QTRY_VERIFY(button->isEnabled());
+
+        QImage image(3, 2, QImage::Format_RGB32);
+        image.fill(Qt::green);
+        {
+            QMutexLocker lock(&peer.clipboardLock);
+            peer.format = 8;
+            QBuffer bmp(&peer.outgoing);
+            QVERIFY(bmp.open(QIODevice::WriteOnly));
+            QVERIFY(image.save(&bmp, "BMP"));
+            peer.outgoing.remove(0, 14);
+            peer.announce = true;
+        }
+        QTRY_VERIFY(board->image().convertToFormat(image.format()) == image);
+        owner.terminate();
+        QVERIFY(owner.waitForFinished());
+        // An editor in another process needs an actual PNG offer on the wire.
+        QProcess reader;
+        reader.start(QCoreApplication::applicationDirPath() + "/pattern", {"--read-image"});
+        QVERIFY(reader.waitForStarted());
+        QTRY_COMPARE(reader.state(), QProcess::NotRunning);
+        QCOMPARE(reader.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(reader.exitCode(), 0);
+    }
+
     void shortcuts() {
         QVERIFY(QFile::exists("/run/sheprdr-test") && !QFile::exists("/dev/uinput"));
         QCOMPARE(QGuiApplication::platformName(), "wayland");

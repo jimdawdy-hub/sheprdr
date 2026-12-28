@@ -6,21 +6,22 @@ build=$(realpath "$1")
 shift
 prefix=$(realpath vendor/build/freerdp-prefix)
 exec bwrap --unshare-all --die-with-parent --new-session --clearenv \
-    --setenv PATH /usr/bin --setenv HOME /tmp/guest --setenv XDG_RUNTIME_DIR /tmp/session \
+    --setenv PATH /usr/bin --setenv HOME /data/guest --setenv XDG_RUNTIME_DIR /data/session \
     --setenv LANG C.UTF-8 --setenv QT_QPA_PLATFORM xcb --setenv LIBGL_ALWAYS_SOFTWARE 1 \
     --setenv __EGL_VENDOR_LIBRARY_FILENAMES /usr/share/glvnd/egl_vendor.d/50_mesa.json \
     --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin \
+    --ro-bind "$(dirname "$0")/relay.sh" /usr/bin/ssh \
     --ro-bind /etc/ssl/openssl.cnf /etc/ssl/openssl.cnf --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ssl/certs /etc/ssl/certs \
     --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind /etc/localtime /etc/localtime \
-    --proc /proc --dev /dev --tmpfs /dev/shm --tmpfs /tmp --dir /run --dir /var \
-    --dir /tmp/guest --dir /tmp/session --ro-bind "$prefix" "$prefix" \
-    --ro-bind "$(dirname "$0")/nested.sh" /nested.sh --ro-bind "$build" /client --chdir /tmp/guest -- /bin/bash -eu -c '
+    --proc /proc --dev /dev --tmpfs /dev/shm --tmpfs /data --symlink data /tmp --setenv TMPDIR /data --dir /run --dir /var \
+    --dir /data/guest --dir /data/session --ro-bind "$prefix" "$prefix" \
+    --ro-bind "$(dirname "$0")/nested.sh" /nested.sh --ro-bind "$build" /client --chdir /data/guest -- /bin/bash -eu -c '
         ulimit -c 0
-        chmod 700 /tmp/session
+        chmod 700 /data/session
         test ! -e /dev/uinput
         test "$(ip -o link show | cut -d: -f2)" = " lo"
         echo "127.0.0.1 localhost" > /etc/hosts
-        echo "guest:x:$(id -u):$(id -g):guest:/tmp/guest:/bin/bash" > /etc/passwd
+        echo "guest:x:$(id -u):$(id -g):guest:/data/guest:/bin/bash" > /etc/passwd
         mkdir -p /var/lib/xkb /tmp/.X11-unix
         chmod 1777 /tmp/.X11-unix
         touch /run/sheprdr-test

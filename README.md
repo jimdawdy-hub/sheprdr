@@ -265,6 +265,8 @@ Set that tile's `clipboard_session` to the login ID and its `ssh_target` to the 
 
 ## Known issues and limits
 
+The Linux prototype supports [text and image clipboard sharing](desktop/README.md#copy-and-paste). Linux still requires a source build and manual configuration. The Mac setup window, layouts, audio controls, session tools and host tools are pending.
+
 - v0.2.0 was used on an Intel Mac and an M1 MacBook Air, both with macOS 14. Automated tests run on macOS 15 on both types of Mac. Sound, reconnecting after sleep and saved passwords have not been checked on Apple Silicon. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
 - macOS may ask for your Mac login password before Sheprdr reads a saved RDP password or Sunshine identity. **Allow** covers one read. **Always Allow** covers that entry for the installed build. Builds are ad-hoc signed, so macOS asks again after you install a new one. If a Sunshine stream times out while the prompt is open, approve it in the foreground and reconnect.
 - Sunshine clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.

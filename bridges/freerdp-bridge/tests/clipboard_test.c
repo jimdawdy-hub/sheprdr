@@ -218,6 +218,41 @@ static void reject_image(RDPPasteboard *board, CliprdrClientContext *channel, UI
     assert(!rdp_clipboard_take(board, &received, &size));
 }
 
+static void bitfield_images(RDPPasteboard *board, CliprdrClientContext *channel) {
+    // A 1x1 BITMAPV4HEADER with BGRA masks, as emitted by GdkPixbuf.
+    BYTE image[112] = {
+        [0] = 108, [4] = 1, [8] = 1, [12] = 1, [14] = 32, [16] = 3, [20] = 4,
+        [42] = 255, [45] = 255, [48] = 255, [55] = 255, [110] = 255, [111] = 255
+    };
+#ifdef __linux__
+    CLIPRDR_FORMAT format = {.formatId = CF_DIB};
+    const CLIPRDR_FORMAT_LIST list = {.formats = &format, .numFormats = 1};
+    const CLIPRDR_FORMAT_DATA_RESPONSE response = {
+        .common = {.msgFlags = CB_RESPONSE_OK, .dataLen = sizeof(image)}, .requestedFormatData = image
+    };
+    assert(channel->ServerFormatList(channel, &list) == 0 && requested == CF_DIB);
+    assert(channel->ServerFormatDataResponse(channel, &response) == 0);
+    UINT32 received;
+    size_t size;
+    BYTE *value = rdp_clipboard_take(board, &received, &size);
+    assert(value && received == CF_DIB && size == sizeof(image) && !memcmp(value, image, size));
+    free(value);
+#else
+    reject_image(board, channel, CF_DIB, image, sizeof(image));
+#endif
+    const unsigned fields[] = {14, 16, 42, 45, 48, 55};
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
+        image[fields[i]] ^= 8;
+        reject_image(board, channel, CF_DIB, image, sizeof(image));
+        image[fields[i]] ^= 8;
+    }
+    reject_image(board, channel, CF_DIB, image, sizeof(image) - 1);
+    image[0] = 40;
+    reject_image(board, channel, CF_DIB, image, 44);
+    reject_image(board, channel, CF_DIB, image, 55);
+    reject_image(board, channel, CF_DIB, image, 57);
+}
+
 static void malformed_images(RDPPasteboard *board, CliprdrClientContext *channel) {
     reject_image(board, channel, CF_DIB, dib, sizeof(dib) - 1);
     reject_image(board, channel, CF_DIB, dib, UINT32_MAX);
@@ -373,6 +408,7 @@ int main(void) {
     guest_copy_beats_background_sync(&board, &channel);
     malformed_text(&board, &channel);
     remote_images(&board, &channel);
+    bitfield_images(&board, &channel);
     malformed_images(&board, &channel);
     offer_images(&board, &channel);
     promote_sync(&board, &channel);

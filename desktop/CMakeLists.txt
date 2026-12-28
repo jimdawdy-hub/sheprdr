@@ -44,6 +44,7 @@ target_include_directories(video PUBLIC src)
 target_compile_options(video PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(video PUBLIC Qt6::Gui PRIVATE PkgConfig::AV)
 add_library(tiles STATIC src/profile.cpp src/linux/keys.cpp src/session.cpp src/rdp.cpp src/tile.cpp src/workspace.cpp
+    src/clipboard.cpp src/rdp_clipboard.cpp src/sunshine_clipboard.cpp
     src/sunshine.cpp src/sunshine_http.cpp src/stream.cpp
     src/linux/shortcuts.cpp shortcuts-inhibit.c shortcuts-inhibit.h)
 target_include_directories(tiles PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/deps" "${CMAKE_CURRENT_BINARY_DIR}")
@@ -62,7 +63,11 @@ install(FILES "${icons}/sheprdr.svg" DESTINATION share/icons/hicolor/scalable/ap
 install(FILES "${icons}/sheprdr-256.png" RENAME sheprdr.png
     DESTINATION share/icons/hicolor/256x256/apps COMPONENT menu)
 set_target_properties(sheprdr-moonlight-helper PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-add_dependencies(sheprdr sheprdr-moonlight-helper)
+find_program(GO go REQUIRED)
+add_custom_target(clipboard_helper
+    COMMAND "${GO}" build -o "${CMAKE_CURRENT_BINARY_DIR}/cliphub-desktop" ./cmd/cliphub-desktop
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../cliphub" VERBATIM)
+add_dependencies(sheprdr sheprdr-moonlight-helper clipboard_helper)
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
@@ -92,9 +97,14 @@ if(BUILD_TESTING)
     target_link_libraries(rdp_source PRIVATE tiles freerdp winpr)
     add_executable(wayland_test tests/wayland_test.cpp tests/rdp_peer.cpp)
     target_link_libraries(wayland_test PRIVATE tiles Qt6::Test freerdp winpr)
+    add_dependencies(wayland_test pattern)
     add_executable(live_test tests/live_test.cpp tests/rdp_peer.cpp)
     target_link_libraries(live_test PRIVATE tiles Qt6::Test sheprdr_moonlight freerdp winpr)
-    target_link_options(live_test PRIVATE -Wl,--wrap=sheprdr_moonlight_key -Wl,--wrap=sheprdr_moonlight_pointer
+    target_link_options(live_test PRIVATE -Wl,--wrap=sheprdr_moonlight_text -Wl,--wrap=sheprdr_moonlight_key -Wl,--wrap=sheprdr_moonlight_pointer
         -Wl,--wrap=sheprdr_moonlight_button -Wl,--wrap=sheprdr_moonlight_scroll)
-    add_dependencies(live_test pattern rdp_source sheprdr-moonlight-helper)
+    add_custom_target(guest_fixture
+        COMMAND "${GO}" build -o "${CMAKE_CURRENT_BINARY_DIR}/cliphub-linux" ./cmd/cliphub-linux
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../cliphub" VERBATIM)
+    add_dependencies(guest_fixture clipboard_helper)
+    add_dependencies(live_test pattern rdp_source sheprdr-moonlight-helper guest_fixture)
 endif()

@@ -40,6 +40,16 @@ QList<Profile> profiles(const QByteArray &text) {
     } catch (const toml::parse_error &error) {
         throw QString("Invalid TOML on line %1.").arg(error.source().begin.line);
     }
+    QString mode = "focused";
+    int limit = 1 << 20;
+    if (config.contains("clipboard")) {
+        const auto board = config["clipboard"].as_table();
+        if (!board) throw QString("Expected a [clipboard] table.");
+        if (board->contains("mode")) mode = field(*board, "mode");
+        if (mode != "focused" && mode != "shared" && mode != "mac_to_guest" && mode != "none")
+            throw QString("Invalid clipboard mode.");
+        if (board->contains("max_bytes")) limit = number(*board, "max_bytes", limit);
+    }
     QList<Profile> result;
     QSet<QString> ids;
     if (auto tiles = config["tiles"].as_array()) {
@@ -51,6 +61,23 @@ QList<Profile> profiles(const QByteArray &text) {
             if (tile.contains("password")) throw QString("Remove passwords from config.toml.");
             Profile p;
             p.id = field(tile, "id");
+            p.clipboardMode = mode;
+            p.maxBytes = limit;
+            p.sshTarget = field(tile, "ssh_target", true);
+            p.clipboardSession = field(tile, "clipboard_session", true);
+            p.sessionType = field(tile, "session_type", true);
+            if (p.sessionType.isEmpty()) p.sessionType = kind == "rdp" ? "x11" : "wayland";
+            static const QRegularExpression target(
+                R"(^([A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.-]*\z)");
+            static const QRegularExpression login(R"(^[A-Za-z0-9_-]{1,32}\z)");
+            if (p.sessionType != "x11" && p.sessionType != "wayland")
+                throw QString("Expected x11 or wayland for session_type.");
+            if (!p.sshTarget.isEmpty() && (p.sshTarget.size() > 512 || !target.match(p.sshTarget).hasMatch() ||
+                                           p.id.toUtf8().size() > 256))
+                throw QString("Invalid SSH target or tile ID.");
+            if (!p.clipboardSession.isEmpty() && (p.sshTarget.isEmpty() || p.clipboardSession == "-" ||
+                                                  !login.match(p.clipboardSession).hasMatch()))
+                throw QString("Invalid clipboard login. Check ssh_target and clipboard_session.");
             if (ids.contains(p.id)) throw QString("Duplicate tile id.");
             ids.insert(p.id);
             p.label = field(tile, "label");

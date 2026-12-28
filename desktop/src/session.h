@@ -8,6 +8,7 @@
 #include <QWaitCondition>
 
 struct Stream;
+struct SheprdrRDPSession;
 struct Picture {
     QImage image;
     QString decoder;
@@ -22,6 +23,11 @@ public:
     void answer(QByteArray value);
     void send(Input event);
     Picture takeFrame();
+    // The worker retains ownership. Only use the handle inside this callback.
+    template<typename F> void withRdp(F operation) {
+        QMutexLocker lock(&rdpLock);
+        if (rdpHandle && !stopping()) operation(rdpHandle);
+    }
 signals:
     void prompt(QString message, QString action, bool password);
     void status(QString message);
@@ -40,7 +46,8 @@ private:
     CredentialStore &store;
     const bool replacePassword;
     std::stop_source stop;
-    QMutex mutex;
+    QMutex mutex, rdpLock;
+    SheprdrRDPSession *rdpHandle = nullptr;
     QWaitCondition changed;
     QByteArray response;
     Picture latest;

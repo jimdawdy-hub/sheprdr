@@ -1,4 +1,5 @@
 #include "session.h"
+#include <QScopeGuard>
 #include <sheprdr_rdp.h>
 #include <freerdp/input.h>
 #include <freerdp/error.h>
@@ -9,6 +10,8 @@ void transmit(SheprdrRDPSession *rdp, const Input &event) {
         sheprdr_rdp_pointer(rdp, flags, event.position.x(), event.position.y());
     };
     switch (event.kind) {
+    case Input::Text: // Text input is only used for Sunshine without SSH.
+        return;
     case Input::Key:
         if (event.locks >= 0) sheprdr_rdp_sync_keys(rdp, event.locks);
         sheprdr_rdp_virtual_key(rdp, event.code & 255, event.code & 0x100, event.down, event.repeat);
@@ -67,7 +70,14 @@ void Session::rdp() {
         options.password = password.isEmpty() ? nullptr : password.constData();
         options.certificate_sha256 = pin.isEmpty() ? nullptr : pin.constData();
         using Handle = std::unique_ptr<SheprdrRDPSession, decltype(&sheprdr_rdp_destroy)>;
-        Handle handle(sheprdr_rdp_start_tile(&options), sheprdr_rdp_destroy);
+        // Keep the prototype's explicit certificate approval on the first handshake.
+        auto start = pin.isEmpty() || profile.clipboardMode == "none"
+            ? sheprdr_rdp_start_tile : sheprdr_rdp_start;
+        Handle handle(start(&options), sheprdr_rdp_destroy);
+        auto detach = qScopeGuard([this] {
+            QMutexLocker lock(&rdpLock);
+            rdpHandle = nullptr;
+        });
         if (!handle) throw QString("Could not start FreeRDP.");
 
         quint64 revision = 0;
@@ -100,7 +110,11 @@ void Session::rdp() {
             }
             if (state.phase == SHEPRDR_RDP_READY) {
                 if (!ready && entered) store.write(account, password, token);
-                ready = true;
+                if (!ready) {
+                    QMutexLocker lock(&rdpLock);
+                    rdpHandle = handle.get();
+                    ready = true;
+                }
                 if (auto frame = sheprdr_rdp_snapshot(handle.get(), revision)) {
                     revision = sheprdr_frame_revision(frame);
                     publish(wrapFrame(frame), QStringLiteral("Software"));

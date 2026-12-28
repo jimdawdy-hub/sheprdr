@@ -5,6 +5,58 @@
 #include <freerdp/crypto/privatekey.h>
 #include <winpr/synch.h>
 #include <chrono>
+#include <freerdp/channels/cliprdr.h>
+#include <freerdp/channels/wtsvc.h>
+#include <QtEndian>
+
+static QByteArray word(quint32 value) {
+    value = qToLittleEndian(value);
+    return QByteArray(reinterpret_cast<const char *>(&value), 4);
+}
+
+static BOOL clip(freerdp_peer *peer, quint16 type, const QByteArray &body = {}, quint16 flags = 0) {
+    auto packet = word(type | (quint32(flags) << 16)) + word(body.size()) + body;
+    return peer->SendChannelData(peer, WTSChannelGetId(peer, "cliprdr"),
+                                 reinterpret_cast<const BYTE *>(packet.constData()), packet.size());
+}
+
+static BOOL receive(freerdp_peer *peer, UINT16 id, const BYTE *data, size_t n, UINT32, size_t total) {
+    auto &server = *static_cast<RdpPeer *>(peer->ContextExtra);
+    if (id != WTSChannelGetId(peer, "cliprdr") || n < 8 || n != total) return TRUE;
+    QMutexLocker lock(&server.clipboardLock);
+    switch (qFromLittleEndian<quint16>(data)) {
+    case CB_CLIP_CAPS:
+        server.clipboard = true;
+        break;
+    case CB_FORMAT_LIST:
+        if (n >= 12) {
+            server.format = qFromLittleEndian<quint32>(data + 8);
+            server.acknowledge = true;
+            ++server.offers;
+        }
+        break;
+    case CB_FORMAT_DATA_RESPONSE:
+        server.incoming = QByteArray(reinterpret_cast<const char *>(data + 8), n - 8);
+        ++server.transfers;
+        break;
+    case CB_FORMAT_DATA_REQUEST:
+        ++server.requests;
+        return clip(peer, CB_FORMAT_DATA_RESPONSE, server.outgoing, CB_RESPONSE_OK);
+    }
+    return TRUE;
+}
+
+static bool pollClipboard(freerdp_peer *peer, RdpPeer &server) {
+    QMutexLocker lock(&server.clipboardLock);
+    if (server.acknowledge && !server.holdAck) {
+        server.acknowledge = false;
+        return clip(peer, CB_FORMAT_LIST_RESPONSE, {}, CB_RESPONSE_OK) &&
+               clip(peer, CB_FORMAT_DATA_REQUEST, word(server.format));
+    }
+    if (server.announce.exchange(false))
+        return clip(peer, CB_FORMAT_LIST, word(server.format) + QByteArray(2, 0));
+    return true;
+}
 
 using namespace std::chrono_literals;
 
@@ -59,7 +111,13 @@ void RdpPeer::incomingConnection(qintptr socket) {
         auto peer = freerdp_peer_new(int(socket));
         if (!peer || !freerdp_peer_context_new(peer)) qFatal("Cannot create RDP peer");
         peer->ContextExtra = this;
-        peer->PostConnect = [](freerdp_peer *) -> BOOL { return TRUE; };
+        peer->ReceiveChannelData = receive;
+        peer->PostConnect = [](freerdp_peer *peer) -> BOOL {
+            if (!WTSIsChannelJoinedByName(peer, "cliprdr")) return TRUE;
+            auto caps = word(1) + word(CB_CAPSTYPE_GENERAL | (CB_CAPSTYPE_GENERAL_LEN << 16))
+                        + word(CB_CAPS_VERSION_2) + word(CB_USE_LONG_FORMAT_NAMES);
+            return clip(peer, CB_CLIP_CAPS, caps) && clip(peer, CB_MONITOR_READY);
+        };
         auto ctx = peer->context;
         auto s = ctx->settings;
         if (!freerdp_settings_set_pointer_len(s, FreeRDP_RdpServerRsaKey, freerdp_key_new_from_pem(key.data()), 1) ||
@@ -84,7 +142,7 @@ void RdpPeer::incomingConnection(qintptr socket) {
                     !peer->CheckFileDescriptor(peer)) break;
                 auto now = std::chrono::steady_clock::now();
                 if (peer->activated && now >= next) {
-                    if (!paint(ctx, ++frames)) break;
+                    if (!paint(ctx, ++frames) || !pollClipboard(peer, *this)) break;
                     next = std::max(now, next + 33333us);
                 }
             }

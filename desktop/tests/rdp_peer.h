@@ -15,6 +15,13 @@ public:
     std::array<std::atomic_int, 256> keyUps{};
     std::atomic_int locks{-1}, wheel{};
     std::atomic_bool drop{};
+    // Small, single-packet CLIPRDR transfers on the disposable peer.
+    std::atomic_bool clipboard{}, holdAck{}, announce{};
+    std::atomic_int offers{}, requests{}, transfers{};
+    QMutex clipboardLock;
+    quint32 format = 13;
+    QByteArray outgoing, incoming;
+    bool acknowledge = false;
     RdpPeer();
     ~RdpPeer() override;
     void incomingConnection(qintptr socket) override;

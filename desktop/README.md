@@ -5,11 +5,11 @@ The existing Sheprdr bridges and Mac app retain their original licenses.
 
 ## Build and run
 
-Build from the repository root. Use CMake 3.22+, a C++20 compiler,
+Build from the repository root. Use Go 1.25+, CMake 3.22+, a C++20 compiler,
 [Qt 6.5+](https://doc.qt.io/qt-6/qnativeinterface-qwaylandapplication.html)
 with Widgets, Network, Test and the Wayland plugin, libsecret, pkg-config,
 OpenSSL 3, Opus, FFmpeg with libavcodec, libavutil and libswscale, and the
-native bridge build dependencies. The Wayland adapter needs wayland-client,
+native bridge build dependencies. The guest test fixture also needs X11 and XFixes development files. The Wayland adapter needs wayland-client,
 wayland-protocols, wayland-scanner and matching Qt GUI private headers to get
 the window surface. Rebuild after upgrading Qt.
 
@@ -25,7 +25,7 @@ QT_QPA_PLATFORM=wayland desktop/build/sheprdr config.toml
 ```
 
 On X11, omit `QT_QPA_PLATFORM=wayland`. Keep `sheprdr-moonlight-helper`
-beside `sheprdr`. Pass a path to your existing workspace or start with the
+and `cliphub-desktop` beside `sheprdr`. Pass a path to your existing workspace or start with the
 following `config.toml` and replace the example hosts and username.
 
 ```toml
@@ -116,6 +116,58 @@ keyring. Look for the Sheprdr item whose account is `rdp/guest.example/3389`
 or `sunshine/studio.example/47989`. Update any RDP fingerprint in the
 workspace too. The next connection requires approval or pairing again.
 
+## Copy and paste
+
+Click the guest picture. Press **Ctrl+Alt+V** to paste the local clipboard.
+Use **Ctrl+Alt+P** for a terminal that expects Ctrl+Shift+V. You can copy
+before selecting the tile. **Ctrl+V** still reaches the guest as a normal keystroke.
+
+When accessing Linux through Moonlight, avoid Ctrl+Alt+Shift+V. The outer
+Moonlight client can type its own computer’s clipboard before Sheprdr sees
+the keys. Click outside the picture to release input if Moonlight intercepts
+the release shortcut.
+
+The **Clipboard** button sends the current copy to that tile without typing.
+**Copied** means the RDP server requested the data or the Sunshine helper
+confirmed the transfer. A guest application can still ignore the shortcut.
+If RDP accepts an offer but never requests the data, try the terminal shortcut.
+If the display changes focus while a paste is waiting, Sheprdr skips the keys.
+
+RDP needs clipboard redirection on the server. It supports text and images
+(PNG and uncompressed 24- or 32-bit DIB, including the standard 32-bit
+color masks used by GTK, up to 8192 pixels per side, 16 megapixels and
+64 MiB). When a browser supplies a PNG with one `http:`, `https:`, `data:`
+or `blob:` address, RDP sends only the image. File selections and lists of
+multiple addresses stay local. Sunshine shares text. Follow the
+[guest helper instructions](../README.md#enable-sunshine-clipboard-sharing).
+Existing owners and relays work unchanged. Set `ssh_target`, optionally
+`clipboard_session`, and the guest's `session_type` (`wayland` by default
+or `x11`) on the Moonlight tile. Verify SSH host keys and arrange noninteractive
+sign-in first. Without an SSH target, the shortcut asks Sunshine to type the
+text directly. Some guests ignore this and there is no delivery confirmation.
+
+Set the following table outside `[[tiles]]` to change sharing.
+
+```toml
+[clipboard]
+mode = "focused"
+max_bytes = 1048576
+```
+
+| Mode | Automatic sharing |
+| --- | --- |
+| `focused` (default) | New copies travel between Linux and the selected guest. |
+| `shared` | New copies reach all connected peers that support the format. |
+| `mac_to_guest` | New Linux copies go to connected guests. Guest copies stay local. |
+| `none` | Sharing, clipboard pushes and local paste shortcuts are off. |
+
+The text limit is 1 to 1048576 UTF-8 bytes. File selections are skipped.
+Sheprdr skips automatic copies marked private by password managers, including
+the KDE password manager hint. Explicit paste and the button can send marked
+text, so check the destination first. An unmarked item looks like any other copy.
+Wayland compositors may restrict clipboard access while the app is in the
+background. Use the explicit shortcut after selecting a desktop in that case.
+
 ## Tests and measurements
 
 The desktop tests need the OpenSSL and FFmpeg commands, including libx264
@@ -137,7 +189,10 @@ and an in-memory credential store. It requires an Arch-style filesystem,
 Bubblewrap, Xvfb, xdpyinfo, iproute2, Sunshine with X11 and software encoding,
 and unprivileged user namespaces. From the repository root run
 `desktop/tests/isolated.sh`. The test checks Moonlight input at the bridge
-boundary. It has no access to the system input devices.
+boundary. It has no access to the system input devices. A private command
+substitutes the local relay for SSH inside Bubblewrap. It exercises the actual
+guest clipboard on the second X display, including a paused guest during a
+focus change. This leaves real SSH authentication for a manual check.
 
 Run `desktop/tests/wayland.sh kwin` for a nested KDE test. This also needs
 KWin, dbus-run-session, dbus-uuidgen, xwininfo and xdotool. The input driver
