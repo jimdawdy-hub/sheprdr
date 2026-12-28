@@ -244,11 +244,12 @@ Stream Session::prepareStream() {
     const auto token = stop.get_token();
     const auto name = QString("sunshine/%1/%2").arg(profile.host.toLower()).arg(profile.port);
     const auto saved = store.read(name, token);
+    auto retry = automatic ? &transient : nullptr;
     Pairing p;
     ServerInfo info;
     if (!saved.isNull()) {
         p = Pairing::decode(saved);
-        SunshineHttp pinned{profile.host, p.port, p, token, true};
+        SunshineHttp pinned{profile.host, p.port, p, token, true, retry};
         try {
             info = checkedInfo(pinned);
         } catch (const Unpaired &error) {
@@ -256,6 +257,7 @@ Stream Session::prepareStream() {
         }
     }
     if (!info.paired) {
+        if (automatic) throw QString("Pairing required. Click Reconnect.");
         const auto oldId = p.serverId;
         const auto oldCertificate = p.certificate;
         p = Pairing();
@@ -272,7 +274,7 @@ Stream Session::prepareStream() {
         info = checkedInfo(paired);
         store.write(name, p.encode(), token);
     }
-    SunshineHttp tls{profile.host, p.port, p, token, true};
+    SunshineHttp tls{profile.host, p.port, p, token, true, retry};
     const int app = applicationId(tls.get("applist"), profile.app);
     const auto endpoint = info.action(app, p.serverId);
     const auto key = randomBytes(16);

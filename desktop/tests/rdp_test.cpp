@@ -371,6 +371,180 @@ private slots:
         }
     }
 
+    void reconnectSettings() {
+        auto tiles = profiles(R"(
+            [window]
+            auto_reconnect = false
+            [[tiles]]
+            id = "primary"
+            label = "Primary"
+            kind = "rdp"
+            host = "lab.example"
+            port = 3389
+            width = 800
+            height = 600
+            [[tiles]]
+            id = "secondary"
+            label = "Secondary"
+            kind = "moonlight"
+            host = "lab.example"
+            app = "Desktop"
+            codec = "h264"
+            width = 800
+            height = 600
+            fps = 30
+            auto_reconnect = true
+        )");
+        MemoryStore store;
+        Tile first(tiles.first(), store), second(tiles.last(), store);
+        QVERIFY(!first.property("autoReconnect").toBool());
+        QVERIFY(second.property("autoReconnect").toBool());
+    }
+
+    void wakeAfterSleep() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        Tile tile(p, store);
+        tile.show();
+        auto screen = tile.findChild<QWidget *>("screen");
+        auto button = tile.findChild<QPushButton *>("connection");
+        button->click();
+        QTRY_VERIFY(screen->isVisible());
+        QSignalSpy connections(&peer, &QTcpServer::newConnection);
+        QVERIFY(QMetaObject::invokeMethod(&tile, "prepareForSleep", Q_ARG(bool, true)));
+        QTRY_VERIFY(!screen->isVisible());
+        QTest::qWait(250);
+        QCOMPARE(connections.size(), 0);
+        QVERIFY(QMetaObject::invokeMethod(&tile, "prepareForSleep", Q_ARG(bool, false)));
+        QTRY_VERIFY_WITH_TIMEOUT(screen->isVisible(), 6000);
+        QVERIFY(connections.size() >= 2); // Service check, then RDP.
+        button->click();
+        QTRY_VERIFY(button->isEnabled());
+        connections.clear();
+        QVERIFY(QMetaObject::invokeMethod(&tile, "networkChanged"));
+        QTest::qWait(550);
+        QCOMPARE(connections.size(), 0);
+    }
+
+    void changedCertificateStopsRetry() { rejectAutomaticSignIn(true); }
+    void forgottenPasswordStopsRetry() { rejectAutomaticSignIn(false); }
+
+    void endSession_data() {
+        QTest::addColumn<uint>("reason");
+        QTest::newRow("takeover") << 0x05u; // ERRINFO_DISCONNECTED_BY_OTHER_CONNECTION
+        QTest::newRow("logout") << 0x0cu;   // ERRINFO_LOGOFF_BY_USER
+    }
+
+    void endSession() {
+        QFETCH(uint, reason);
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        Tile tile(p, store);
+        tile.show();
+        auto button = tile.findChild<QPushButton *>("connection");
+        button->click();
+        QTRY_VERIFY(tile.findChild<QWidget *>("screen")->isVisible());
+        QSignalSpy connections(&peer, &QTcpServer::newConnection);
+        peer.reason = reason;
+        QTRY_COMPARE(button->text(), "Reconnect");
+        QVERIFY(!tile.findChild<QPushButton *>("cancelRetry")->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(&tile, "networkChanged"));
+        QTest::qWait(2200);
+        QCOMPARE(connections.size(), 0);
+    }
+
+    void routeSwitch() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        Tile tile(p, store);
+        tile.show();
+        auto screen = tile.findChild<QWidget *>("screen");
+        tile.findChild<QPushButton *>("connection")->click();
+        QTRY_VERIFY(screen->isVisible());
+        QSignalSpy connections(&peer, &QTcpServer::newConnection);
+        for (int i = 0; i < 3; ++i)
+            QVERIFY(QMetaObject::invokeMethod(&tile, "networkChanged"));
+        QTRY_VERIFY(!screen->isVisible());
+        QTRY_VERIFY(screen->isVisible());
+        QCOMPARE(connections.size(), 2);
+    }
+
+    void recoverFromDrop() {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        Tile tile(p, store);
+        tile.show();
+        auto button = tile.findChild<QPushButton *>("connection");
+        auto screen = tile.findChild<QWidget *>("screen");
+        button->click();
+        QTRY_VERIFY(screen->isVisible());
+        peer.drop = true;
+        QTRY_COMPARE(button->text(), "Reconnect");
+        peer.drop = false;
+        auto cancel = tile.findChild<QPushButton *>("cancelRetry");
+        QVERIFY(cancel && cancel->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(screen->isVisible(), 6000);
+        QVERIFY(!cancel->isVisible());
+        peer.drop = true;
+        QTRY_VERIFY(cancel->isVisible());
+        peer.drop = false;
+        cancel->click();
+        QTest::qWait(2300);
+        QVERIFY(!cancel->isVisible() && !screen->isVisible());
+        QCOMPARE(button->text(), "Reconnect");
+    }
+
+private:
+    void rejectAutomaticSignIn(bool changeCertificate) {
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        if (!changeCertificate) p.username = "guest";
+        Tile tile(p, store);
+        tile.show();
+        auto screen = tile.findChild<QWidget *>("screen");
+        auto accept = tile.findChild<QPushButton *>("accept");
+        auto message = tile.findChild<QLabel *>("message");
+        tile.findChild<QPushButton *>("connection")->click();
+        if (!changeCertificate) {
+            QTRY_VERIFY(accept->isVisible());
+            tile.findChild<QLineEdit *>()->setText(QUuid::createUuid().toString());
+            accept->click();
+        }
+        QTRY_VERIFY(screen->isVisible());
+        if (changeCertificate) peer.identity = TestIdentity();
+        else store.values.clear();
+        QVERIFY(QMetaObject::invokeMethod(&tile, "networkChanged"));
+        QTRY_VERIFY(message->text().contains(changeCertificate ? "certificate changed" : "sign-in required"));
+        QVERIFY(!accept->isVisible());
+        QVERIFY(!tile.findChild<QPushButton *>("cancelRetry")->isVisible());
+    }
+
+private slots:
     void heldKeys() {
         MemoryStore store;
         RdpPeer peer;

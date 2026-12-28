@@ -231,6 +231,11 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     message->setAlignment(Qt::AlignCenter);
     message->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     body->addWidget(message);
+    cancelRetry = new QPushButton("Cancel retry");
+    cancelRetry->setObjectName("cancelRetry");
+    cancelRetry->hide();
+    body->addWidget(cancelRetry, 0, Qt::AlignCenter);
+    watchNetwork();
     message->setObjectName("message");
     secret = new QLineEdit;
     secret->setEchoMode(QLineEdit::Password);
@@ -269,6 +274,8 @@ Tile::Tile(Profile p, CredentialStore &credentials)
         state->setText((profile.app.isEmpty() ? "RDP · " : "Sunshine · ") + picture.decoder);
         if (screen->isHidden()) QTimer::singleShot(0, this, &Tile::stateChanged);
         screen->present(std::move(picture.image));
+        eligible = profile.autoReconnect;
+        delay = 2;
         notice->hide();
         screen->show();
         if (!clipboard && profile.clipboardMode != "none") {
@@ -331,6 +338,11 @@ void Tile::showStatus(QString text) {
 }
 
 void Tile::toggle(bool replacePassword) {
+    cancelRecovery();
+    switchSession(replacePassword, false);
+}
+
+void Tile::switchSession(bool replacePassword, bool retrying) {
     if (session) {
         screen->releaseAll();
         showStatus("Disconnecting…");
@@ -342,6 +354,7 @@ void Tile::toggle(bool replacePassword) {
     action->setText("Disconnect");
     newPassword->hide();
     session = new Session(profile, store, replacePassword);
+    if (retrying) session->requireSavedLogin();
     connect(session, &Session::prompt, this, [this](QString text, QString label, bool password) {
         if (!action->isEnabled()) return;
         showStatus(text);
@@ -355,6 +368,7 @@ void Tile::toggle(bool replacePassword) {
         closeClipboard();
         screen->releaseAll();
         screen->hide();
+        const bool networkFailure = session->networkFailure();
         screen->present({});
         notice->show();
         session->setAudio(false);
@@ -367,6 +381,7 @@ void Tile::toggle(bool replacePassword) {
         newPassword->setVisible(!profile.username.isEmpty());
         action->setText("Reconnect");
         action->setEnabled(true);
+        sessionEnded(networkFailure);
     });
     session->start();
     emit stateChanged();

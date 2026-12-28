@@ -80,6 +80,10 @@ QList<Profile> profiles(const QByteArray &text, bool allowEmpty) {
                 throw QString("Invalid clipboard login. Check ssh_target and clipboard_session.");
             if (ids.contains(p.id)) throw QString("Duplicate tile id.");
             ids.insert(p.id);
+            const auto reconnect = tile.contains("auto_reconnect")
+                ? tile["auto_reconnect"] : std::as_const(config)["window"]["auto_reconnect"];
+            if (reconnect && !reconnect.is_boolean()) throw QString("Expected boolean auto_reconnect.");
+            p.autoReconnect = reconnect.value_or(true);
             p.label = field(tile, "label");
             p.host = field(tile, "host");
             if (!validHost(p.host)) throw QString("Expected a DNS name or IP address.");

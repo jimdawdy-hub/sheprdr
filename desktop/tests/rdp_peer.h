@@ -14,6 +14,7 @@ public:
     std::atomic_int buttonUps{};
     std::array<std::atomic_int, 256> keyUps{};
     std::atomic_int locks{-1}, wheel{};
+    std::atomic_uint reason{};
     std::atomic_bool drop{};
     // Small, single-packet CLIPRDR transfers on the disposable peer.
     std::atomic_bool clipboard{}, holdAck{}, announce{};

@@ -73,8 +73,15 @@ void Session::sunshine() {
             streamingAudio = enabled;
         }
         auto state = sheprdr_moonlight_status(session.get());
-        if (state.phase == SHEPRDR_MOONLIGHT_FAILED || state.phase == SHEPRDR_MOONLIGHT_STOPPED)
+        if (state.phase == SHEPRDR_MOONLIGHT_FAILED || state.phase == SHEPRDR_MOONLIGHT_STOPPED) {
+            switch (state.error_code) {
+            case -100: case -101: // No video or incomplete frames.
+            case ETIMEDOUT: case ECONNREFUSED: case EHOSTUNREACH:
+            case ENETUNREACH: case ECONNRESET: case EPIPE:
+                transient = state.phase == SHEPRDR_MOONLIGHT_FAILED;
+            }
             throw QString("Sunshine stream ended (%1).").arg(state.error_code);
+        }
         using Frame = std::unique_ptr<SheprdrMoonlightFrame, decltype(&sheprdr_moonlight_frame_free)>;
         Frame frame(sheprdr_moonlight_take_frame(session.get()), sheprdr_moonlight_frame_free);
         if (frame) {

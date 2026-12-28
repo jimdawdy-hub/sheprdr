@@ -3,6 +3,8 @@
 #include <sheprdr_rdp.h>
 #include <freerdp/input.h>
 #include <freerdp/error.h>
+#include <atomic>
+#include <mutex>
 
 namespace {
 void transmit(SheprdrRDPSession *rdp, const Input &event) {
@@ -75,6 +77,14 @@ void Session::rdp() {
         options.username = user.isEmpty() ? nullptr : user.constData();
         options.password = password.isEmpty() ? nullptr : password.constData();
         options.certificate_sha256 = pin.isEmpty() ? nullptr : pin.constData();
+        // FreeRDP 3.33.1 lazily fills its process-wide socket method tables
+        // during the first handshake. Only one worker may initialize them.
+        static std::atomic_bool initialized = false;
+        static std::timed_mutex firstConnection;
+        std::unique_lock gate(firstConnection, std::defer_lock);
+        while (!initialized && !gate.try_lock_for(std::chrono::milliseconds(25)))
+            if (stopping()) return;
+        if (stopping()) return;
         using Handle = std::unique_ptr<SheprdrRDPSession, decltype(&sheprdr_rdp_destroy)>;
         // Keep the prototype's explicit certificate approval on the first handshake.
         auto start = pin.isEmpty() || profile.clipboardMode == "none"
@@ -91,6 +101,7 @@ void Session::rdp() {
         while (!stopping()) {
             auto state = sheprdr_rdp_status(handle.get());
             if (state.phase == SHEPRDR_RDP_FAILED || state.phase == SHEPRDR_RDP_STOPPED) {
+                if (gate.owns_lock()) gate.unlock();
                 const auto failure = sheprdr_rdp_certificate_failure(handle.get());
                 if (failure.certificate_changed) throw QString("RDP certificate changed. Connection blocked.");
                 if (failure.certificate_outside_validity) throw QString("RDP certificate is outside its validity period.");
@@ -112,9 +123,24 @@ void Session::rdp() {
                 }
                 if (state.protocol_error == FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS)
                     throw QString("This server requires a username in config.toml.");
-                throw QString("RDP disconnected. Check the server and sign-in details.");
+                switch (state.protocol_error) {
+                case FREERDP_ERROR_DNS_ERROR:
+                case FREERDP_ERROR_DNS_NAME_NOT_FOUND:
+                case FREERDP_ERROR_CONNECT_FAILED:
+                case FREERDP_ERROR_CONNECT_TRANSPORT_FAILED:
+                case FREERDP_ERROR_CONNECT_ACTIVATION_TIMEOUT:
+                case FREERDP_ERROR_CONNECT_TARGET_BOOTING:
+                    transient = true;
+                    throw QString("RDP network connection lost.");
+                default:
+                    throw QString("RDP disconnected. Check the server and sign-in details.");
+                }
             }
             if (state.phase == SHEPRDR_RDP_READY) {
+                if (gate.owns_lock()) {
+                    initialized = true;
+                    gate.unlock();
+                }
                 if (!ready && entered) store.write(account, password, token);
                 if (!ready) {
                     QMutexLocker lock(&rdpLock);

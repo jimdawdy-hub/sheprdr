@@ -176,7 +176,18 @@ the whole combination to the desktop when shortcut forwarding is active.
 You can also click outside the picture. Changing focus releases held keys
 and buttons.
 If the network has already failed, the client can only clear its local
-state. Click Reconnect to create a fresh session.
+state. Choose **Reconnect** to start a fresh connection manually.
+
+After a network failure, a previously connected desktop retries after
+2, 4, 8, 16 and then 30 seconds. Choose **Cancel retry** to stop. After
+wake or a network switch, Sheprdr checks that the configured service
+answers before reconnecting. It leaves disconnected tiles alone and stops
+if it needs a new password, certificate approval or Sunshine pairing.
+The build needs Qt DBus. Sleep notifications use systemd-logind and
+network changes use NetworkManager and Qt reachability where available.
+
+Set `auto_reconnect = false` in `[window]` to turn retries off. A tile's
+own `auto_reconnect` setting overrides that default.
 
 On native Wayland, Sheprdr asks the compositor to forward shortcuts such as
 Super and Alt+Tab to the focused tile through

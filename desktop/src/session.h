@@ -25,6 +25,8 @@ public:
     void cancel();
     void answer(QByteArray value);
     void send(Input event);
+    void requireSavedLogin() { automatic = true; }
+    bool networkFailure() const { return transient; }
     Picture takeFrame();
     // The worker retains ownership. Only use the handle inside this callback.
     template<typename F> void withRdp(F operation) {
@@ -48,6 +50,8 @@ private:
     const Profile profile;
     CredentialStore &store;
     const bool replacePassword;
+    bool automatic = false;
+    bool transient = false;
     std::stop_source stop;
     QMutex mutex, rdpLock;
     SheprdrRDPSession *rdpHandle = nullptr;
