@@ -113,6 +113,22 @@ integration points whenever the pin changes.
   why and offer an explicit reconnect. Stopping capture must always work locally
   without reconnecting or waiting for a guest acknowledgment.
 
+### Reproduce the microphone experiment
+
+Run `make native-deps` and `make test-native-rdp`. The
+[AUDIN test](../bridges/freerdp-bridge/tests/audin_test.c) opens two in-memory
+guest channels against the pinned FreeRDP client. It checks the actual outgoing
+PCM bytes at 48 and 16 kHz. The selected guest receives a synthetic packet
+after permission. Both guests receive silence while sharing is off. The test
+also stops and resumes sharing on one open channel.
+
+Only the test executable registers the [provider](../bridges/freerdp-bridge/rdp_audin.c).
+It calls send once per packet on the same thread as the channel callbacks.
+The app still disables microphone redirection. A live transport must schedule
+those sends, keep them serialized with close and format changes, and isolate
+channel errors from the desktop. The experiment does not measure latency or
+exercise physical capture, echo control or Windows.
+
 ### Audio and camera quality
 
 Integrate acoustic echo cancellation in the first microphone milestone. The

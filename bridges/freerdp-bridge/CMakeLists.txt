@@ -26,6 +26,12 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sheprdr-rdp.pc"
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 
 if(BUILD_TESTING)
+    add_subdirectory(../media-bridge media-bridge)
+    add_executable(sheprdr_rdp_audin_test tests/audin_test.c rdp_audin.c)
+    target_link_libraries(sheprdr_rdp_audin_test PRIVATE sheprdr_media freerdp freerdp-client winpr)
+    add_test(NAME sheprdr_rdp_audin_test COMMAND sheprdr_rdp_audin_test)
+    set_tests_properties(sheprdr_rdp_audin_test PROPERTIES TIMEOUT 10)
+
     add_executable(sheprdr_rdp_clipboard_test tests/clipboard_test.c)
     target_link_libraries(sheprdr_rdp_clipboard_test PRIVATE sheprdr_rdp freerdp-client)
     add_test(NAME sheprdr_rdp_clipboard_test COMMAND sheprdr_rdp_clipboard_test)
