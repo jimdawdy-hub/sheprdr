@@ -256,6 +256,7 @@ Stream Session::prepareStream() {
         }
     }
     if (!info.paired) {
+        if (automatic) throw QString("Pairing required. Click Reconnect.");
         const auto oldId = p.serverId;
         const auto oldCertificate = p.certificate;
         p = Pairing();

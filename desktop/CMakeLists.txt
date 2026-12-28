@@ -3,7 +3,7 @@ project(Sheprdr LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(CTest)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network DBus)
 if(NOT TARGET Qt6::GuiPrivate)
     find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 endif()
@@ -46,6 +46,8 @@ target_link_libraries(video PUBLIC Qt6::Gui PRIVATE PkgConfig::AV)
 add_library(tiles STATIC src/profile.cpp src/linux/keys.cpp src/session.cpp src/rdp.cpp src/tile.cpp src/workspace.cpp
     src/sunshine.cpp src/sunshine_http.cpp src/stream.cpp
     src/linux/shortcuts.cpp shortcuts-inhibit.c shortcuts-inhibit.h)
+target_sources(tiles PRIVATE src/recovery.cpp)
+target_link_libraries(tiles PRIVATE Qt6::DBus)
 target_include_directories(tiles PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/deps" "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_options(tiles PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(tiles PUBLIC Qt6::Widgets Qt6::Network PRIVATE sheprdr_rdp freerdp winpr

@@ -323,6 +323,14 @@ private slots:
         QTest::mouseClick(right, Qt::LeftButton);
         sendKey(37, true);
         QTRY_COMPARE(probe.presses.load(), presses + 4);
+        auto streamTile = right->parentWidget();
+        QVERIFY(QMetaObject::invokeMethod(streamTile, "prepareForSleep", Q_ARG(bool, true)));
+        QTRY_VERIFY(!right->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(streamTile, "prepareForSleep", Q_ARG(bool, false)));
+        QTRY_VERIFY_WITH_TIMEOUT(right->isVisible(), 15000);
+        QTest::mouseClick(right, Qt::LeftButton);
+        sendKey(37, true);
+        QTRY_COMPARE(probe.presses.load(), presses + 5);
         server.kill();
         server.waitForFinished();
         QTRY_VERIFY_WITH_TIMEOUT(!right->isVisible(), 20000);

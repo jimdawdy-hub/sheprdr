@@ -16,6 +16,7 @@ void Session::answer(QByteArray value) {
 }
 
 QByteArray Session::ask(QString message, QString action, bool password) {
+    if (automatic) throw QString("Manual approval or sign-in required. Click Reconnect.");
     emit prompt(message, action, password);
     QMutexLocker lock(&mutex);
     while (!stopping() && response.isNull()) changed.wait(&mutex);

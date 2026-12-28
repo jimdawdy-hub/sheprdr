@@ -96,7 +96,18 @@ void Session::rdp() {
                 }
                 if (state.protocol_error == FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS)
                     throw QString("This server requires a username in config.toml.");
-                throw QString("RDP disconnected. Check the server and sign-in details.");
+                switch (state.protocol_error) {
+                case FREERDP_ERROR_DNS_ERROR:
+                case FREERDP_ERROR_DNS_NAME_NOT_FOUND:
+                case FREERDP_ERROR_CONNECT_FAILED:
+                case FREERDP_ERROR_CONNECT_TRANSPORT_FAILED:
+                case FREERDP_ERROR_CONNECT_ACTIVATION_TIMEOUT:
+                case FREERDP_ERROR_CONNECT_TARGET_BOOTING:
+                    transient = true;
+                    throw QString("RDP network connection lost.");
+                default:
+                    throw QString("RDP disconnected. Check the server and sign-in details.");
+                }
             }
             if (state.phase == SHEPRDR_RDP_READY) {
                 if (!ready && entered) store.write(account, password, token);

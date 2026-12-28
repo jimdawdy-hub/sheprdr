@@ -6,6 +6,7 @@
 struct Profile {
     QString id, label, host, username;
     quint16 port = 0;
+    bool autoReconnect = true;
     QSize size;
     QByteArray pin;
     QString app;
