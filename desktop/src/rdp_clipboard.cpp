@@ -117,6 +117,15 @@ public:
         timer.start(30);
     }
 
+    ~RdpClipboard() override {
+        // Switching to View Only can leave the transport connected. Revoke
+        // old offers as well as stopping the local paste and clipboard poll.
+        session.withRdp([](auto handle) {
+            sheprdr_rdp_cancel_paste(handle);
+            sheprdr_rdp_set_clipboard_active(handle, false);
+        });
+    }
+
     void focus(bool active) override {
         if (selected == active) return;
         selected = active;

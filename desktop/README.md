@@ -248,6 +248,20 @@ keyring. Look for the Sheprdr item whose account is `rdp/guest.example/3389`
 or `sunshine/studio.example/47989`. Update any RDP fingerprint in the
 workspace too. The next connection requires approval or pairing again.
 
+### Watch a desktop
+
+Choose **⋯** in the tile header or right-click its title. **View Only**
+releases held keys and buttons and disables input and clipboard sharing
+for that desktop until you turn it off. **Copy Screenshot** copies a
+full-resolution PNG without the controls. The screenshot stays local
+unless explicitly sent.
+
+**Watchdog** can alert once on a screen change or after 30 seconds of
+inactivity. The footer shows activity and lets you return to the alert.
+Desktop notifications depend on system tray support. RDP tracks new
+frames, while Sunshine samples the picture once a second. A blinking
+cursor can count as activity and small or brief changes can be missed.
+
 ## Copy and paste
 
 Click the guest picture. Press **Ctrl+Alt+V** to paste the local clipboard.
