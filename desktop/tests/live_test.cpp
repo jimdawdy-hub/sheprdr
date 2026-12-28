@@ -503,6 +503,17 @@ private slots:
         QTRY_COMPARE(peer.releases.load(), 3);
         QCOMPARE(peer.presses.load(), 4);
         QCOMPARE(peer.lastKey.load(), 0x30);
+        auto doctor = right->parentWidget()->findChild<QPushButton *>("doctor");
+        QTRY_VERIFY(doctor && doctor->isVisible());
+        doctor->click();
+        auto report = window.findChild<QLabel *>("doctorReport");
+        QVERIFY(report);
+        QTRY_VERIFY_WITH_TIMEOUT(report->text().contains("desktop service."), 5000);
+        auto retry = window.findChild<QPushButton *>("retryDesktop");
+        QVERIFY(retry);
+        retry->click();
+        QTRY_COMPARE(connect.last()->text(), "Reconnect");
+        QVERIFY(left->isVisible());
     }
 
     void measure() {

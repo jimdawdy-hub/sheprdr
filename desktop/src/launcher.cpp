@@ -106,6 +106,8 @@ void Launcher::reload() {
         view->setProperty("numberShortcuts", document.numbers);
         setCentralWidget(view);
     }
+    for (auto tile : centralWidget()->findChildren<Tile *>())
+        connect(tile, &Tile::editProfile, this, &Launcher::editProfile);
 }
 
 void Launcher::save(const QByteArray &source) {
@@ -122,8 +124,11 @@ void Launcher::save(const QByteArray &source) {
     reload();
 }
 
-void Launcher::showSetup() {
+void Launcher::showSetup() { editProfile({}); }
+
+void Launcher::editProfile(const QString &id) {
     auto setup = new Setup(document, [this](const QByteArray &bytes) { save(bytes); }, this);
+    if (!id.isEmpty()) setup->refresh(id);
     setup->setAttribute(Qt::WA_DeleteOnClose);
     // On Wayland a dialog mapped before its parent can end up behind it.
     if (isVisible()) setup->open();

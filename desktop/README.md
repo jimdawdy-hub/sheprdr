@@ -111,6 +111,13 @@ writes it only when you save.
    the order. **Remove** hides a profile and **Add Back** restores it.
    Choose **Add** to create a new profile or change protocols.
 
+After a failed connection, choose **Connection Doctor** on the tile.
+It repeats the service check for that desktop and shows the original
+error. **Retry** starts a new connection. **Edit Profile** opens the
+matching Setup entry. Verify a changed fingerprint independently.
+Linux checks the configured desktop service only. It skips the Mac's
+separate ping, SSH and Tailscale diagnostics.
+
 **Settings** saves shortcuts, clipboard mode, text size limit and optional
 Cotal details. The clipboard, layout shortcuts and live roster require their
 respective features in the installed build. Saving a change reloads the

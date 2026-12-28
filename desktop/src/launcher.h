@@ -8,6 +8,7 @@ public:
     Launcher(const QString &path, CredentialStore &store);
 private:
     void showSetup();
+    void editProfile(const QString &id);
     void showPreferences();
     void refreshWorkspaces();
     void openWorkspace(const QString &name);

@@ -27,6 +27,7 @@ public:
 signals:
     void stateChanged();
     void routingChanged(bool selected, bool shortcuts);
+    void editProfile(const QString &id);
 private:
     friend class Screen;
     void paste(bool terminal);
@@ -63,4 +64,6 @@ private:
     QPushButton *accept;
     QPushButton *newPassword;
     QWidget *notice;
+    QPushButton *doctor;
+    void diagnose();
 };

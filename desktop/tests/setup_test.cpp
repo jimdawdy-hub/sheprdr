@@ -414,6 +414,60 @@ private slots:
         QCOMPARE(peer.frames.load(), 0);
     }
 
+    void doctorQuit() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        auto address = server.serverAddress().toString();
+        MemoryStore store;
+        Profile p;
+        p.host = address;
+        p.port = server.serverPort();
+        Tile tile(p, store);
+        tile.show();
+        tile.findChild<QPushButton *>("doctor")->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto connection = server.nextPendingConnection();
+        QTRY_VERIFY(connection->bytesAvailable() > 0);
+        QElapsedTimer clock;
+        clock.start();
+        QVERIFY(QMetaObject::invokeMethod(qApp, "aboutToQuit"));
+        QVERIFY(clock.elapsed() < 1500);
+        QTRY_COMPARE_WITH_TIMEOUT(connection->state(), QAbstractSocket::UnconnectedState, 500);
+    }
+
+    void connectionDoctor() {
+        QTemporaryDir home;
+        MemoryStore store;
+        RdpPeer peer;
+        QFile file(home.filePath("config.toml"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        auto address = QHostAddress(QHostAddress::LocalHost).toString().toUtf8();
+        file.write("[[tiles]]\nid='desk'\nlabel='Desk'\nkind='rdp'\nhost='" + address +
+                   "'\nport=" + QByteArray::number(peer.serverPort()) +
+                   "\nwidth=800\nheight=600\ncertificate_sha256='" + QByteArray(64, '1') + "'\n");
+        file.close();
+        auto before = bytes(file.fileName());
+        Launcher window(file.fileName(), store);
+        window.show();
+        auto button = window.findChild<QPushButton *>("connection");
+        QVERIFY(button);
+        button->click();
+        QTRY_COMPARE(button->text(), "Reconnect");
+        auto doctor = window.findChild<QPushButton *>("doctor");
+        QVERIFY(doctor && doctor->isVisible());
+        doctor->click();
+        auto report = window.findChild<QLabel *>("doctorReport");
+        QVERIFY(report);
+        QTRY_VERIFY(report->text().contains("RDP responded"));
+        QVERIFY(report->text().contains("certificate changed"));
+        QCOMPARE(peer.frames.load(), 0);
+        QVERIFY(store.values.isEmpty());
+        click(window, "editProfile");
+        QTRY_VERIFY(window.findChild<QDialog *>("setup"));
+        QCOMPARE(window.findChild<QLineEdit *>("host")->text().toUtf8(), address);
+        QCOMPARE(bytes(file.fileName()), before);
+    }
+
     void fallbackShortcut_data() {
         QTest::addColumn<QByteArray>("binding");
         QTest::newRow("reserved") << QByteArray("mac_hotkey='ctrl+opt+v'");
