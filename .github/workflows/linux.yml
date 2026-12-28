@@ -40,6 +40,7 @@ jobs:
           runuser -u builder -- env -i HOME=/home/builder USER=builder PATH=/usr/bin LANG=C.UTF-8 \
             bash -euc '
               python3 desktop/tests/test_linux_workflow.py
+              make test-native-media
               desktop/arch/build.sh
             '
       # A multi-path upload succeeds when just one pattern matches.

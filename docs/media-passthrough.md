@@ -51,10 +51,22 @@ device or send preview samples to a guest.
 
 ## Architecture
 
-Use a small C interface in a proposed `bridges/media-bridge/` for ownership,
-authorization, format negotiation, bounded queues and shutdown. Keep UI and
+Use the [shared C controller](../bridges/media-bridge/include/sheprdr_media.h)
+for ownership, authorization, bounded queues and shutdown. Keep UI and
 platform objects behind adapters. Swift, Qt and a future Windows frontend must
 be able to call the same interface without depending on one another.
+
+Run `make test-native-media` without Apple frameworks or a remote desktop.
+The controller permits one microphone route and one camera route per workspace.
+A local request reserves a route until denial or Stop. To move a device, the
+UI must confirm the move, revoke the old grant, and release the old source
+before it requests the new one. A guest open and permission together issue a
+capture ID. Save it with the source. Never fetch a fresh ID for an old callback.
+
+The provider negotiates a format and submits complete packets. The controller
+retains only the latest packet for each route and drops input on contention.
+It expires audio at 100 ms and video at 250 ms. These limits bound queue age.
+Measure end-to-end latency separately.
 
 | Client | Capture | Echo control to evaluate | Hardware H.264 candidate | Local preferences |
 | --- | --- | --- | --- | --- |
@@ -187,6 +199,23 @@ independently so camera work cannot hold up a working microphone.
 If a check fails, document the limitation and resolve the affected design before
 promising that capability. In particular, distinguish live device removal from
 stopping delivery while a guest still lists the device.
+
+## Code review gates
+
+Record the revision, test evidence, and verdict for each gate. Claude reviews
+all four. Invite Footnote when available. His findings are advisory and never
+hold up a gate. Fix confirmed blockers with a regression test. Keep hardware
+results separate from synthetic tests.
+
+| Gate | Review point | Evidence |
+| --- | --- | --- |
+| 1 | Shared controller, before adding providers | Two desktops, independent owners, denied and late permission, Stop All, queued samples, and replacement connections. |
+| 2 | Microphone path | Custom AUDIN registration, negotiated audio, and stop and resume on an open channel. Verify ordinary speaker playback still works. |
+| 3 | Camera path | Selected camera only, guest open and close, bounded frames, and immediate local stop. Record what the guest still lists. |
+| 4 | Final pull requests | Claude and Spark each review the final changes together, including build results, limitations, and remaining hardware checks. Jim initiates Spark's review. |
+
+Gates 2 and 3 can proceed independently after gate 1. A provider needs its
+own Phase 0 hardware evidence before production controls can ship.
 
 ## Delivery and acceptance
 

@@ -68,6 +68,7 @@ class LinuxWorkflowTest(unittest.TestCase):
         self.assertEqual(args[:6], ["runuser", "-u", "builder", "--", "env", "-i"])
         self.assertIn("HOME=/home/builder", args)
         self.assertEqual(args[-2], "-euc")
+        self.assertIn("make test-native-media", args[-1])
         self.assertEqual(args[-1].strip().splitlines()[-1].strip(), "desktop/arch/build.sh")
         subprocess.run(["bash", "-n"], input=args[-1], text=True, check=True)
 
