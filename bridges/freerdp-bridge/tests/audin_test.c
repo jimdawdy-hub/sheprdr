@@ -1,40 +1,38 @@
 #include "media_peer.h"
-#include "../rdp_audin.h"
+#include "../rdp_session.c"
 
 typedef struct {
-    rdpContext base;
-    SheprdrMediaSession *session;
-    RDPAudin mic;
-} InputContext;
-
-static UINT VCAPITYPE microphone_entry(PFREERDP_AUDIN_DEVICE_ENTRY_POINTS entry) {
-    InputContext *context = (InputContext *)entry->rdpcontext;
-    return rdp_audin_register(entry, &context->mic, context->session);
-}
-
-static PVIRTUALCHANNELENTRY load_addin(LPCSTR name, LPCSTR subsystem, LPCSTR type, DWORD flags) {
-    if (subsystem && !strcmp(name, AUDIN_CHANNEL_NAME)) {
-        assert(!strcmp(subsystem, "sheprdr"));
-        return WINPR_FUNC_PTR_CAST(&microphone_entry, PVIRTUALCHANNELENTRY);
-    }
-    return freerdp_channels_load_static_addin_entry(name, subsystem, type, flags);
-}
-
-typedef struct {
-    InputContext context;
+    SheprdrRDPSession owner;
     Peer peer;
     PeerListener input;
     PeerChannel channel;
 } Guest;
 
 static void connect_guest(Guest *guest, SheprdrMedia *media, const char *tile) {
-    static char *args[] = {AUDIN_CHANNEL_NAME, "sys:sheprdr", "format:1"};
-    guest->context.session = sheprdr_media_connect(media, tile, 1);
-    assert(guest->context.session);
-    guest->peer.context = &guest->context.base;
+    SheprdrRDPSession *owner = &guest->owner;
+    owner->microphone = sheprdr_media_connect(media, tile, 1);
+    owner->instance = freerdp_new();
+    owner->wake = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(owner->microphone && owner->instance && owner->wake);
+    owner->instance->ContextSize = sizeof(SessionContext);
+    assert(freerdp_context_new(owner->instance));
+    guest->peer.context = owner->instance->context;
+    ((SessionContext *)guest->peer.context)->owner = owner;
+    atomic_init(&owner->phase, SHEPRDR_RDP_READY);
+    atomic_init(&owner->stopping, false);
+    const SheprdrRDPOptions options = {.host = "localhost", .port = 3389, .width = 800,
+        .height = 600, .microphone = owner->microphone};
+    assert(configure(owner->instance, &options));
+    rdpSettings *settings = guest->peer.context->settings;
+    assert(freerdp_client_load_addins(guest->peer.context->channels, settings));
+    assert(freerdp_settings_get_bool(settings, FreeRDP_AudioCapture));
+    assert(freerdp_settings_get_bool(settings, FreeRDP_SynchronousDynamicChannels));
+    const ADDIN_ARGV *args = freerdp_dynamic_channel_collection_find(settings, AUDIN_CHANNEL_NAME);
+    assert(args && args->argc == 3 && !strcmp(args->argv[1], "sys:sheprdr") &&
+           !strcmp(args->argv[2], "format:1"));
     PDVC_PLUGIN_ENTRY load = WINPR_FUNC_PTR_CAST(freerdp_load_channel_addin_entry(
         AUDIN_CHANNEL_NAME, NULL, NULL, FREERDP_ADDIN_CHANNEL_DYNAMIC), PDVC_PLUGIN_ENTRY);
-    peer_load(&guest->peer, load, ARRAYSIZE(args), args);
+    peer_load(&guest->peer, load, args->argc, args->argv);
     guest->input.manager.CreateListener = peer_listen;
     guest->input.expected_name = AUDIN_DVC_CHANNEL_NAME;
     IWTSPlugin *plugin = guest->peer.plugin;
@@ -57,16 +55,19 @@ static void open_mono(Guest *guest) {
     BYTE open[] = {3, 4,0,0,0, 0,0,0,0};
     assert(peer_send(channel, open, sizeof(open)) == CHANNEL_RC_OK);
     assert(channel->size == 5 && !memcmp(channel->data, (BYTE[]){4,0,0,0,0}, 5));
-    assert(guest->context.mic.format.nSamplesPerSec == 48000 && guest->context.mic.frames == 4);
-    assert(sheprdr_media_status(guest->context.session, SHEPRDR_MICROPHONE).state == SHEPRDR_MEDIA_OFF);
+    assert(guest->owner.mic.format.nSamplesPerSec == 48000 && guest->owner.mic.frames == 4);
+    assert(sheprdr_media_status(guest->owner.microphone, SHEPRDR_MICROPHONE).state == SHEPRDR_MEDIA_OFF);
 }
 
 static void disconnect_guest(Guest *guest) {
     peer_close(&guest->channel);
-    assert(rdp_audin_service(&guest->context.mic, 100) == INFINITE);
+    assert(rdp_audin_service(&guest->owner.mic, 100) == INFINITE);
     IWTSPlugin *plugin = guest->peer.plugin;
     assert(plugin->Terminated(plugin) == CHANNEL_RC_OK);
-    sheprdr_media_session_destroy(guest->context.session);
+    freerdp_context_free(guest->owner.instance);
+    freerdp_free(guest->owner.instance);
+    CloseHandle(guest->owner.wake);
+    sheprdr_media_session_destroy(guest->owner.microphone);
 }
 
 static const BYTE silence[8] = {0};
@@ -75,7 +76,7 @@ static const BYTE samples[8] = {1,2,3,4,5,6,7,8};
 static void expect_audio(Guest *guest, uint64_t now, const BYTE *expected) {
     PeerChannel *channel = &guest->channel;
     unsigned before = channel->writes;
-    assert(rdp_audin_service(&guest->context.mic, now) > 0);
+    assert(rdp_audin_service(&guest->owner.mic, now) > 0);
     if (!expected) {
         assert(channel->writes == before);
         return;
@@ -94,7 +95,7 @@ static void stereo_only(SheprdrMedia *media, const char *tile, uint16_t frames) 
     assert(channel->size == sizeof(formats) && !memcmp(channel->data, formats, sizeof(formats)));
     BYTE open[] = {3, (BYTE)frames, (BYTE)(frames >> 8),0,0, 0,0,0,0};
     assert(peer_send(channel, open, sizeof(open)) == CHANNEL_RC_OK);
-    RDPAudin *mic = &guest.context.mic;
+    RDPAudin *mic = &guest.owner.mic;
     assert(mic->format.nSamplesPerSec == 44100 && mic->format.nChannels == 1 && mic->frames == frames);
     assert(mic->format.nAvgBytesPerSec == 88200);
     unsigned initial = channel->writes;
@@ -103,7 +104,7 @@ static void stereo_only(SheprdrMedia *media, const char *tile, uint16_t frames) 
     assert(channel->writes == initial + 2);
     assert(rdp_audin_service(mic, 51) == interval - 1);
     assert(channel->writes == initial + 2);
-    SheprdrMediaSession *session = guest.context.session;
+    SheprdrMediaSession *session = guest.owner.microphone;
     uint64_t grant = sheprdr_media_request(session, SHEPRDR_MICROPHONE, 1);
     assert(sheprdr_media_permission(session, SHEPRDR_MICROPHONE, grant, true));
     SheprdrMediaStatus source = sheprdr_media_status(session, SHEPRDR_MICROPHONE);
@@ -134,8 +135,8 @@ static void send_on_arrival(SheprdrMedia *media) {
     Guest guest = {0};
     connect_guest(&guest, media, "live");
     open_mono(&guest);
-    RDPAudin *mic = &guest.context.mic;
-    SheprdrMediaSession *session = guest.context.session;
+    RDPAudin *mic = &guest.owner.mic;
+    SheprdrMediaSession *session = guest.owner.microphone;
     uint64_t grant = sheprdr_media_request(session, SHEPRDR_MICROPHONE, 1);
     assert(sheprdr_media_permission(session, SHEPRDR_MICROPHONE, grant, true));
     SheprdrMediaStatus status = sheprdr_media_status(session, SHEPRDR_MICROPHONE);
@@ -143,7 +144,13 @@ static void send_on_arrival(SheprdrMedia *media) {
     unsigned before = guest.channel.writes;
     assert(rdp_audin_service(mic, 10) > 0);
     assert(guest.channel.writes == before);
-    assert(sheprdr_media_submit(session, SHEPRDR_MICROPHONE, status.capture, samples, 8, 11));
+    int16_t input[4];
+    memcpy(input, samples, sizeof(input));
+    assert(WaitForSingleObject(guest.owner.wake, 0) == WAIT_TIMEOUT);
+    assert(!sheprdr_rdp_submit_microphone(&guest.owner, status.capture, input, SIZE_MAX, 11));
+    assert(sheprdr_rdp_submit_microphone(&guest.owner, status.capture, input, 4, 11));
+    assert(WaitForSingleObject(guest.owner.wake, 0) == WAIT_OBJECT_0);
+    ResetEvent(guest.owner.wake);
     assert(sheprdr_media_submit(session, SHEPRDR_MICROPHONE, status.capture, samples, 8, 12));
     assert(rdp_audin_service(mic, 13) > 0);
     assert(guest.channel.writes == before + 4 && !memcmp(guest.channel.data + 1, samples, 8));
@@ -161,7 +168,11 @@ static void send_on_arrival(SheprdrMedia *media) {
     status = sheprdr_media_status(session, SHEPRDR_MICROPHONE);
     assert(status.unavailable && status.state == SHEPRDR_MEDIA_OFF);
     assert(!sheprdr_media_request(session, SHEPRDR_MICROPHONE, 1));
+    assert(atomic_load(&guest.owner.phase) == SHEPRDR_RDP_READY);
     assert(sheprdr_media_request(session, SHEPRDR_CAMERA, 1));
+    sheprdr_rdp_begin_stop(&guest.owner);
+    assert(!sheprdr_media_status(session, SHEPRDR_CAMERA).grant);
+    assert(!sheprdr_rdp_submit_microphone(&guest.owner, status.capture, input, 4, 16));
     disconnect_guest(&guest);
 }
 
@@ -177,7 +188,7 @@ int main(void) {
     open_mono(&office);
     open_mono(&other);
     const SheprdrMediaKind mic = SHEPRDR_MICROPHONE;
-    SheprdrMediaSession *session = office.context.session;
+    SheprdrMediaSession *session = office.owner.microphone;
     assert(!sheprdr_media_status(session, mic).capture);
     expect_audio(&office, 80, silence);
     uint64_t grant = sheprdr_media_request(session, mic, 1);
@@ -221,9 +232,9 @@ int main(void) {
     assert(peer_send(&office.channel, oversized, sizeof(oversized)) != CHANNEL_RC_OK);
     assert(sheprdr_media_status(session, mic).state == SHEPRDR_MEDIA_OFF);
     assert(sheprdr_media_status(session, mic).unavailable);
-    assert(rdp_audin_service(&office.context.mic, 100) == INFINITE);
+    assert(rdp_audin_service(&office.owner.mic, 100) == INFINITE);
     disconnect_guest(&office);
-    session = other.context.session;
+    session = other.owner.microphone;
     grant = sheprdr_media_request(session, mic, 1);
     assert(sheprdr_media_permission(session, mic, grant, true));
     capture = sheprdr_media_status(session, mic).capture;
@@ -233,7 +244,7 @@ int main(void) {
     expect_audio(&other, 101, silence);
     BYTE reopen[] = {3, 4,0,0,0, 0,0,0,0};
     assert(peer_send(&other.channel, reopen, sizeof(reopen)) != CHANNEL_RC_OK);
-    assert(rdp_audin_service(&other.context.mic, 100) == INFINITE);
+    assert(rdp_audin_service(&other.owner.mic, 100) == INFINITE);
     disconnect_guest(&other);
     sheprdr_media_session_destroy(replacement);
     sheprdr_media_destroy(media);

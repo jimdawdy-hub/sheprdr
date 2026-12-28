@@ -1,4 +1,5 @@
 #include "sheprdr_rdp.h"
+#include "rdp_audin.h"
 #include "rdp_clipboard.h"
 
 #include <freerdp/addin.h>
@@ -62,6 +63,8 @@ struct SheprdrRDPSession {
     DisplayControl display; // Protected by input_lock, shared with the channel callbacks.
     RDPPasteboard clipboard;
     SheprdrRDPAudio audio;
+    SheprdrMediaSession *microphone;
+    RDPAudin mic;
     HANDLE wake, input_finished;
     size_t dequeue_index, input_count;
     InputEvent input[input_capacity];
@@ -161,7 +164,15 @@ static UINT VCAPITYPE audio_entry(PFREERDP_RDPSND_DEVICE_ENTRY_POINTS entry) {
     return CHANNEL_RC_OK;
 }
 
+static UINT VCAPITYPE microphone_entry(PFREERDP_AUDIN_DEVICE_ENTRY_POINTS entry) {
+    const SessionContext *context = (const SessionContext *)entry->rdpcontext;
+    if (!context || !context->owner) return CHANNEL_RC_BAD_CHANNEL_HANDLE;
+    return rdp_audin_register(entry, &context->owner->mic, context->owner->microphone);
+}
+
 static PVIRTUALCHANNELENTRY load_addin(LPCSTR name, LPCSTR subsystem, LPCSTR type, DWORD flags) {
+    if (subsystem && !strcmp(name, AUDIN_CHANNEL_NAME))
+        return !strcmp(subsystem, "sheprdr") ? WINPR_FUNC_PTR_CAST(&microphone_entry, PVIRTUALCHANNELENTRY) : NULL;
     if (subsystem && !strcmp(name, RDPSND_CHANNEL_NAME) && !strcmp(subsystem, "sheprdr"))
         return WINPR_FUNC_PTR_CAST(&audio_entry, PVIRTUALCHANNELENTRY);
     return freerdp_channels_load_static_addin_entry(name, subsystem, type, flags);
@@ -408,6 +419,7 @@ static bool configure_account(rdpSettings *settings, const char *account) {
 static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
     rdpSettings *settings = instance->context->settings;
     const char *const audio[] = {RDPSND_CHANNEL_NAME, "sys:sheprdr", "format:1"};
+    const char *const input[] = {AUDIN_CHANNEL_NAME, "sys:sheprdr", "format:1"};
     return freerdp_settings_set_string(settings, FreeRDP_ServerHostname, options->host) &&
         freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, options->port) &&
         freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, options->width) &&
@@ -423,7 +435,12 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
         // Password logins need an explicit fingerprint even for a CA-issued certificate.
         freerdp_settings_set_bool(settings, FreeRDP_ExternalCertificateManagement,
                                   options->certificate_sha256 != NULL || options->password != NULL) &&
-        freerdp_settings_set_bool(settings, FreeRDP_AudioCapture, FALSE) &&
+        freerdp_settings_set_bool(settings, FreeRDP_AudioCapture, options->microphone != NULL) &&
+        // AUDIN's receiver is borrowed until Close. Keep Open, Close, format
+        // changes and sends on the same transport worker in this FreeRDP pin.
+        (!options->microphone ||
+         (freerdp_settings_set_bool(settings, FreeRDP_SynchronousDynamicChannels, TRUE) &&
+          freerdp_client_add_dynamic_channel(settings, ARRAYSIZE(input), input))) &&
         freerdp_settings_set_bool(settings, FreeRDP_RemoteConsoleAudio, FALSE) &&
         freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, options->audio.receive != NULL) &&
         (!options->audio.receive ||
@@ -546,7 +563,9 @@ static void run_connection(SheprdrRDPSession *session) {
         HANDLE handles[MAXIMUM_WAIT_OBJECTS] = { session->wake };
         const DWORD count = freerdp_get_event_handles(context, handles + 1, MAXIMUM_WAIT_OBJECTS - 1);
         if (count == 0) break;
-        const DWORD delay = service_resize(session, GetTickCount64());
+        DWORD delay = service_resize(session, GetTickCount64());
+        const DWORD audio_delay = rdp_audin_service(&session->mic, GetTickCount64());
+        if (audio_delay < delay) delay = audio_delay;
         const DWORD event_result = WaitForMultipleObjects(count + 1, handles, FALSE, delay);
         if (event_result == WAIT_TIMEOUT) continue;
         if (event_result == WAIT_FAILED || atomic_load(&session->stopping) ||
@@ -566,6 +585,7 @@ static void *transport_worker(void *value) {
         run_connection(session);
     }
     const SessionContext *context = (const SessionContext *)session->instance->context;
+    sheprdr_media_disconnect(session->microphone);
     atomic_store(&session->protocol_error, !connected && context->nla_needs_credentials
         ? FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS
         : freerdp_get_last_error(session->instance->context));
@@ -593,6 +613,7 @@ static SheprdrRDPSession *start_session(const SheprdrRDPOptions *options,
     session->generation = options->generation;
     session->dynamic_resolution = options->dynamic_resolution;
     session->audio = options->audio;
+    session->microphone = options->microphone;
     session->has_pin = options->certificate_sha256 != NULL;
     if ((session->has_pin && !parse_pin(options->certificate_sha256, session->pin)) ||
         pthread_mutex_init(&session->input_lock, NULL) != 0) {
@@ -640,9 +661,21 @@ SheprdrRDPSession *sheprdr_rdp_start_tile(const SheprdrRDPOptions *options) {
     return start_session(options, configure_tile);
 }
 
+uint64_t sheprdr_rdp_clock_ms(void) { return GetTickCount64(); }
+
+bool sheprdr_rdp_submit_microphone(SheprdrRDPSession *session, uint64_t capture,
+                                   const int16_t *samples, size_t count, uint64_t recorded_ms) {
+    if (!session || count > SHEPRDR_MEDIA_MAX_AUDIO_BYTES / sizeof(*samples) ||
+        atomic_load(&session->phase) != SHEPRDR_RDP_READY || atomic_load(&session->stopping) ||
+        !sheprdr_media_submit(session->microphone, SHEPRDR_MICROPHONE, capture, samples,
+                              count * sizeof(*samples), recorded_ms)) return false;
+    return SetEvent(session->wake);
+}
+
 void sheprdr_rdp_begin_stop(SheprdrRDPSession *session) {
     if (!session) return;
     atomic_store(&session->stopping, true);
+    sheprdr_media_disconnect(session->microphone);
     SetEvent(session->wake);
 }
 
