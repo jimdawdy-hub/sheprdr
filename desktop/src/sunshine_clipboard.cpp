@@ -104,6 +104,13 @@ private:
     }
 
     void sample(qint64 id, bool manual) {
+        // The Go host reads its baseline before reporting the new focus
+        // lease. Keep that baseline at the selection from focus time. A
+        // copy made during the handshake belongs to the first armed poll.
+        if (!manual && connected && profile.clipboardMode == "focused" && selected && !armed) {
+            write({{"kind", "sample"}, {"id", id}, {"revision", sampled}, {"text", QString{}}});
+            return;
+        }
         auto before = revision;
         QString text;
         if ((manual && push && !push->cancelled && push->revision == before) ||

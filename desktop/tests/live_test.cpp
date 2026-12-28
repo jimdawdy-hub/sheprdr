@@ -309,8 +309,15 @@ private slots:
                 if (!observer.waitForFinished(2000)) return {};
                 return observer.readAllStandardOutput();
             };
+            // Start a new focus lease with the guest deliberately delayed.
+            QTest::mouseClick(left, Qt::LeftButton);
+            QTest::qWait(200);
+            QVERIFY(owner.processId() > 0 && ::kill(owner.processId(), SIGSTOP) == 0);
+            QTest::mouseClick(right, Qt::LeftButton);
             auto token = QUuid::createUuid().toString();
             board->setText(token);
+            QTest::qWait(200);
+            QVERIFY(owner.processId() > 0 && ::kill(owner.processId(), SIGCONT) == 0);
             QTRY_VERIFY(remote() == hash(token));
             QCOMPARE(peer.offers.load(), 0);
             auto data = new QMimeData;
