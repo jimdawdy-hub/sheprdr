@@ -26,6 +26,8 @@
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Sheprdr finds desktop services when you choose Scan and connects to the guests you select.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Sheprdr uses your microphone when you share it with a selected remote desktop or start a local microphone test.</string>
     <key>SheprdrDefaultNative</key>
     <true/>
 </dict>
