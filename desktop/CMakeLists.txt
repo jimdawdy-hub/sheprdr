@@ -45,7 +45,7 @@ target_compile_options(video PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(video PUBLIC Qt6::Gui PRIVATE PkgConfig::AV)
 add_library(tiles STATIC src/profile.cpp src/linux/keys.cpp src/session.cpp src/rdp.cpp src/tile.cpp src/workspace.cpp
     src/clipboard.cpp src/rdp_clipboard.cpp src/sunshine_clipboard.cpp
-    src/sunshine.cpp src/sunshine_http.cpp src/stream.cpp
+    src/sunshine.cpp src/sunshine_http.cpp src/stream.cpp src/host.cpp
     src/linux/shortcuts.cpp shortcuts-inhibit.c shortcuts-inhibit.h)
 target_include_directories(tiles PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/deps" "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_options(tiles PRIVATE -Wall -Wextra -Wpedantic)
@@ -77,6 +77,7 @@ if(BUILD_TESTING)
         add_test(NAME ${name} COMMAND ${name})
         set_tests_properties(${name} PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endfunction()
+    desktop_test(host_test)
     desktop_test(profile_test)
     desktop_test(keyring_test)
     target_sources(keyring_test PRIVATE src/linux/credentials.cpp)

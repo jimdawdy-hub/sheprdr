@@ -13,6 +13,8 @@ struct Profile {
     QString clipboardMode = "focused";
     int maxBytes = 1 << 20;
     QString sshTarget, clipboardSession, sessionType;
+    QString uploadDirectory = "~/Downloads", wakeMac;
+    bool telemetry = false;
 };
 
 QList<Profile> profiles(const QByteArray &toml);

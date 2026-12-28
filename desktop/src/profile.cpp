@@ -1,4 +1,5 @@
 #include "profile.h"
+#include "host.h"
 #include <QHostAddress>
 #include <QRegularExpression>
 #include <QSet>
@@ -66,6 +67,20 @@ QList<Profile> profiles(const QByteArray &text) {
             p.sshTarget = field(tile, "ssh_target", true);
             p.clipboardSession = field(tile, "clipboard_session", true);
             p.sessionType = field(tile, "session_type", true);
+            if (tile.contains("telemetry") && !tile["telemetry"].is_boolean())
+                throw QString("Expected boolean telemetry.");
+            p.telemetry = tile["telemetry"].value_or(false);
+            if (p.telemetry && p.sshTarget.isEmpty()) throw QString("Host usage requires an SSH target.");
+            if (tile.contains("upload_directory")) {
+                p.uploadDirectory = field(tile, "upload_directory");
+                static const QRegularExpression path(R"(^~?/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+/?\z)");
+                auto parts = p.uploadDirectory.split('/');
+                if (p.uploadDirectory.size() >= 4096 || !path.match(p.uploadDirectory).hasMatch() ||
+                    parts.contains(".") || parts.contains("..")) throw QString("Invalid upload directory.");
+            }
+            p.wakeMac = field(tile, "wake_mac", true);
+            if (!p.wakeMac.isEmpty() && HostTools::wakePacket(p.wakeMac).isEmpty())
+                throw QString("Invalid Wake-on-LAN address.");
             if (p.sessionType.isEmpty()) p.sessionType = kind == "rdp" ? "x11" : "wayland";
             static const QRegularExpression target(
                 R"(^([A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.-]*\z)");

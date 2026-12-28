@@ -1,6 +1,7 @@
 #include "tile.h"
 #include "clipboard.h"
 #include "session.h"
+#include "host.h"
 #include "shortcuts.h"
 #include <QBoxLayout>
 #include <QKeyEvent>
@@ -225,6 +226,8 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     layout->addWidget(notice, 1);
     screen = new Screen(this, session);
     screen->hide();
+    if (!profile.sshTarget.isEmpty() || !profile.wakeMac.isEmpty())
+        header->addWidget(new HostTools(profile, this, screen));
     layout->addWidget(screen, 1);
 
     connect(action, &QPushButton::clicked, this, [this] { toggle(); });

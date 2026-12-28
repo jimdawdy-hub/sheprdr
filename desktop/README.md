@@ -91,6 +91,29 @@ The client uses libsecret to save passwords, approvals and
 Sunshine pairing keys in the system keyring. Leave secrets out of the
 workspace file. Tests use an in-memory store and disposable loopback peers.
 
+### Host tools
+
+Set `ssh_target` to an OpenSSH alias or `user@host`. Verify the host key
+and set up noninteractive login first. These actions require OpenSSH.
+
+- Drag local files onto a connected desktop or choose **Host → Upload
+  Files**. Check the destination and count before confirming. SFTP
+  uses `upload_directory` (default `~/Downloads` below the session’s
+  starting folder). The directory must exist. Use distinct filenames,
+  including case. Links and directories are rejected. A private snapshot
+  needs local space for the largest file. Renaming the completed upload
+  may replace a file. Failed transfers can leave a hidden partial file.
+- With `telemetry = true`, visible connected desktops check Linux CPU and
+  memory and optionally the first NVIDIA GPU every ten seconds. Hover
+  over Host for details.
+- **Restart Remote Desktop Service** asks before restarting Linux xrdp
+  with noninteractive sudo or the Sunshine user service. This may
+  disconnect other people. Windows and GNOME services are unsupported.
+- Set `wake_mac` to the adapter address for **Wake-on-LAN** on the local
+  network. Wake uses UDP port 9 and works without SSH.
+
+### Sunshine setup
+
 For a Moonlight tile, use `kind = "moonlight"`, `codec = "h264"` and the
 Sunshine app name, width, height and fps. Like the Mac app, Sheprdr uses
 Sunshine's default discovery port. The `port`, `username` and
