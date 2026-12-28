@@ -162,6 +162,24 @@ struct NativeWorkspaceShellTests {
         #expect(throws: GuestPasteError.unsupportedText) { try GuestPasteText("a\0b", limit: 1024) }
     }
 
+    @Test func hidingTheAppEndsLocalMicrophoneTestingEvenDuringPermission() async throws {
+        let input = TestMicrophone()
+        try await withWorkspace(prepare: { $0.microphone.input = input }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let delegate: NSApplicationDelegate = shell
+            let hidden = Notification(name: NSApplication.didHideNotification, object: NSApp)
+            shell.microphone.startTest(input.usb) { _ in }
+            delegate.applicationDidHide?(hidden)
+            input.requests[0](true)
+            try #require(!input.running && !shell.microphone.testing)
+            shell.microphone.startTest(input.usb) { _ in }
+            input.requests[1](true)
+            #expect(input.running)
+            delegate.applicationDidHide?(hidden)
+            #expect(!input.running && !shell.microphone.testing)
+        }
+    }
+
     @Test func microphoneSettingsRequireExplicitTestingAndStopOnTabChange() async throws {
         let input = TestMicrophone()
         try await withWorkspace(prepare: { $0.microphone.input = input }) { window in
