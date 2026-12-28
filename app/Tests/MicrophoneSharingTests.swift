@@ -273,6 +273,32 @@ struct MicrophoneSharingTests {
         #expect(sharing.routeForConnection("other", generation: 3) == nil)
     }
 
+    @Test func largeMacCallbacksWakeTheWindowsReceiverOncePerBurst() throws {
+        final class Bursts: @unchecked Sendable {
+            var sizes: [Int] = []
+            var times: [UInt64] = []
+        }
+        let bursts = Bursts()
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let route = try #require(sharing.connect("windows", generation: 1))
+        route.submit = { _, samples, time in
+            bursts.sizes.append(samples.count)
+            bursts.times.append(time)
+        }
+        #expect(sheprdr_media_guest_open_microphone(route.raw, 44100, 441) != 0)
+        sharing.share(route, label: "Windows", device: input.usb) { _ in true }
+        defer { sharing.stop() }
+        input.requests[0](true)
+        let deliver = try #require(input.starts.first?.2)
+        let chunk = [Int16](repeating: 1, count: 3763)
+        for time: UInt64 in [100, 185, 270] {
+            chunk.withUnsafeBufferPointer { deliver($0, time) }
+        }
+        #expect(bursts.sizes == [8 * 441, 9 * 441, 8 * 441])
+        #expect(bursts.times == [100, 100, 185])
+    }
+
     @Test func largeMacCallbacksKeepTheUnfinishedXrdpPacket() throws {
         let input = TestMicrophone()
         let sharing = MicrophoneSharing(input: input)

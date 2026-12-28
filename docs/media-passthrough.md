@@ -139,9 +139,11 @@ original channel settings until reconnect.
 The [Mac input](../app/Sheprdr/Tiles/MacMicrophone.swift) uses the selected
 input and the current Mac output for Apple's voice processing. A separate
 worker resamples mono audio to the guest rate. It carries an unfinished packet
-across callbacks so a large input buffer cannot displace that fragment in the
-transport queue. Each new capture gets a fresh converter, rate, packet size
-and capture ID. Stop invalidates the ID before shutting down the audio unit.
+across callbacks and submits the complete packets together. This keeps the
+receiver from waking in the middle of a burst and competing for the same lock.
+Each batch holds at most 100 ms and expires using its oldest input timestamp.
+Each new capture gets a fresh converter, rate, packet size and capture ID.
+Stop invalidates the ID before shutting down the audio unit.
 
 ### Test the Mac microphone
 

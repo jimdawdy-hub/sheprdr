@@ -27,28 +27,31 @@ protocol MicrophoneInput: AnyObject {
 // a large Mac callback can push the beginning of that packet out of the queue.
 private final class MicrophonePackets: @unchecked Sendable {
     private let frames: Int
-    private var packet: [Int16] = []
+    private let batchLimit: Int
+    private var pending: [Int16] = []
     private var firstTime: UInt64 = 0
 
-    init(frames: UInt32) {
+    init(rate: UInt32, frames: UInt32) {
         self.frames = Int(frames)
-        packet.reserveCapacity(self.frames)
+        batchLimit = Int(rate / 10 / frames) * Int(frames)
+        pending.reserveCapacity(batchLimit + self.frames)
     }
 
     func append(_ samples: UnsafeBufferPointer<Int16>, at time: UInt64,
                 send: (UnsafeBufferPointer<Int16>, UInt64) -> Void) {
-        if time < firstTime || time - firstTime >= 100 { packet.removeAll(keepingCapacity: true) }
-        var rest = samples[...]
-        while !rest.isEmpty {
-            if packet.isEmpty { firstTime = time }
-            let count = min(frames - packet.count, rest.count)
-            packet.append(contentsOf: rest.prefix(count))
-            rest = rest.dropFirst(count)
-            if packet.count == frames {
-                packet.withUnsafeBufferPointer { send($0, firstTime) }
-                packet.removeAll(keepingCapacity: true)
-            }
+        if time < firstTime || time - firstTime >= 100 { pending.removeAll(keepingCapacity: true) }
+        if pending.isEmpty { firstTime = time }
+        pending.append(contentsOf: samples)
+        let end = pending.count - pending.count % frames
+        guard end > 0 else { return }
+        // Wake once, after every complete packet in this callback is queued.
+        // Otherwise the consumer can hold the lock during the next submit.
+        let start = max(0, end - batchLimit)
+        pending.withUnsafeBufferPointer {
+            send(UnsafeBufferPointer(rebasing: $0[start..<end]), start == 0 ? firstTime : time)
         }
+        pending.removeFirst(end)
+        firstTime = time
     }
 }
 
@@ -293,7 +296,7 @@ final class MicrophoneSharing {
             capture = status.capture
             if capture != 0 {
                 let submit = share.route.submit
-                let packets = MicrophonePackets(frames: status.frames)
+                let packets = MicrophonePackets(rate: status.rate, frames: status.frames)
                 do {
                     try input.start(share.device, rate: status.rate) { [capture] samples, time in
                         packets.append(samples, at: time) { submit?(capture, $0, $1) }
