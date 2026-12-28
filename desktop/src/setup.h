@@ -14,6 +14,7 @@ class QSpinBox;
 class Setup final : public QDialog {
 public:
     Setup(const Document &doc, std::function<void(QByteArray)> save, QWidget *parent);
+    void refresh(const QString &selected);
 private:
     const Document &doc;
     const std::function<void(QByteArray)> save;
@@ -25,7 +26,6 @@ private:
     QSpinBox *port, *width, *height, *fps;
     QLabel *status;
     QString id;
-    void refresh(const QString &selected);
     void load(int index);
     void moveBy(int offset);
     void saveProfile();

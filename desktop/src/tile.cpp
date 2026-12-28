@@ -5,6 +5,9 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include "discovery.h"
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QPainter>
 #include <QPushButton>
 #include <QTimer>
@@ -201,6 +204,11 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     accept->setObjectName("accept");
     accept->hide();
     body->addWidget(accept, 0, Qt::AlignCenter);
+    doctor = new QPushButton("Connection Doctor");
+    doctor->setObjectName("doctor");
+    doctor->hide();
+    body->addWidget(doctor, 0, Qt::AlignCenter);
+    connect(doctor, &QPushButton::clicked, this, &Tile::diagnose);
     body->addStretch();
     layout->addWidget(notice, 1);
     screen = new Screen(this, session, profile.releaseKey);
@@ -242,6 +250,51 @@ Tile::~Tile() {
     }
 }
 
+void Tile::diagnose() {
+    auto dialog = new QDialog(this);
+    dialog->setWindowTitle("Connection Doctor");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    auto layout = new QVBoxLayout(dialog);
+    auto reason = profile.label + "  ·  " + profile.host + "  ·  " + QString::number(profile.port) +
+                  "\n" + message->text() + "\n\n";
+    auto report = new QLabel(reason + "Checking the desktop service…");
+    report->setObjectName("doctorReport");
+    report->setTextFormat(Qt::PlainText);
+    report->setWordWrap(true);
+    report->setMinimumWidth(360);
+    layout->addWidget(report);
+    auto buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto retry = buttons->addButton("Retry", QDialogButtonBox::AcceptRole);
+    auto edit = buttons->addButton("Edit Profile", QDialogButtonBox::ActionRole);
+    edit->setObjectName("editProfile");
+    retry->setObjectName("retryDesktop");
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(retry, &QPushButton::clicked, dialog, [this, dialog] {
+        dialog->accept();
+        if (!session) toggle();
+    });
+    connect(edit, &QPushButton::clicked, dialog, [this, dialog] {
+        dialog->accept();
+        emit editProfile(profile.id);
+    });
+
+    // The same limited service check as Setup, with no credentials or trust changes.
+    auto result = std::make_shared<QString>();
+    auto worker = QThread::create([p = profile, result] {
+        try {
+            *result = testDesktop(p.host, p.port, !p.app.isEmpty());
+            *result += "\nCheck the saved account or pairing. Verify any certificate change on the host.";
+        } catch (const QString &error) {
+            *result = error + "\nCheck the address and port in Setup, network access and the desktop service.";
+        }
+    });
+    connect(worker, &QThread::finished, dialog, [report, result, reason] { report->setText(reason + *result); });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    dialog->open();
+    worker->start();
+}
+
 void Tile::showStatus(QString text) {
     // Qt otherwise tabs to a neighbouring connection button when a focused
     // widget disappears. Never take focus from another active desktop.
@@ -263,6 +316,7 @@ void Tile::toggle(bool replacePassword) {
         return;
     }
     showStatus("Connecting…");
+    doctor->hide();
     action->setText("Disconnect");
     newPassword->hide();
     session = new Session(profile, store, replacePassword);
@@ -284,6 +338,7 @@ void Tile::toggle(bool replacePassword) {
         session = nullptr;
         state->setText(profile.app.isEmpty() ? "RDP" : "Sunshine");
         newPassword->setVisible(!profile.username.isEmpty());
+        doctor->setVisible(action->isEnabled() && message->text() != "Disconnected");
         action->setText("Reconnect");
         action->setEnabled(true);
     });

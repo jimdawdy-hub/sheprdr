@@ -32,6 +32,8 @@ void Launcher::reload() {
     } else {
         setCentralWidget(new Workspace(visible, store));
     }
+    for (auto tile : centralWidget()->findChildren<Tile *>())
+        connect(tile, &Tile::editProfile, this, &Launcher::editProfile);
 }
 
 void Launcher::save(const QByteArray &source) {
@@ -48,8 +50,11 @@ void Launcher::save(const QByteArray &source) {
     reload();
 }
 
-void Launcher::showSetup() {
+void Launcher::showSetup() { editProfile({}); }
+
+void Launcher::editProfile(const QString &id) {
     auto setup = new Setup(document, [this](const QByteArray &bytes) { save(bytes); }, this);
+    if (!id.isEmpty()) setup->refresh(id);
     setup->setAttribute(Qt::WA_DeleteOnClose);
     setup->open();
 }

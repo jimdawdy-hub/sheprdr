@@ -17,6 +17,7 @@ public:
     quint64 presentedFrames() const;
 signals:
     void routingChanged(bool selected, bool shortcuts);
+    void editProfile(const QString &id);
 private:
     void toggle(bool replacePassword = false);
     void showStatus(QString text);
@@ -31,4 +32,6 @@ private:
     QPushButton *accept;
     QPushButton *newPassword;
     QWidget *notice;
+    QPushButton *doctor;
+    void diagnose();
 };
