@@ -6,6 +6,7 @@
 class Session;
 class QLabel;
 class QLineEdit;
+class QToolButton;
 class QPushButton;
 class Screen;
 class Clipboard;
@@ -39,6 +40,7 @@ private:
     QLabel *message;
     QLabel *state;
     QLineEdit *secret;
+    QToolButton *listen;
     QPushButton *action;
     QPushButton *accept;
     QPushButton *newPassword;

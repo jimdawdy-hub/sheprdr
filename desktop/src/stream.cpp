@@ -63,7 +63,15 @@ void Session::sunshine() {
     auto session = launch(profile, stream);
     if (!session) throw QString("Cannot start the Moonlight helper.");
     QSet<int> held;
+    bool streamingAudio = false;
     while (!stopping()) {
+        if (const bool enabled = listening.load(); enabled != streamingAudio) {
+            SheprdrMoonlightAudio receive = [](void *context, const int16_t *samples, size_t count) {
+                static_cast<DesktopAudio *>(context)->append(samples, count, 48000, 2);
+            };
+            sheprdr_moonlight_set_audio(session.get(), enabled ? receive : nullptr, enabled ? &audio : nullptr);
+            streamingAudio = enabled;
+        }
         auto state = sheprdr_moonlight_status(session.get());
         if (state.phase == SHEPRDR_MOONLIGHT_FAILED || state.phase == SHEPRDR_MOONLIGHT_STOPPED)
             throw QString("Sunshine stream ended (%1).").arg(state.error_code);

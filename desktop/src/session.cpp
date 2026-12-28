@@ -3,7 +3,12 @@
 Session::Session(Profile p, CredentialStore &credentials, bool replace)
     : profile(std::move(p)), store(credentials), replacePassword(replace) {}
 
+void Session::setAudio(bool enabled) {
+    if (listening.exchange(enabled) != enabled) audio.setEnabled(enabled);
+}
+
 void Session::cancel() {
+    setAudio(false);
     stop.request_stop();
     QMutexLocker lock(&mutex);
     changed.wakeAll();

@@ -9,6 +9,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QTimer>
+#include <QToolButton>
 
 class Screen final : public QWidget {
 public:
@@ -186,6 +187,19 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     action->setObjectName("connection");
     header->addWidget(title, 1);
     header->addWidget(state);
+    listen = new QToolButton;
+    listen->setObjectName("listen");
+    listen->setCheckable(true);
+    listen->setEnabled(false);
+    listen->setText("Muted");
+    listen->setToolTip("Listen to this desktop");
+    listen->setFocusPolicy(Qt::NoFocus);
+    listen->setStyleSheet("QToolButton:checked { background: #50d9be; color: #102328; }");
+    header->addWidget(listen);
+    connect(listen, &QToolButton::toggled, this, [this](bool enabled) {
+        listen->setText(enabled ? "Sound" : "Muted");
+        listen->setToolTip(enabled ? "Mute this desktop" : "Listen to this desktop");
+    });
     newPassword = new QPushButton("New password");
     newPassword->setObjectName("newPassword");
     newPassword->setVisible(!profile.username.isEmpty());
@@ -246,8 +260,12 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     auto timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, [this] {
         if (!session || !action->isEnabled()) return;
+        bool audible = listen->isChecked() && !window()->isMinimized() &&
+                       screen->isVisible() && !screen->visibleRegion().isEmpty();
+        session->setAudio(audible);
         auto picture = session->takeFrame();
         if (picture.image.isNull()) return;
+        listen->setEnabled(true);
         state->setText((profile.app.isEmpty() ? "RDP · " : "Sunshine · ") + picture.decoder);
         if (screen->isHidden()) QTimer::singleShot(0, this, &Tile::stateChanged);
         screen->present(std::move(picture.image));
@@ -339,6 +357,9 @@ void Tile::toggle(bool replacePassword) {
         screen->hide();
         screen->present({});
         notice->show();
+        session->setAudio(false);
+        listen->setChecked(false);
+        listen->setEnabled(false);
         session->deleteLater();
         session = nullptr;
         emit stateChanged();

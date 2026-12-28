@@ -1,5 +1,7 @@
 #pragma once
 #include "credentials.h"
+#include "audio.h"
+#include <atomic>
 #include "input.h"
 #include "profile.h"
 #include <QImage>
@@ -19,6 +21,7 @@ class Session final : public QThread {
     Q_OBJECT
 public:
     Session(Profile profile, CredentialStore &store, bool replacePassword);
+    void setAudio(bool enabled);
     void cancel();
     void answer(QByteArray value);
     void send(Input event);
@@ -50,6 +53,8 @@ private:
     SheprdrRDPSession *rdpHandle = nullptr;
     QWaitCondition changed;
     QByteArray response;
+    DesktopAudio audio;
+    std::atomic_bool listening = false;
     Picture latest;
     QList<Input> inputs;
 };

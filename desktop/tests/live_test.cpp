@@ -14,6 +14,8 @@ extern "C" {
 #include <QLabel>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QToolButton>
+#include <sheprdr_rdp.h>
 #include <QTcpSocket>
 #include <QTest>
 #include <QDir>
@@ -21,6 +23,25 @@ extern "C" {
 #include <QTimer>
 #include <time.h>
 #include <csignal>
+
+static std::atomic_bool streamAudio, rdpAudio;
+extern "C" {
+void __real_sheprdr_moonlight_set_audio(SheprdrMoonlightSession *, SheprdrMoonlightAudio, void *);
+void __wrap_sheprdr_moonlight_set_audio(SheprdrMoonlightSession *s, SheprdrMoonlightAudio cb, void *ctx) {
+    streamAudio = cb != nullptr;
+    __real_sheprdr_moonlight_set_audio(s, cb, ctx);
+}
+SheprdrRDPSession *__real_sheprdr_rdp_start_tile(const SheprdrRDPOptions *);
+SheprdrRDPSession *__wrap_sheprdr_rdp_start_tile(const SheprdrRDPOptions *options) {
+    rdpAudio = options->audio.receive != nullptr;
+    return __real_sheprdr_rdp_start_tile(options);
+}
+SheprdrRDPSession *__real_sheprdr_rdp_start(const SheprdrRDPOptions *);
+SheprdrRDPSession *__wrap_sheprdr_rdp_start(const SheprdrRDPOptions *options) {
+    rdpAudio = options->audio.receive != nullptr;
+    return __real_sheprdr_rdp_start(options);
+}
+}
 
 static qint64 cpuTime(clockid_t clock) {
     timespec value{};
@@ -249,6 +270,9 @@ private slots:
         auto messages = window.findChildren<QLabel *>("message");
         QCOMPARE(screens.size(), 2);
         auto left = screens.first(), right = screens.last();
+        const auto speakers = window.findChildren<QToolButton *>("listen");
+        QCOMPARE(speakers.size(), 2);
+        for (auto button : speakers) QVERIFY(!button->isChecked() && !button->isEnabled());
         connect.last()->click();
         QRegularExpression pin(R"(PIN (\d{4}))");
         QTRY_VERIFY(pin.match(messages.last()->text()).hasMatch());
@@ -256,6 +280,8 @@ private slots:
         QTRY_VERIFY(accept.last()->isVisible());
         accept.last()->click();
         QTRY_VERIFY_WITH_TIMEOUT(right->isVisible(), 15000);
+        QTRY_VERIFY(speakers.last()->isEnabled());
+        QVERIFY(!streamAudio && !speakers.last()->isChecked());
         QTest::mouseClick(right, Qt::LeftButton);
         QVERIFY(right->hasFocus());
         connect.first()->click();
@@ -265,6 +291,19 @@ private slots:
         secret->setText(QUuid::createUuid().toString());
         accept.first()->click();
         QTRY_VERIFY(left->isVisible());
+        QVERIFY(rdpAudio.load());
+        speakers.last()->click();
+        QTRY_VERIFY(streamAudio.load());
+        auto tile = right->parentWidget();
+        tile->hide();
+        QTRY_VERIFY(!streamAudio.load());
+        tile->show();
+        QTRY_VERIFY(streamAudio.load());
+        QTest::mouseClick(right, Qt::LeftButton);
+        QTRY_VERIFY(speakers.first()->isEnabled());
+        QVERIFY(!speakers.first()->isChecked());
+        speakers.first()->click();
+        QVERIFY(speakers.first()->isChecked() && speakers.last()->isChecked());
         QVERIFY(right->hasFocus());
         const auto shortcuts = Qt::ControlModifier | Qt::AltModifier;
         QTest::keyClick(right, Qt::Key_H, shortcuts);
@@ -425,6 +464,7 @@ private slots:
         QCOMPARE(probe.modifiers.load(), 0);
         peer.drop = false;
         QTRY_COMPARE(connect.first()->text(), "Reconnect");
+        QVERIFY(!speakers.first()->isChecked() && !speakers.first()->isEnabled());
         connect.first()->click();
         QTRY_VERIFY(left->isVisible());
         connect.last()->click();
@@ -438,6 +478,7 @@ private slots:
         auto frame = peer.frames.load();
         QTRY_VERIFY(peer.frames.load() >= frame + 5);
         QTRY_VERIFY(connect.last()->isEnabled());
+        QVERIFY(!speakers.last()->isChecked() && !speakers.last()->isEnabled());
         connect.last()->click();
         QTRY_VERIFY_WITH_TIMEOUT(right->isVisible(), 15000);
         QTest::mouseClick(right, Qt::LeftButton);
