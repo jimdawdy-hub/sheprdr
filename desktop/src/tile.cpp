@@ -148,8 +148,10 @@ private:
     }
 
     void wheelEvent(QWheelEvent *event) override {
-        if (hasFocus() && locate(event->position().toPoint()))
+        if (hasFocus() && locate(event->position().toPoint())) {
             session->send({Input::Wheel, 0, false, false, last, event->angleDelta()});
+            event->accept();
+        } else event->ignore();
     }
 
     Tile *tile;
