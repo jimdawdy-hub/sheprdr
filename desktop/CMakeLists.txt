@@ -97,6 +97,7 @@ if(BUILD_TESTING)
     target_link_libraries(rdp_source PRIVATE tiles freerdp winpr)
     add_executable(wayland_test tests/wayland_test.cpp tests/rdp_peer.cpp)
     target_link_libraries(wayland_test PRIVATE tiles Qt6::Test freerdp winpr)
+    add_dependencies(wayland_test pattern)
     add_executable(live_test tests/live_test.cpp tests/rdp_peer.cpp)
     target_link_libraries(live_test PRIVATE tiles Qt6::Test sheprdr_moonlight freerdp winpr)
     target_link_options(live_test PRIVATE -Wl,--wrap=sheprdr_moonlight_text -Wl,--wrap=sheprdr_moonlight_key -Wl,--wrap=sheprdr_moonlight_pointer

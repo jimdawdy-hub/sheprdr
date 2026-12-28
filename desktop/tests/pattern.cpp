@@ -5,6 +5,8 @@
 #include <QCryptographicHash>
 #include <QUuid>
 #include <QTimer>
+#include <QSocketNotifier>
+#include <QMimeData>
 #include <QWidget>
 
 class Pattern : public QWidget {
@@ -19,6 +21,40 @@ public:
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    if (app.arguments().contains("--read-image")) {
+        if (!QFile::exists("/run/sheprdr-test") || app.platformName() != "wayland") return 1;
+        QWidget window;
+        QTimer::singleShot(2000, &app, [&] { app.exit(2); });
+        QObject::connect(&app, &QApplication::focusWindowChanged, &window, [&](QWindow *active) {
+            if (!active) return;
+            QTimer::singleShot(100, &window, [&] {
+                auto mime = app.clipboard()->mimeData();
+                if (!mime || !mime->hasFormat("image/png")) return app.exit(3);
+                auto image = QImage::fromData(mime->data("image/png"), "PNG");
+                app.exit(image.size() == QSize(3, 2) && image.pixelColor(0, 0) == Qt::green ? 0 : 4);
+            });
+        });
+        window.show();
+        return app.exec();
+    }
+    if (app.arguments().contains("--external-selection")) {
+        if (!QFile::exists("/run/sheprdr-test") || app.platformName() != "wayland") return 1;
+        QWidget window;
+        app.setQuitOnLastWindowClosed(false);
+        QObject::connect(&app, &QApplication::focusWindowChanged, &window, [&](QWindow *active) {
+            if (!active) return;
+            app.clipboard()->setText(QUuid::createUuid().toString());
+            puts("ready");
+            fflush(stdout);
+        });
+        QSocketNotifier done(0, QSocketNotifier::Read);
+        QObject::connect(&done, &QSocketNotifier::activated, &window, [&] {
+            done.setEnabled(false);
+            window.hide();
+        });
+        window.show();
+        return app.exec();
+    }
     if (app.arguments().contains("--clipboard")) {
         if (!QFile::exists("/run/sheprdr-test") || qgetenv("DISPLAY") != ":72") return 1;
         auto board = app.clipboard();

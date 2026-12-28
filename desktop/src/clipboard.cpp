@@ -8,14 +8,15 @@
 Clipboard::Clipboard(const Profile &p, Session &s, QPushButton &b)
     : profile(p), session(s), button(b) {}
 
-// Wayland may announce a selection again after the synchronous Qt change.
-// Each setText/setImage installs a new QMimeData object. Remember only its
-// identity, so copying the same value again still counts as a new selection.
+// Wayland may announce the same offer again when focus returns. A new
+// offer has its own MIME object, even for identical text. X11 can reuse
+// one object for unrelated external selections, so only track our own there.
 bool Clipboard::repeatedSelection() {
     auto board = QApplication::clipboard();
-    auto current = board->ownsClipboard() ? board->mimeData() : nullptr;
-    bool repeat = current && current == ownedSelection;
-    ownedSelection = current;
+    bool track = board->ownsClipboard() || QGuiApplication::platformName() == "wayland";
+    auto current = track ? board->mimeData() : nullptr;
+    bool repeat = current && current == lastSelection;
+    lastSelection = current;
     return repeat;
 }
 

@@ -29,5 +29,5 @@ protected:
     static bool allowed(const QMimeData *mime, bool explicitCopy);
     QString plain(const QMimeData *mime) const;
 private:
-    QPointer<const QMimeData> ownedSelection;
+    QPointer<const QMimeData> lastSelection;
 };
