@@ -38,6 +38,47 @@ final class TestMicrophone: MicrophoneInput {
 struct MicrophoneSharingTests {
     private let mic = SHEPRDR_MICROPHONE
 
+    @Test func editingAnActiveDeviceStopsWithoutMovingAnExistingGrant() throws {
+        let suite = "Sheprdr-mic-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input, defaults: defaults)
+        let route = try #require(sharing.connect("office", generation: 1))
+        sharing.startTest(input.builtIn) { _ in }
+        input.requests[0](true)
+        sharing.select(input.usb, for: nil)
+        #expect(!input.running && !sharing.testing)
+        sharing.share(route, label: "Office", device: input.usb) { _ in true }
+        input.requests[1](true)
+        sharing.select(input.builtIn, for: "other")
+        #expect(sharing.owner == "office")
+        sharing.select(input.builtIn, for: "office")
+        #expect(sharing.owner == nil && input.requests.count == 2)
+        #expect(sheprdr_media_status(route.raw, mic).grant == 0)
+    }
+
+    @Test func diagnosticsShowPermissionAndTheNegotiatedInputOnlyForItsDesktop() throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let route = try #require(sharing.connect("office", generation: 1))
+        let other = try #require(sharing.connect("laptop", generation: 1))
+        input.authorized = false
+        #expect(sharing.diagnostics(for: nil).contains("access not granted"))
+        input.authorized = true
+        sharing.share(route, label: "Office", device: input.usb) { _ in true }
+        input.requests[0](true)
+        #expect(sheprdr_media_guest_open_microphone(route.raw, 44100, 2048) != 0)
+        sharing.refresh()
+        let message = sharing.diagnostics(for: route)
+        #expect(message.contains("USB") && message.contains("44100 Hz") && message.contains("2048 frames"))
+        #expect(!sharing.diagnostics(for: other).contains("44100 Hz"))
+        #expect(!message.contains(input.usb.uid))
+        sharing.stop()
+        sheprdr_media_microphone_failed(route.raw)
+        #expect(sharing.diagnostics(for: route).contains("unavailable"))
+    }
+
     @Test func microphoneShortcutsStayLocalAndCanBeCleared() throws {
         let suite = "Sheprdr-mic-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

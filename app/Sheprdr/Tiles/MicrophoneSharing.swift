@@ -139,6 +139,9 @@ final class MicrophoneSharing {
     }
 
     func select(_ device: MicrophoneDevice?, for tile: String?) {
+        guard selectedUID(for: tile) != device?.uid else { return }
+        if tile == nil { stopTest() }
+        if let owner, tile == owner || (tile == nil && selectedUID(for: owner) == nil) { stop() }
         defaults.set(device?.uid, forKey: deviceKey(tile))
     }
 
@@ -146,6 +149,19 @@ final class MicrophoneSharing {
         let devices = input.devices
         guard let uid = selectedUID(for: tile) ?? selectedUID(for: nil) else { return devices.first }
         return devices.first { $0.uid == uid }
+    }
+
+    func diagnostics(for route: MicrophoneRoute?) -> String {
+        let permission = input.authorized ? "access allowed" : "access not granted"
+        let source = share?.route === route ? share?.device : device(for: route?.tile)
+        let summary = "Microphone · \(source?.name ?? "input unavailable") · \(permission)"
+        guard let route else { return summary + "\nAUDIN disabled on this connection" }
+        let status = sheprdr_media_status(route.raw, SHEPRDR_MICROPHONE)
+        if status.unavailable { return summary + "\nAUDIN unavailable" }
+        if status.capture != 0 {
+            return summary + "\nAUDIN · \(status.rate) Hz · \(status.frames) frames per packet"
+        }
+        return summary + (status.grant == 0 ? "\nSharing off" : "\nWaiting for access or a guest recording app")
     }
 
     func connect(_ tile: String, generation: UInt64) -> MicrophoneRoute? {
