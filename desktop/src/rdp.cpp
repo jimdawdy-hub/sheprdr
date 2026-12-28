@@ -2,6 +2,8 @@
 #include <sheprdr_rdp.h>
 #include <freerdp/input.h>
 #include <freerdp/error.h>
+#include <atomic>
+#include <mutex>
 
 namespace {
 void transmit(SheprdrRDPSession *rdp, const Input &event) {
@@ -66,6 +68,14 @@ void Session::rdp() {
         options.username = user.isEmpty() ? nullptr : user.constData();
         options.password = password.isEmpty() ? nullptr : password.constData();
         options.certificate_sha256 = pin.isEmpty() ? nullptr : pin.constData();
+        // FreeRDP 3.33.1 lazily fills its process-wide socket method tables
+        // during the first handshake. Only one worker may initialize them.
+        static std::atomic_bool initialized = false;
+        static std::timed_mutex firstConnection;
+        std::unique_lock gate(firstConnection, std::defer_lock);
+        while (!initialized && !gate.try_lock_for(std::chrono::milliseconds(25)))
+            if (stopping()) return;
+        if (stopping()) return;
         using Handle = std::unique_ptr<SheprdrRDPSession, decltype(&sheprdr_rdp_destroy)>;
         Handle handle(sheprdr_rdp_start_tile(&options), sheprdr_rdp_destroy);
         if (!handle) throw QString("Could not start FreeRDP.");
@@ -75,6 +85,7 @@ void Session::rdp() {
         while (!stopping()) {
             auto state = sheprdr_rdp_status(handle.get());
             if (state.phase == SHEPRDR_RDP_FAILED || state.phase == SHEPRDR_RDP_STOPPED) {
+                if (gate.owns_lock()) gate.unlock();
                 const auto failure = sheprdr_rdp_certificate_failure(handle.get());
                 if (failure.certificate_changed) throw QString("RDP certificate changed. Connection blocked.");
                 if (failure.certificate_outside_validity) throw QString("RDP certificate is outside its validity period.");
@@ -110,6 +121,10 @@ void Session::rdp() {
                 }
             }
             if (state.phase == SHEPRDR_RDP_READY) {
+                if (gate.owns_lock()) {
+                    initialized = true;
+                    gate.unlock();
+                }
                 if (!ready && entered) store.write(account, password, token);
                 ready = true;
                 if (auto frame = sheprdr_rdp_snapshot(handle.get(), revision)) {
