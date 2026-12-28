@@ -1,6 +1,7 @@
 #include "launcher.h"
 #include "setup.h"
 #include "preferences.h"
+#include "roster.h"
 #include "settings_io.h"
 #include <QDialogButtonBox>
 #include <QInputDialog>
@@ -94,6 +95,21 @@ void Launcher::updateWorkspace(const QString &name, const QVariant &members) {
 void Launcher::reload() {
     if (!document.shortcutWarning.isEmpty()) statusBar()->showMessage(document.shortcutWarning);
     else if (auto bar = findChild<QStatusBar *>()) bar->clearMessage();
+    delete roster;
+    roster = nullptr;
+    if (document.cotal.enabled) {
+        roster = new Roster(document);
+        connect(roster, &Roster::focusRequested, this, &Launcher::focusDesktop);
+        connect(roster, &Roster::assignmentRequested, this, [this](const QString &agent, const QString &id) {
+            try {
+                QVariant value = id.isEmpty() ? QVariant{} : QVariant(id);
+                document.save(patchSettings(document.source, "cotal.agent_tiles", {{agent, value}}));
+                roster->renderRows();
+                statusBar()->showMessage(id.isEmpty() ? "Assignment removed." : "Agent assigned.", 3000);
+            } catch (const QString &why) { statusBar()->showMessage(why); }
+        });
+        addDockWidget(Qt::LeftDockWidgetArea, roster);
+    }
     auto visible = document.visible();
     if (visible.isEmpty()) {
         auto empty = new QLabel("Use Setup to add or restore a desktop.");
@@ -108,6 +124,19 @@ void Launcher::reload() {
     }
     for (auto tile : centralWidget()->findChildren<Tile *>())
         connect(tile, &Tile::editProfile, this, &Launcher::editProfile);
+}
+
+void Launcher::focusDesktop(const QString &id) {
+    for (auto tile : centralWidget()->findChildren<Tile *>()) {
+        if (tile->profileId() != id || !tile->isVisible() || !tile->isEnabled()) continue;
+        auto screen = tile->findChild<QWidget *>("screen");
+        // An offline or view-only tile can be selected without connecting
+        // it or putting the keyboard on a session button.
+        if (screen && screen->isVisible() && screen->isEnabled()) screen->setFocus();
+        else tile->setFocus();
+        return;
+    }
+    statusBar()->showMessage("This desktop is outside the current view.", 3000);
 }
 
 void Launcher::save(const QByteArray &source) {

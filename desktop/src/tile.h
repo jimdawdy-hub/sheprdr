@@ -24,6 +24,7 @@ class Tile final : public QWidget {
     bool autoReconnect() const { return profile.autoReconnect; }
 public:
     Tile(Profile profile, CredentialStore &store);
+    const QString &profileId() const { return profile.id; }
     ~Tile() override;
     const Profile &configuration() const { return profile; }
     bool connecting() const { return session != nullptr; }

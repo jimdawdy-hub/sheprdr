@@ -3,6 +3,8 @@
 #include "workspace.h"
 #include <QMainWindow>
 
+class Roster;
+
 class Launcher final : public QMainWindow {
 public:
     Launcher(const QString &path, CredentialStore &store);
@@ -16,9 +18,11 @@ private:
     void deleteWorkspace(const QString &name);
     void updateWorkspace(const QString &name, const QVariant &members);
     void reload();
+    void focusDesktop(const QString &id);
     void save(const QByteArray &source);
     Document document;
     CredentialStore &store;
     QMenu *workspaces;
     QMenu *deletions;
+    Roster *roster = nullptr;
 };
