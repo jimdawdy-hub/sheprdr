@@ -28,6 +28,13 @@ for library in freerdp3 freerdp-client3 winpr3; do
     require "lib/sheprdr/lib/lib$library.so.3"
     env -u LD_LIBRARY_PATH -u LD_PRELOAD ldd "$app/sheprdr" | grep -F "lib$library.so.3 => $app/lib/" >/dev/null
 done
+# FreeRDP can pick up sndio from the build machine even when the app
+# plays audio through its own output. Check the actual ELF dependencies.
+if readelf -d "$app"/lib/*.so.* "$app/sheprdr" "$app/sheprdr-moonlight-helper" |
+        grep -F '[libsndio.so'; then
+    echo "Unexpected sndio dependency" >&2
+    exit 1
+fi
 if grep -rFal -- "$repo" "$prefix"; then echo "Package refers to the build tree" >&2; exit 1; fi
 if find "$root" -name config.toml -print -quit | grep -q .; then exit 1; fi
 echo "Arch package contents and private library resolution passed."

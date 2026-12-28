@@ -75,6 +75,9 @@ fi
 runtime_prefix="$build_dir/freerdp-prefix"
 if [[ $(uname -s) == Linux && ${SHEPRDR_ARCH_PACKAGE:-} == 1 ]]; then
     runtime_prefix=/usr/lib/sheprdr
+    # The bridge provides its own audio device. Avoid picking up a local
+    # sndio ABI that may be missing on the machine running the package.
+    freerdp_codec_flags+=(-DWITH_SNDIO=OFF)
 fi
 cmake -U '*OPENSSL*' -S "$source_dir/freerdp" -B "$build_dir/freerdp" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$runtime_prefix" \
