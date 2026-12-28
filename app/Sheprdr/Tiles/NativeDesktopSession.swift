@@ -42,6 +42,7 @@ enum NativeDesktopStatus: Equatable {
 protocol NativeDesktopSession: AnyObject {
     var target: DesktopInputTarget { get }
     var status: NativeDesktopStatus { get }
+    var microphone: MicrophoneRoute? { get }
     var frameRevision: UInt64 { get }
     var lastDamageTime: TimeInterval? { get }
     func requestResize(width: Int, height: Int)
@@ -69,6 +70,7 @@ extension NativeDesktopSession {
 }
 
 extension NativeDesktopSession {
+    var microphone: MicrophoneRoute? { nil }
     var frameRevision: UInt64 { 0 }
     var lastDamageTime: TimeInterval? { nil }
     func requestResize(width: Int, height: Int) {}

@@ -1,6 +1,17 @@
 #if canImport(CSheprdrRDP)
 import AppKit
 
+extension MicrophoneSharing.State {
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .waiting: return "Waiting for permission"
+        case .ready: return "Ready"
+        case .capturing: return "Capturing"
+        }
+    }
+}
+
 @MainActor
 final class NativeTileCard: NSView {
     private(set) var tile: WorkspaceConfig.Tile
@@ -14,6 +25,7 @@ final class NativeTileCard: NSView {
     let doctorButton = icon("stethoscope", "Connection Doctor")
     let sendClipboard = icon("doc.on.clipboard", "Send current Mac text")
     let speakerButton = icon("speaker.slash.fill", "Unmute desktop audio")
+    let microphoneButton = icon("mic.slash", "Microphone Off · Share Microphone")
     let removeButton = icon("xmark", "Remove")
     private let moreButton = icon("ellipsis", "More")
     var makeMenu: (() -> NSMenu)?
@@ -73,10 +85,29 @@ final class NativeTileCard: NSView {
         }
     }
 
+    func showMicrophone(_ state: MicrophoneSharing.State) {
+        let symbol: String
+        switch state {
+        case .off: symbol = "mic.slash"
+        case .waiting: symbol = "hourglass"
+        case .ready: symbol = "mic"
+        case .capturing: symbol = "waveform"
+        }
+        let action = state == .off ? "Share Microphone" : "Stop Sharing Microphone"
+        let title = "Microphone \(state.title) · \(tile.label) · \(action)"
+        microphoneButton.title = title
+        microphoneButton.toolTip = title
+        microphoneButton.setAccessibilityLabel(title)
+        microphoneButton.contentTintColor = state == .off ? .secondaryLabelColor : .systemOrange
+        microphoneButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+    }
+
     private var ready = false {
         didSet {
             guard ready != oldValue else { return }
             speakerButton.isEnabled = ready
+            microphoneButton.isEnabled = ready && tile.kind == .rdp
             if !ready { dropHint.isHidden = true }
         }
     }
@@ -243,6 +274,8 @@ final class NativeTileCard: NSView {
         focusButton.isEnabled = false
         speakerButton.setButtonType(.toggle)
         speakerButton.isEnabled = false
+        microphoneButton.isEnabled = false
+        microphoneButton.isHidden = tile.kind != .rdp
         sendClipboard.isEnabled = false
         sendClipboard.toolTip = nil
         removeButton.toolTip = "Remove from workspace. Keep this profile in Settings."
@@ -267,7 +300,7 @@ final class NativeTileCard: NSView {
             video.registerForDraggedTypes([.fileURL])
             addSubview(video)
         }
-        for item in [dot, heading, transport, telemetry, zoomButton, speakerButton, sendClipboard, popOutButton,
+        for item in [dot, heading, transport, telemetry, zoomButton, speakerButton, microphoneButton, sendClipboard, popOutButton,
                      moreButton, status, pasteError, pending, doctorButton, focusButton, primary, removeButton,
                      notice, trustButton, transfer, dropHint] {
             addSubview(item)
@@ -434,9 +467,10 @@ final class NativeTileCard: NSView {
         let width = bounds.width
         dot.frame = NSRect(x: 10, y: header / 2 - 4, width: 8, height: 8)
         var right = width - 6
-        let actionWidth = min(24, max(18, floor((width - 78) / 5)))
-        for button in [moreButton, popOutButton, sendClipboard, speakerButton, zoomButton] {
-            button.isHidden = isThumbnail || (button === sendClipboard && clipboardDisabled)
+        let actionWidth = min(24, max(18, floor((width - 78) / (tile.kind == .rdp ? 6 : 5))))
+        for button in [moreButton, popOutButton, sendClipboard, microphoneButton, speakerButton, zoomButton] {
+            button.isHidden = isThumbnail || (button === sendClipboard && clipboardDisabled) ||
+                (button === microphoneButton && tile.kind != .rdp)
             if button.isHidden { continue }
             right -= actionWidth
             button.frame = NSRect(x: right, y: header / 2 - 12, width: actionWidth, height: 24)
