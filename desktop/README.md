@@ -7,7 +7,9 @@ The existing Sheprdr bridges and Mac app retain their original licenses.
 
 Use an up-to-date x86-64 Arch or Omarchy system. The build links to the
 distribution's Qt and FFmpeg versions. Choose a recent build after a major
-system upgrade.
+system upgrade. Pacman checks the FFmpeg and ICU library versions. If an
+upgrade needs newer libraries, remove the old package, complete the system
+upgrade and install an updated build. Keep dependency checks enabled.
 
 1. Sign in to GitHub, open the [Linux workflow](https://github.com/jimdawdy-hub/sheprdr/actions/workflows/linux.yml)
    and select a successful run on the branch you trust. For a review build,
@@ -33,7 +35,8 @@ This leaves your workspace and saved credentials in place. Package notices
 are installed under `/usr/share/licenses/sheprdr/`.
 
 To build the package yourself, install `base-devel` and the dependencies
-listed in [PKGBUILD](arch/PKGBUILD). Run `desktop/arch/build.sh` as an
+listed in [PKGBUILD](arch/PKGBUILD). Install `openssl-3` if the system
+OpenSSL is version 4. Run `desktop/arch/build.sh` as an
 ordinary user from a clean checkout. It builds the pinned libraries, runs
 CTest, packages the app with makepkg and checks the extracted result in
 `desktop/build/`. No system installation is required for these tests.

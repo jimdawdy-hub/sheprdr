@@ -6,12 +6,14 @@ pkgdesc="RDP and Sunshine desktops in one workspace"
 arch=(x86_64)
 url="https://github.com/jimdawdy-hub/sheprdr"
 license=(GPL-3.0-only MIT Apache-2.0)
-depends=(qt6-base qt6-wayland libsecret ffmpeg openssl opus wayland libglvnd libxkbcommon
-         glib2 libcups libusb alsa-lib libpulse sndio fuse3 krb5 systemd-libs jansson icu zlib)
+depends=(qt6-base qt6-wayland libsecret 'libcrypto.so=3-64' 'libssl.so=3-64' opus wayland libglvnd libxkbcommon
+         glib2 libcups libusb alsa-lib libpulse sndio fuse3 krb5 systemd-libs jansson zlib)
+depends+=(libavcodec.so libavutil.so libavdevice.so libavfilter.so libavformat.so
+          libswresample.so libswscale.so libicuuc.so libicui18n.so libicuio.so libicudata.so)
 optdepends=('openssh: Sunshine clipboard and SSH host tools'
             'avahi: discover advertised desktops'
             'gnome-keyring: store credentials in a desktop keyring')
-makedepends=(git cmake ninja go wayland-protocols libx11 libxfixes desktop-file-utils)
+makedepends=(ffmpeg icu git cmake ninja go wayland-protocols libx11 libxfixes desktop-file-utils)
 options=(!debug !lto)
 
 package() {

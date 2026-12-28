@@ -52,6 +52,10 @@ class LinuxWorkflowTest(unittest.TestCase):
             required.update(re.split(r"[<>=]", item)[0] for item in shlex.split(group, comments=True))
         pacman = next(line for line in setup.splitlines() if line.startswith("pacman "))
         installed = set(shlex.split(pacman, comments=True))
+        self.assertIn("openssl-3", installed, "Both bridges require OpenSSL 3")
+        for abi in ("libcrypto.so=3-64", "libssl.so=3-64"):
+            self.assertIn(abi, recipe)
+            required.discard(abi.split("=")[0])
         self.assertFalse(required - installed, f"Missing Arch packages: {sorted(required - installed)}")
         build = self.steps[checkout + 1]["run"]
         owner, command = build.split("\n", 1)

@@ -9,6 +9,13 @@ pacman -Qp "$pkg" | grep -Fx "sheprdr $version-1"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 bsdtar -xf "$pkg" -C "$work"
+for lib in libavcodec libavutil libavdevice libavfilter libavformat libswresample libswscale \
+           libicuuc libicui18n libicuio libicudata; do
+    if ! grep -Eq "^depend = $lib[.]so=[0-9]+-64$" "$work/.PKGINFO"; then
+        echo "Missing versioned dependency for $lib" >&2
+        exit 1
+    fi
+done
 "$(dirname "$0")/arch_test.sh" "$work"
 test -s "$sources" || { echo "Missing source archive" >&2; exit 1; }
 bsdtar -tf "$sources" >"$work/sources"

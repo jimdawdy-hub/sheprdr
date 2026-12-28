@@ -24,7 +24,7 @@ jobs:
           test "$(uname -m)" = x86_64
           pacman -Syu --noconfirm --needed \
             base-devel git cmake ninja go desktop-file-utils wayland-protocols libx11 libxfixes \
-            qt6-base qt6-wayland libsecret ffmpeg openssl opus wayland libglvnd libxkbcommon \
+            qt6-base qt6-wayland libsecret ffmpeg openssl-3 opus wayland libglvnd libxkbcommon \
             glib2 libcups libusb alsa-lib libpulse sndio fuse3 krb5 systemd-libs jansson icu zlib \
             python-yaml ttf-dejavu
           useradd --create-home --user-group builder

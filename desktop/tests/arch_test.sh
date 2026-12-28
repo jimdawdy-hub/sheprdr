@@ -21,12 +21,12 @@ for name in sheprdr desktop freerdp moonlight-common-c enet nanors toml++ waylan
 done
 for name in sheprdr sheprdr-moonlight-helper; do
     test -x "$app/$name"
-    if env -u LD_LIBRARY_PATH ldd "$app/$name" | grep -E 'not found|vendor/build'; then exit 1; fi
+    if env -u LD_LIBRARY_PATH -u LD_PRELOAD ldd "$app/$name" | grep -E 'not found|vendor/build'; then exit 1; fi
 done
 if [[ -d $repo/cliphub/cmd/cliphub-desktop ]]; then test -x "$app/cliphub-desktop"; fi
 for library in freerdp3 freerdp-client3 winpr3; do
     require "lib/sheprdr/lib/lib$library.so.3"
-    env -u LD_LIBRARY_PATH ldd "$app/sheprdr" | grep -F "lib$library.so.3 => $app/lib/" >/dev/null
+    env -u LD_LIBRARY_PATH -u LD_PRELOAD ldd "$app/sheprdr" | grep -F "lib$library.so.3 => $app/lib/" >/dev/null
 done
 if grep -rFal -- "$repo" "$prefix"; then echo "Package refers to the build tree" >&2; exit 1; fi
 if find "$root" -name config.toml -print -quit | grep -q .; then exit 1; fi
