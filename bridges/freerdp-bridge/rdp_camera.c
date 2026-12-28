@@ -25,7 +25,8 @@ static UINT enumerate(ICamHal *hal, ICamHalEnumCallback add, CameraPlugin *plugi
                       GENERIC_CHANNEL_CALLBACK *channel) {
     RDPCamera *camera = (RDPCamera *)hal;
     SheprdrMediaStatus status = sheprdr_media_status(camera->session, SHEPRDR_CAMERA);
-    if (status.state != SHEPRDR_MEDIA_READY || camera->grant) return 0;
+    if (status.state != SHEPRDR_MEDIA_READY && status.state != SHEPRDR_MEDIA_CAPTURING) return 0;
+    if (camera->grant && camera->grant != status.grant) return 0;
     camera->grant = status.grant;
     return add(plugin, channel, device_id, "Sheprdr Camera") == CHANNEL_RC_OK ? 1 : 0;
 }
@@ -48,8 +49,9 @@ static BOOL deactivate(ICamHal *hal, const char *id, CAM_ERROR_CODE *error) {
 static INT16 formats(ICamHal *hal, const char *id, size_t index,
                      const CAM_MEDIA_FORMAT_INFO *pairs, size_t count,
                      CAM_MEDIA_TYPE_DESCRIPTION *types, size_t *capacity) {
-    CAM_ERROR_CODE error;
-    if (!*capacity || index || !activate(hal, id, &error)) return -1;
+    // A format query can race Stop. This static list reveals no hardware.
+    (void)hal;
+    if (!*capacity || index || strcmp(id, device_id)) return -1;
     for (size_t i = 0; i < count; ++i) {
         if (pairs[i].inputFormat == nv12.Format && pairs[i].outputFormat == nv12.Format) {
             *types = nv12;
@@ -84,10 +86,15 @@ static CAM_ERROR_CODE start(ICamHal *hal, CameraDevice *device, size_t index,
     if (!camera->open) {
         free(camera->frame);
         camera->frame = NULL;
-        // A request may wake an idle stream after local Stop, before the next
-        // transport tick. Answer it here. A failed restart would end the desktop.
-        if (camera->device && retire_stream(device) == CHANNEL_RC_OK) return CAM_ERROR_CODE_None;
-        return CAM_ERROR_CODE_NotInitialized;
+        if (sheprdr_media_status(camera->session, SHEPRDR_CAMERA).grant == camera->grant)
+            return CAM_ERROR_CODE_NotInitialized;
+        // Stop raced a start. An idle stream can answer the pending request
+        // now. A first start must return before FreeRDP sets streaming, so
+        // retire it on the next transport tick. Neither case opens a source.
+        if (camera->device)
+            return retire_stream(device) == CHANNEL_RC_OK ? CAM_ERROR_CODE_None : CAM_ERROR_CODE_UnexpectedError;
+        camera->device = device;
+        return CAM_ERROR_CODE_None;
     }
     camera->device = device;
     camera->receive = receive;

@@ -7,10 +7,12 @@
 typedef struct RDPCamera RDPCamera;
 
 // Unlike AUDIN, the camera entry has no RDP context. Bind once between
-// registration and initialization. The plugin owns the camera until Terminated.
+// registration and initialization. Terminate the plugin before destroying
+// the media session. Its camera pointer is invalid after Terminated.
 UINT VCAPITYPE rdp_camera_entry(PFREERDP_CAMERA_HAL_ENTRY_POINTS entry);
 RDPCamera *rdp_camera_bind(IWTSPlugin *plugin, SheprdrMediaSession *session);
-// Serialize this with the FreeRDP channel callbacks. A capture callback only submits.
+// Run on the channel thread, never concurrently with FreeRDP changing stream
+// buffers. Use GetTickCount64 for both submission and send timestamps.
 UINT rdp_camera_send(RDPCamera *camera, uint64_t now_ms);
 
 #endif
