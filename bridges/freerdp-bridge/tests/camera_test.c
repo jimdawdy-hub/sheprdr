@@ -1,0 +1,182 @@
+#include "media_peer.h"
+#include <freerdp/channels/rdpecam.h>
+#include <winpr/sysinfo.h>
+#include "../rdp_camera.h"
+
+UINT VCAPITYPE rdpecam_DVCPluginEntry(IDRDYNVC_ENTRY_POINTS *entries);
+
+static UINT32 channel_id(IWTSVirtualChannel *channel) {
+    (void)channel;
+    return 1;
+}
+
+static PVIRTUALCHANNELENTRY load_addin(LPCSTR name, LPCSTR subsystem, LPCSTR type, DWORD flags) {
+    if (subsystem && !strcmp(name, RDPECAM_CHANNEL_NAME)) {
+        assert(!strcmp(subsystem, "sheprdr"));
+        return WINPR_FUNC_PTR_CAST(&rdp_camera_entry, PVIRTUALCHANNELENTRY);
+    }
+    return freerdp_channels_load_static_addin_entry(name, subsystem, type, flags);
+}
+
+typedef struct {
+    Peer peer;
+    PeerListener listener, device;
+    PeerChannel control, stream;
+    RDPCamera *camera;
+} Guest;
+
+static void negotiate(Guest *guest, SheprdrMediaSession *session) {
+    static char *args[] = {RDPECAM_CHANNEL_NAME, "sys:sheprdr"};
+    peer_load(&guest->peer, rdpecam_DVCPluginEntry, ARRAYSIZE(args), args);
+    IWTSPlugin *plugin = guest->peer.plugin;
+    guest->camera = rdp_camera_bind(plugin, session);
+    assert(guest->camera && !rdp_camera_bind(plugin, session));
+    guest->device.expected_name = "SheprdrCamera";
+    guest->listener = (PeerListener){.manager = {.CreateListener = peer_listen, .GetChannelId = channel_id},
+        .expected_name = RDPECAM_CONTROL_DVC_CHANNEL_NAME, .next = &guest->device};
+    assert(plugin->Initialize(plugin, &guest->listener.manager) == CHANNEL_RC_OK);
+    peer_open(&guest->listener, &guest->control);
+    assert(guest->control.size == 2 && guest->control.data[1] == CAM_MSG_ID_SelectVersionRequest);
+    BYTE version[] = {2, CAM_MSG_ID_SelectVersionResponse};
+    assert(peer_send(&guest->control, version, sizeof(version)) == CHANNEL_RC_OK);
+}
+
+static void close_guest(Guest *guest) {
+    if (guest->stream.callback) peer_close(&guest->stream);
+    peer_close(&guest->control);
+    IWTSPlugin *plugin = guest->peer.plugin;
+    assert(plugin->Terminated(plugin) == CHANNEL_RC_OK);
+}
+
+static void request(PeerChannel *channel, CAM_MSG_ID id, CAM_MSG_ID response) {
+    BYTE message[] = {2, (BYTE)id, 0};
+    size_t size = id == CAM_MSG_ID_MediaTypeListRequest || id == CAM_MSG_ID_SampleRequest ? 3 : 2;
+    unsigned writes = channel->writes;
+    assert(peer_send(channel, message, size) == CHANNEL_RC_OK);
+    if (response == CAM_MSG_ID_Invalid) {
+        assert(channel->writes == writes);
+    } else {
+        assert(channel->writes == writes + 1 && channel->size >= 2 && channel->data[1] == response);
+    }
+}
+
+static void start(Guest *guest) {
+    PeerChannel *channel = &guest->stream;
+    request(channel, CAM_MSG_ID_ActivateDeviceRequest, CAM_MSG_ID_SuccessResponse);
+    request(channel, CAM_MSG_ID_MediaTypeListRequest, CAM_MSG_ID_MediaTypeListResponse);
+    const BYTE nv12[] = {CAM_MEDIA_FORMAT_NV12, 0x80,2,0,0, 0x68,1,0,0,
+        15,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0, 0};
+    assert(channel->size == 2 + sizeof(nv12) && !memcmp(channel->data + 2, nv12, sizeof(nv12)));
+    BYTE open[3 + sizeof(nv12)] = {2, CAM_MSG_ID_StartStreamsRequest, 0};
+    memcpy(open + 3, channel->data + 2, sizeof(nv12));
+    assert(peer_send(channel, open, sizeof(open)) == CHANNEL_RC_OK);
+    assert(channel->size == 2 && channel->data[1] == CAM_MSG_ID_SuccessResponse);
+}
+
+static BYTE frame[640 * 360 * 3 / 2];
+
+static void receive_frame(Guest *guest, SheprdrMediaSession *session, uint64_t capture) {
+    PeerChannel *stream = &guest->stream;
+    request(stream, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
+    unsigned before = stream->writes;
+    assert(sheprdr_media_submit(session, SHEPRDR_CAMERA, capture, frame, sizeof(frame), 0));
+    assert(rdp_camera_send(guest->camera, 250) == CHANNEL_RC_OK);
+    assert(stream->writes == before);
+    assert(sheprdr_media_submit(session, SHEPRDR_CAMERA, capture, frame, 1, 250));
+    assert(rdp_camera_send(guest->camera, 250) == CHANNEL_RC_OK);
+    assert(stream->writes == before);
+    for (size_t i = 0; i < sizeof(frame); ++i) frame[i] = (BYTE)i;
+    assert(sheprdr_media_submit(session, SHEPRDR_CAMERA, capture, frame, sizeof(frame), 260));
+    assert(rdp_camera_send(guest->camera, 261) == CHANNEL_RC_OK);
+    assert(stream->writes == before + 1 && stream->size == 3 + sizeof(frame));
+    assert(stream->data[0] == 2 && stream->data[1] == CAM_MSG_ID_SampleResponse && !stream->data[2]);
+    assert(!memcmp(stream->data + 3, frame, sizeof(frame)));
+}
+
+int main(void) {
+    assert(freerdp_register_addin_provider(load_addin, 0) == CHANNEL_RC_OK);
+    SheprdrMedia *media = sheprdr_media_create();
+    SheprdrMediaSession *office = sheprdr_media_connect(media, "office", 1);
+    SheprdrMediaSession *other = sheprdr_media_connect(media, "other", 1);
+    const SheprdrMediaKind camera = SHEPRDR_CAMERA;
+    uint64_t grant = sheprdr_media_request(office, camera, 7);
+    Guest pending = {0}, selected = {0}, hidden = {0};
+    negotiate(&pending, office);
+    assert(!pending.device.incoming && pending.control.writes == 1);
+    assert(sheprdr_media_permission(office, camera, grant, true));
+    assert(!pending.device.incoming && pending.control.writes == 1);
+    close_guest(&pending);
+    negotiate(&hidden, other);
+    assert(!hidden.device.incoming && hidden.control.writes == 1);
+    negotiate(&selected, office);
+    assert(selected.device.incoming && selected.control.writes == 2);
+    assert(selected.control.data[1] == CAM_MSG_ID_DeviceAddedNotification);
+    const char label[] = "Sheprdr Camera";
+    assert(selected.control.size == 2 + 2 * sizeof(label) + sizeof("SheprdrCamera"));
+    for (size_t i = 0; i < sizeof(label); ++i) {
+        assert(selected.control.data[2 + i * 2] == label[i] && !selected.control.data[3 + i * 2]);
+    }
+    assert(!memcmp(selected.control.data + 2 + 2 * sizeof(label), "SheprdrCamera", sizeof("SheprdrCamera")));
+    assert(sheprdr_media_status(office, camera).state == SHEPRDR_MEDIA_READY);
+    peer_open(&selected.device, &selected.stream);
+    start(&selected);
+    uint64_t capture = sheprdr_media_status(office, camera).capture;
+    assert(capture);
+    receive_frame(&selected, office, capture);
+    // A guest can leave the protocol stream up but stop asking for samples.
+    assert(rdp_camera_send(selected.camera, GetTickCount64() + ECAM_CAPTURE_IDLE_TIMEOUT_MS) == CHANNEL_RC_OK);
+    assert(sheprdr_media_status(office, camera).state == SHEPRDR_MEDIA_READY);
+    request(&selected.stream, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
+    assert(!sheprdr_media_submit(office, camera, capture, frame, sizeof(frame), 261));
+    capture = sheprdr_media_status(office, camera).capture;
+    assert(capture);
+    assert(sheprdr_media_submit(office, camera, capture, frame, sizeof(frame), 262));
+    assert(rdp_camera_send(selected.camera, 263) == CHANNEL_RC_OK);
+    assert(selected.stream.data[1] == CAM_MSG_ID_SampleResponse);
+    request(&selected.stream, CAM_MSG_ID_StopStreamsRequest, CAM_MSG_ID_SuccessResponse);
+    assert(sheprdr_media_status(office, camera).state == SHEPRDR_MEDIA_READY);
+    start(&selected);
+    assert(!sheprdr_media_submit(office, camera, capture, frame, sizeof(frame), 270));
+    capture = sheprdr_media_status(office, camera).capture;
+    // The guest has no outstanding sample request. A transport tick must not
+    // park a frame inside FreeRDP that a request after Stop can retrieve.
+    assert(sheprdr_media_submit(office, camera, capture, frame, sizeof(frame), 270));
+    assert(rdp_camera_send(selected.camera, 271) == CHANNEL_RC_OK);
+    assert(sheprdr_media_stop(office, camera, grant));
+    request(&selected.stream, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
+    // A replacement device must not inherit the old camera's guest open, even
+    // if its permission arrives before the transport handles the local Stop.
+    grant = sheprdr_media_request(office, camera, 8);
+    assert(sheprdr_media_permission(office, camera, grant, true));
+    assert(sheprdr_media_status(office, camera).state == SHEPRDR_MEDIA_READY);
+    assert(rdp_camera_send(selected.camera, 272) == CHANNEL_RC_OK);
+    assert(selected.stream.data[1] == CAM_MSG_ID_SampleErrorResponse);
+    request(&selected.stream, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
+    assert(selected.control.writes == 2 && hidden.control.writes == 1);
+    request(&selected.stream, CAM_MSG_ID_ActivateDeviceRequest, CAM_MSG_ID_ErrorResponse);
+    close_guest(&selected);
+    Guest fresh = {0};
+    negotiate(&fresh, office);
+    peer_open(&fresh.device, &fresh.stream);
+    start(&fresh);
+    receive_frame(&fresh, office, sheprdr_media_status(office, camera).capture);
+    assert(rdp_camera_send(fresh.camera, GetTickCount64() + ECAM_CAPTURE_IDLE_TIMEOUT_MS) == CHANNEL_RC_OK);
+    sheprdr_media_stop_all(media);
+    request(&fresh.stream, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
+    assert(sheprdr_media_status(office, camera).state == SHEPRDR_MEDIA_OFF);
+    close_guest(&fresh);
+    close_guest(&hidden);
+    grant = sheprdr_media_request(other, camera, 8);
+    assert(sheprdr_media_permission(other, camera, grant, true));
+    Guest moved = {0};
+    negotiate(&moved, other);
+    peer_open(&moved.device, &moved.stream);
+    start(&moved);
+    receive_frame(&moved, other, sheprdr_media_status(other, camera).capture);
+    close_guest(&moved);
+    assert(sheprdr_media_status(other, camera).state == SHEPRDR_MEDIA_READY);
+    sheprdr_media_session_destroy(office);
+    sheprdr_media_session_destroy(other);
+    sheprdr_media_destroy(media);
+    return 0;
+}

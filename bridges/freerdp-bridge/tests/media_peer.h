@@ -19,11 +19,12 @@ typedef struct {
     rdpContext *context;
 } Peer;
 
-typedef struct {
+typedef struct PeerListener {
     IWTSVirtualChannelManager manager;
     IWTSListener listener;
     IWTSListenerCallback *incoming;
     const char *expected_name;
+    struct PeerListener *next;
 } PeerListener;
 
 typedef struct {
@@ -66,7 +67,8 @@ static UINT peer_listen(IWTSVirtualChannelManager *manager, const char *name, UL
                         IWTSListenerCallback *callback, IWTSListener **listener) {
     PeerListener *pending = (PeerListener *)manager;
     (void)flags;
-    assert(!strcmp(name, pending->expected_name));
+    if (pending->incoming) pending = pending->next;
+    assert(pending && !pending->incoming && !strcmp(name, pending->expected_name));
     pending->incoming = callback;
     *listener = &pending->listener;
     return CHANNEL_RC_OK;
