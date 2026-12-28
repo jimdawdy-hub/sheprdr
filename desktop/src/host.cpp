@@ -1,4 +1,5 @@
 #include "host.h"
+#include "host_settings.h"
 #include <QApplication>
 #include <QDeadlineTimer>
 #include <QDropEvent>
@@ -11,6 +12,7 @@
 #include <QProcess>
 #include <QPromise>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QTimer>
@@ -21,10 +23,8 @@
 #include <unistd.h>
 
 QByteArray HostTools::wakePacket(QString mac) {
-    static const QRegularExpression address(R"(^[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}\z)");
-    if (!address.match(mac).hasMatch()) return {};
-    auto bytes = QByteArray::fromHex(mac.toLatin1());
-    if ((bytes.front() & 1) || bytes == QByteArray(6, 0)) return {};
+    auto bytes = wakeAddress(mac);
+    if (bytes.isEmpty()) return {};
     return QByteArray(6, char(0xff)) + bytes.repeated(16);
 }
 
@@ -129,7 +129,11 @@ QByteArray quoted(QString value) {
 }
 
 void transfer(Job &job, const File &file, const QString &sftp, const Profile &profile) {
-    QTemporaryDir folder;
+    // The default temporary filesystem can be RAM-backed. Keep large
+    // private copies in the user's cache and remove each after transfer.
+    auto cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (cache.isEmpty() || !QDir().mkpath(cache)) throw QString("Cannot create upload cache");
+    QTemporaryDir folder(cache + "/upload-XXXXXX");
     QFile snapshot(folder.filePath("source")), source;
     int fd = open(QFile::encodeName(file.path), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) throw QString("File unavailable");
@@ -168,7 +172,7 @@ struct HostTools::State {
     QAction *restart = nullptr, *upload = nullptr, *metrics = nullptr;
     QFutureWatcher<QString> action, usage;
     QPointer<QMessageBox> prompt;
-    bool busy = false;
+    bool busy = false, uploading = false;
 
     State(HostTools &button, const Profile &p, QWidget *screen, QString ssh, QString sftp)
         : button(button), profile(p), screen(screen), ssh(std::move(ssh)), sftp(std::move(sftp)) {}
@@ -182,6 +186,7 @@ struct HostTools::State {
 
     void enable(bool enabled) {
         busy = !enabled;
+        if (enabled) uploading = false;
         restart->setEnabled(enabled);
         upload->setEnabled(enabled && connected());
     }
@@ -316,6 +321,7 @@ void HostTools::upload(const QList<QUrl> &urls) {
     s.confirm(QString("Upload %1 file(s) to %2 in %3?\nExisting files with the same names may be replaced.")
                   .arg(files.size()).arg(s.profile.sshTarget, s.profile.uploadDirectory), [this, files] {
         if (!state->connected()) return state->enable(true);
+        state->uploading = true;
         setText("Uploading…");
         state->start(state->action, [files, path = state->sftp, p = state->profile](Job &job) {
             int count = 0;
@@ -335,7 +341,9 @@ bool HostTools::eventFilter(QObject *object, QEvent *event) {
             state->usage.cancel();
             if (state->screen->isHidden()) {
                 if (state->prompt) state->prompt->reject();
-                if (state->action.isRunning()) state->action.cancel();
+                // A successful service restart can hide its own screen
+                // before SSH reports the outcome. Only cancel file transfers.
+                if (state->uploading) state->action.cancel();
             }
         }
     } else if (event->type() == QEvent::DragEnter || event->type() == QEvent::Drop) {

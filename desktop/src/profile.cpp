@@ -1,5 +1,5 @@
 #include "profile.h"
-#include "host.h"
+#include "host_settings.h"
 #include <QHostAddress>
 #include <QRegularExpression>
 #include <QSet>
@@ -73,13 +73,10 @@ QList<Profile> profiles(const QByteArray &text) {
             if (p.telemetry && p.sshTarget.isEmpty()) throw QString("Host usage requires an SSH target.");
             if (tile.contains("upload_directory")) {
                 p.uploadDirectory = field(tile, "upload_directory");
-                static const QRegularExpression path(R"(^~?/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+/?\z)");
-                auto parts = p.uploadDirectory.split('/');
-                if (p.uploadDirectory.size() >= 4096 || !path.match(p.uploadDirectory).hasMatch() ||
-                    parts.contains(".") || parts.contains("..")) throw QString("Invalid upload directory.");
+                if (!validUploadDirectory(p.uploadDirectory)) throw QString("Invalid upload directory.");
             }
             p.wakeMac = field(tile, "wake_mac", true);
-            if (!p.wakeMac.isEmpty() && HostTools::wakePacket(p.wakeMac).isEmpty())
+            if (!p.wakeMac.isEmpty() && wakeAddress(p.wakeMac).isEmpty())
                 throw QString("Invalid Wake-on-LAN address.");
             if (p.sessionType.isEmpty()) p.sessionType = kind == "rdp" ? "x11" : "wayland";
             static const QRegularExpression target(

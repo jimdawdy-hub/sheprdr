@@ -101,7 +101,7 @@ and set up noninteractive login first. These actions require OpenSSH.
   uses `upload_directory` (default `~/Downloads` below the session’s
   starting folder). The directory must exist. Use distinct filenames,
   including case. Links and directories are rejected. A private snapshot
-  needs local space for the largest file. Renaming the completed upload
+  in your cache folder needs local space for the largest file. Renaming the completed upload
   may replace a file. Failed transfers can leave a hidden partial file.
 - With `telemetry = true`, visible connected desktops check Linux CPU and
   memory and optionally the first NVIDIA GPU every ten seconds. Hover

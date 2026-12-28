@@ -54,8 +54,8 @@ private slots:
             "[[ \"$*\" == *BatchMode=yes* && \"$*\" == *StrictHostKeyChecking=yes* && \"$*\" == *\" -- guest.example\"* ]] || exit 1\n"
             "case \"$*\" in\n"
             "    *\"/proc/stat\"*) printf 'cpu 0 0 0 0 0 0 0 0\\ncpu 2 0 0 2 0 0 0 0\\nMemTotal: 2048 kB\\nMemAvailable: 1024 kB\\n';;\n"
-            "    *\"sudo -n systemctl restart xrdp\") touch restarted;;\n"
-            "    *\"systemctl --user restart sunshine\") touch streamed;;\n"
+            "    *\"sudo -n systemctl restart xrdp\") touch restarted; sleep 0.4;;\n"
+            "    *\"systemctl --user restart sunshine\") touch streamed; sleep 0.4; exit 1;;\n"
             "    *\"-b -\"*)\n"
             "        read -r dest\n"
             "        read -r cmd file part\n"
@@ -90,12 +90,19 @@ private slots:
         restart->trigger();
         confirm(true);
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(folder.filePath("restarted")), 2000);
+        screen.hide();
         QTRY_VERIFY(restart->isEnabled());
+        QCOMPARE(tools.text(), "Restarted");
+        screen.show();
         p.app = "Desktop";
         HostTools stream(p, &tile, &screen, fake, fake);
         stream.findChild<QAction *>("restartService")->trigger();
         confirm(true);
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(folder.filePath("streamed")), 2000);
+        screen.hide();
+        QTRY_VERIFY(stream.findChild<QAction *>("restartService")->isEnabled());
+        QCOMPARE(stream.text(), "Host error");
+        screen.show();
         auto path = folder.filePath("local file");
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly));
@@ -129,6 +136,40 @@ private slots:
         confirm(true);
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(folder.filePath("uploaded")), 2500);
         QTRY_VERIFY(restart->isEnabled());
+    }
+
+    void localSftp() {
+        if (!QFile::exists("/usr/lib/ssh/sftp-server")) QSKIP("OpenSSH server fixture unavailable");
+        QTemporaryDir folder;
+        QVERIFY(QDir(folder.path()).mkdir("Downloads"));
+        QFile program(folder.filePath("local-sftp"));
+        QVERIFY(program.open(QIODevice::WriteOnly));
+        program.write("#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\n"
+                      "batch=$(cat)\n"
+                      "case \"$batch\" in *\"${XDG_CACHE_HOME:-$HOME/.cache}/\"*) ;; *) exit 1;; esac\n"
+                      "printf '%s\\n' \"$batch\" | /usr/bin/sftp -q -D /usr/lib/ssh/sftp-server -b -\n");
+        program.close();
+        QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        auto p = profiles(config + "ssh_target='guest.example'").first();
+        QWidget tile, screen(&tile);
+        HostTools tools(p, &tile, &screen, program.fileName(), program.fileName());
+        tile.show();
+        const QString name = "example [1] \"sample\"";
+        QFile source(folder.filePath(name));
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        auto content = QUuid::createUuid().toByteArray();
+        source.write(content);
+        source.close();
+        tools.upload({QUrl::fromLocalFile(source.fileName())});
+        auto dialog = tile.findChild<QMessageBox *>();
+        QVERIFY(dialog);
+        dialog->button(QMessageBox::Yes)->click();
+        QTRY_VERIFY_WITH_TIMEOUT(tools.findChild<QAction *>("restartService")->isEnabled(), 4000);
+        QCOMPARE(tools.text(), "Uploaded 1/1");
+        QFile uploaded(folder.filePath("Downloads/" + name));
+        QVERIFY(uploaded.open(QIODevice::ReadOnly));
+        QVERIFY(uploaded.readAll() == content);
+        QVERIFY(!(uploaded.permissions() & (QFile::ReadGroup | QFile::ReadOther)));
     }
 
     void settings() {
