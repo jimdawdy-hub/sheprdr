@@ -43,6 +43,7 @@ struct SheprdrMediaSession {
     uint64_t generation;
     uint64_t open[kind_count];
     uint32_t rate, frames;
+    bool microphone_failed;
     char tile[];
 };
 
@@ -145,6 +146,7 @@ SheprdrMediaStatus sheprdr_media_status(SheprdrMediaSession *session, SheprdrMed
     pthread_mutex_lock(&media->locks[kind]);
     const Route *route = &media->routes[kind];
     if (route->owner == session) result = route->status;
+    if (kind == SHEPRDR_MICROPHONE) result.unavailable = session->microphone_failed;
     pthread_mutex_unlock(&media->locks[kind]);
     return result;
 }
@@ -156,7 +158,8 @@ uint64_t sheprdr_media_request(SheprdrMediaSession *session, SheprdrMediaKind ki
     Route *route = &media->routes[kind];
     uint64_t grant = 0;
     const size_t bytes = kind == SHEPRDR_MICROPHONE ? sizeof(AudioQueue) : packet_limit[kind];
-    void *packet = session->connected && !route->owner ? malloc(bytes) : NULL;
+    const bool available = kind != SHEPRDR_MICROPHONE || !session->microphone_failed;
+    void *packet = session->connected && available && !route->owner ? malloc(bytes) : NULL;
     if (packet) {
         grant = ++media->serial;
         route->packet = packet;
@@ -230,6 +233,7 @@ static uint64_t guest_open(SheprdrMediaSession *session, SheprdrMediaKind kind, 
         if (kind == SHEPRDR_MICROPHONE) {
             session->rate = rate;
             session->frames = frames;
+            session->microphone_failed = false;
         }
         if (ready) update_capture(route, kind);
     }
@@ -245,6 +249,16 @@ uint64_t sheprdr_media_guest_open_microphone(SheprdrMediaSession *session, uint3
 
 uint64_t sheprdr_media_guest_open_camera(SheprdrMediaSession *session, uint64_t advertised_grant) {
     return guest_open(session, SHEPRDR_CAMERA, advertised_grant, 0, 0);
+}
+
+void sheprdr_media_microphone_failed(SheprdrMediaSession *session) {
+    if (!session) return;
+    SheprdrMedia *media = session->media;
+    pthread_mutex_lock(&media->locks[SHEPRDR_MICROPHONE]);
+    session->microphone_failed = true;
+    session->open[SHEPRDR_MICROPHONE] = 0;
+    if (media->routes[SHEPRDR_MICROPHONE].owner == session) revoke(media, SHEPRDR_MICROPHONE);
+    pthread_mutex_unlock(&media->locks[SHEPRDR_MICROPHONE]);
 }
 
 bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t open) {

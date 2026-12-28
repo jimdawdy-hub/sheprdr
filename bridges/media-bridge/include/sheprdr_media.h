@@ -29,6 +29,7 @@ typedef struct {
     uint64_t grant;   // Identifies one local request, including the permission prompt.
     uint64_t capture; // Nonzero only for the lifetime of one authorized guest open.
     uint32_t rate, frames; // Mono PCM sample rate and guest packet size for this capture.
+    bool unavailable; // The channel failed. A new guest open can restore availability.
 } SheprdrMediaStatus;
 
 // One controller per workspace. Drain callbacks before destroying a session,
@@ -53,6 +54,7 @@ void sheprdr_media_stop_all(SheprdrMedia *media);
 // for one specific grant. Revoking that grant also retires its guest open.
 uint64_t sheprdr_media_guest_open_microphone(SheprdrMediaSession *session, uint32_t rate,
                                               uint32_t frames);
+void sheprdr_media_microphone_failed(SheprdrMediaSession *session);
 uint64_t sheprdr_media_guest_open_camera(SheprdrMediaSession *session, uint64_t advertised_grant);
 bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t open);
 
