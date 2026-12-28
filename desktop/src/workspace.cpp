@@ -1,3 +1,4 @@
+#include "broadcast.h"
 #include "workspace.h"
 #include "shortcuts.h"
 #include <QHBoxLayout>
@@ -14,6 +15,7 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
     auto keyboard = new QLabel("Local keyboard  ·  Click a picture to type");
     keyboard->setTextFormat(Qt::PlainText);
     keyboard->setObjectName("keyboard");
+    layout->addWidget(new Broadcast(this));
     keyboard->setWordWrap(true);
     layout->addWidget(keyboard);
     bool haveRdp = false, haveStream = false;

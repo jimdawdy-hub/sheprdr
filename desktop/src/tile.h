@@ -9,6 +9,8 @@ class QLineEdit;
 class QPushButton;
 class Screen;
 class Clipboard;
+class Broadcast;
+struct Input;
 
 class Tile final : public QWidget {
     Q_OBJECT
@@ -20,6 +22,13 @@ signals:
     void routingChanged(bool selected, bool shortcuts);
 private:
     friend class Screen;
+    friend class Broadcast;
+    Broadcast *broadcast = nullptr;
+    bool recipient = false;
+    QWidget *picture() const;
+    void setBroadcast(Broadcast *group, bool selected);
+    void keyInput(const Input &event);
+    void pasteHere(bool terminal);
     void paste(bool terminal);
     void closeClipboard();
     Clipboard *clipboard = nullptr;

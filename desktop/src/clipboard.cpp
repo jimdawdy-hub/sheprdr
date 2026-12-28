@@ -20,6 +20,7 @@ bool Clipboard::repeatedSelection() {
 }
 
 bool Clipboard::automatic() const {
+    if (paused) return false;
     return profile.clipboardMode == "shared" || profile.clipboardMode == "mac_to_guest" ||
            (profile.clipboardMode == "focused" && selected);
 }

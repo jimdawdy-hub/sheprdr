@@ -3,6 +3,9 @@
 #include "keys.h"
 #include <QLabel>
 #include <QBuffer>
+#include <QCheckBox>
+#include <QDialog>
+#include <QLayout>
 #include <QClipboard>
 #include <QMimeData>
 #include <QLineEdit>
@@ -149,6 +152,110 @@ private slots:
         QTest::keyClick(screen, Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
         QTRY_COMPARE(peer.releases.load(), 5);
         QCOMPARE(peer.keyUps[0x2a].load(), 1);
+    }
+
+    void broadcast_data() {
+        QTest::addColumn<QString>("mode");
+        for (auto mode : {"shared", "focused", "none"}) QTest::newRow(mode) << QString(mode);
+    }
+
+    void broadcast() {
+        QFETCH(QString, mode);
+        RdpPeer first, second;
+        MemoryStore store;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.id = p.label = "Primary";
+        p.port = first.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = first.identity.pin();
+        p.clipboardMode = mode;
+        Workspace window({p}, store);
+        p.id = p.label = "Secondary";
+        p.port = second.serverPort();
+        p.pin = second.identity.pin();
+        auto other = new Tile(p, store);
+        window.layout()->addWidget(other);
+        window.show();
+        window.activateWindow();
+        auto screens = window.findChildren<QWidget *>("screen");
+        for (auto c : window.findChildren<QPushButton *>("connection")) c->click();
+        QTRY_VERIFY(screens[0]->isVisible() && screens[1]->isVisible());
+        auto banner = window.findChild<QPushButton *>("broadcast");
+        QVERIFY(banner);
+        auto start = [&] {
+            banner->click();
+            auto dialog = window.findChild<QDialog *>("chooseDesktops");
+            QVERIFY(dialog);
+            QTRY_VERIFY(dialog->isActiveWindow());
+            auto begin = dialog->findChild<QPushButton *>("start");
+            auto choices = dialog->findChildren<QCheckBox *>();
+            QCOMPARE(choices.size(), 2);
+            QVERIFY(!begin->isEnabled());
+            choices.first()->click();
+            QVERIFY(!begin->isEnabled());
+            choices.last()->click();
+            QVERIFY(begin->isEnabled());
+            begin->click();
+            QTRY_VERIFY_WITH_TIMEOUT(banner->text().contains("Esc"), 1000);
+            QTRY_VERIFY_WITH_TIMEOUT(screens.first()->hasFocus(), 1500);
+        };
+        start();
+        QVERIFY(screens.first()->hasFocus());
+        sendKey(38, true);
+        sendKey(38, false);
+        QTRY_COMPARE(first.presses.load(), 1);
+        QTRY_COMPARE(second.presses.load(), 1);
+        QTest::mouseClick(screens.first(), Qt::LeftButton);
+        QTRY_VERIFY(first.clicks.load() > 0);
+        QCOMPARE(second.clicks.load(), 0);
+        QApplication::clipboard()->setText(QUuid::createUuid().toString());
+        QTest::qWait(250);
+        QCOMPARE(first.offers.load() + second.offers.load(), 0);
+        second.holdAck = true;
+        QTest::keyClick(screens.first(), Qt::Key_V, Qt::ControlModifier | Qt::AltModifier);
+        if (mode != "none") {
+            QTRY_COMPARE(first.keyUps[0x2f].load(), 1);
+            QTRY_COMPARE(second.offers.load(), 1);
+        } else {
+            QTest::qWait(120);
+            QCOMPARE(first.offers.load() + second.offers.load(), 0);
+        }
+        sendKey(37, true);
+        QTRY_COMPARE(second.presses.load(), 2);
+        QTest::keyClick(screens.first(), Qt::Key_Escape);
+        QTRY_VERIFY(!banner->text().contains("Esc"));
+        second.holdAck = false;
+        QTRY_COMPARE(second.releases.load(), 2);
+        QTest::qWait(150);
+        QCOMPARE(second.keyUps[0x2f].load(), 0);
+        start();
+        other->hide();
+        QTRY_VERIFY(!banner->text().contains("Esc"));
+        other->show();
+        screens.last()->setEnabled(false);
+        banner->click();
+        auto chooser = window.findChild<QDialog *>("chooseDesktops");
+        QVERIFY(chooser);
+        QCOMPARE(chooser->findChildren<QCheckBox *>().size(), 1);
+        chooser->reject();
+        QTRY_VERIFY(!window.findChild<QDialog *>("chooseDesktops"));
+        screens.last()->setEnabled(true);
+        start();
+        banner->click();
+        QVERIFY(!banner->text().contains("Esc"));
+        start();
+        auto active = QApplication::focusWidget();
+        QVERIFY(active);
+        QEvent blur(QEvent::WindowDeactivate);
+        QApplication::sendEvent(&window, &blur);
+        QVERIFY(!banner->text().contains("Esc"));
+        start();
+        QVERIFY(QMetaObject::invokeMethod(banner, "prepareForSleep", Q_ARG(bool, true)));
+        QVERIFY(!banner->text().contains("Esc"));
+        start();
+        second.drop = true;
+        QTRY_VERIFY(!banner->text().contains("Esc"));
     }
 
     void images() {
