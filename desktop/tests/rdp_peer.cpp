@@ -82,6 +82,11 @@ void RdpPeer::incomingConnection(qintptr socket) {
                 auto n = peer->GetEventHandles(peer, events, 32);
                 if (!n || WaitForMultipleObjects(n, events, FALSE, 10) == WAIT_FAILED ||
                     !peer->CheckFileDescriptor(peer)) break;
+                if (auto code = reason.exchange(0)) {
+                    freerdp_set_error_info(ctx->rdp, code);
+                    if (!freerdp_send_error_info(ctx->rdp)) qFatal("Cannot send disconnect reason");
+                    break;
+                }
                 auto now = std::chrono::steady_clock::now();
                 if (peer->activated && now >= next) {
                     if (!paint(ctx, ++frames)) break;

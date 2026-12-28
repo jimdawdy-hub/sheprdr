@@ -153,6 +153,35 @@ private slots:
     void changedCertificateStopsRetry() { rejectAutomaticSignIn(true); }
     void forgottenPasswordStopsRetry() { rejectAutomaticSignIn(false); }
 
+    void endSession_data() {
+        QTest::addColumn<uint>("reason");
+        QTest::newRow("takeover") << 0x05u; // ERRINFO_DISCONNECTED_BY_OTHER_CONNECTION
+        QTest::newRow("logout") << 0x0cu;   // ERRINFO_LOGOFF_BY_USER
+    }
+
+    void endSession() {
+        QFETCH(uint, reason);
+        MemoryStore store;
+        RdpPeer peer;
+        Profile p;
+        p.host = QHostAddress(QHostAddress::LocalHost).toString();
+        p.port = peer.serverPort();
+        p.size = QSize(800, 600);
+        p.pin = peer.identity.pin();
+        Tile tile(p, store);
+        tile.show();
+        auto button = tile.findChild<QPushButton *>("connection");
+        button->click();
+        QTRY_VERIFY(tile.findChild<QWidget *>("screen")->isVisible());
+        QSignalSpy connections(&peer, &QTcpServer::newConnection);
+        peer.reason = reason;
+        QTRY_COMPARE(button->text(), "Reconnect");
+        QVERIFY(!tile.findChild<QPushButton *>("cancelRetry")->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(&tile, "networkChanged"));
+        QTest::qWait(2200);
+        QCOMPARE(connections.size(), 0);
+    }
+
     void routeSwitch() {
         MemoryStore store;
         RdpPeer peer;
