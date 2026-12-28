@@ -68,7 +68,9 @@ static void unlock_routes(SheprdrMedia *media) {
     pthread_mutex_unlock(&media->locks[SHEPRDR_CAMERA]);
 }
 
-static void revoke(Route *route) {
+static void revoke(SheprdrMedia *media, SheprdrMediaKind kind) {
+    Route *route = &media->routes[kind];
+    if (kind == SHEPRDR_CAMERA && route->owner) route->owner->open[kind] = 0;
     free(route->packet);
     *route = (Route){0};
 }
@@ -78,7 +80,7 @@ static void disconnect_locked(SheprdrMediaSession *session) {
     for (size_t i = 0; i < kind_count; ++i) {
         session->open[i] = 0;
         Route *route = &session->media->routes[i];
-        if (route->owner == session) revoke(route);
+        if (route->owner == session) revoke(session->media, i);
     }
 }
 
@@ -173,7 +175,7 @@ bool sheprdr_media_permission(SheprdrMediaSession *session, SheprdrMediaKind kin
                          route->status.state == SHEPRDR_MEDIA_WAITING;
     if (pending) {
         if (allowed) update_capture(route, kind);
-        else revoke(route);
+        else revoke(media, kind);
     }
     pthread_mutex_unlock(&media->locks[kind]);
     return pending;
@@ -185,7 +187,7 @@ bool sheprdr_media_stop(SheprdrMediaSession *session, SheprdrMediaKind kind, uin
     pthread_mutex_lock(&media->locks[kind]);
     Route *route = &media->routes[kind];
     const bool current = route->owner == session && route->status.grant == grant;
-    if (current) revoke(route);
+    if (current) revoke(media, kind);
     pthread_mutex_unlock(&media->locks[kind]);
     return current;
 }
@@ -193,23 +195,32 @@ bool sheprdr_media_stop(SheprdrMediaSession *session, SheprdrMediaKind kind, uin
 void sheprdr_media_stop_all(SheprdrMedia *media) {
     if (!media) return;
     lock_routes(media);
-    for (size_t i = 0; i < kind_count; ++i) revoke(&media->routes[i]);
+    for (size_t i = 0; i < kind_count; ++i) revoke(media, i);
     unlock_routes(media);
 }
 
-uint64_t sheprdr_media_guest_open(SheprdrMediaSession *session, SheprdrMediaKind kind) {
-    if (!session || (unsigned)kind >= kind_count) return 0;
+static uint64_t guest_open(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t grant) {
+    if (!session) return 0;
     SheprdrMedia *media = session->media;
     pthread_mutex_lock(&media->locks[kind]);
     Route *route = &media->routes[kind];
     uint64_t open = 0;
-    if (session->connected && !session->open[kind]) {
+    const bool ready = route->owner == session && route->status.state == SHEPRDR_MEDIA_READY;
+    const bool allowed = kind == SHEPRDR_MICROPHONE || (ready && route->status.grant == grant);
+    if (session->connected && !session->open[kind] && allowed) {
         open = session->open[kind] = ++media->serial;
-        if (route->owner == session && route->status.state == SHEPRDR_MEDIA_READY)
-            update_capture(route, kind);
+        if (ready) update_capture(route, kind);
     }
     pthread_mutex_unlock(&media->locks[kind]);
     return open;
+}
+
+uint64_t sheprdr_media_guest_open_microphone(SheprdrMediaSession *session) {
+    return guest_open(session, SHEPRDR_MICROPHONE, 0);
+}
+
+uint64_t sheprdr_media_guest_open_camera(SheprdrMediaSession *session, uint64_t advertised_grant) {
+    return guest_open(session, SHEPRDR_CAMERA, advertised_grant);
 }
 
 bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t open) {

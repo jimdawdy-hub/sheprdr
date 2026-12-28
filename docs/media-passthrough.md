@@ -133,8 +133,32 @@ The app still disables microphone redirection. A live transport should wake
 on each submitted packet and use a timer for idle silence. Pass the source
 its capture ID, rate and packet size together. Serialize sends with close
 and format changes, and isolate channel errors from the desktop. The
-experiment does not measure latency or
-exercise physical capture, echo control or Windows.
+experiment does not measure latency or exercise physical capture, echo
+control or Windows.
+
+### Reproduce the camera experiment
+
+The same command runs the [camera test](../bridges/freerdp-bridge/tests/camera_test.c).
+Only that target compiles the pinned RDPECAM client and the
+[private adapter](../bridges/freerdp-bridge/rdp_camera.c). The adapter builds
+the device source directly to reuse FreeRDP's internal stop and error replies.
+Recheck those calls and the stream layout on every pin change.
+
+The test negotiates one generic camera with the authorized guest and compares
+a 640 × 360 NV12 frame byte for byte. It advertises 15 fps without measuring
+playback speed. No encoder or physical camera participates. Use this raw format
+to check routing only. The transport must serialize sends and channel callbacks,
+wake on Stop, and check for idle streams using FreeRDP's monotonic clock.
+
+Keep frames in the controller until the guest requests one. Otherwise FreeRDP
+can hold a frame across Stop. Revoking a camera grant also retires its guest
+open, so a replacement camera cannot inherit it. A silent microphone can keep
+its channel open across a local mute.
+
+The stock enumerator sends no update when permission arrives after negotiation
+or when sharing stops. The test observes no removal message and uses fresh
+negotiation to announce another camera. Verify live removal and re-addition
+with Windows Camera and Chrome before relying on either behavior.
 
 ### Audio and camera quality
 
