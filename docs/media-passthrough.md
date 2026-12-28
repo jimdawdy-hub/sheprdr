@@ -4,6 +4,8 @@ Proposed design for [Sheprdr #42](https://github.com/jimdawdy-hub/sheprdr/issues
 The first target is an Intel Mac connecting to a compatible Windows 11 host over
 native RDP. The shared design must also support a future Windows client.
 The features and performance targets below still need hardware verification.
+The Mac build now has an opt-in [microphone test path](#test-the-mac-microphone).
+Camera redirection remains a synthetic experiment.
 
 ## What the user can do
 
@@ -63,10 +65,9 @@ UI must confirm the move, revoke the old grant, and release the old source
 before it requests the new one. A guest open and permission together issue a
 capture ID. Save it with the source. Never fetch a fresh ID for an old callback.
 
-The provider negotiates a format and submits complete packets. The controller
-retains only the latest packet for each route and drops input on contention.
-It expires audio at 100 ms and video at 250 ms. These limits bound queue age.
-Measure end-to-end latency separately.
+The controller keeps up to 100 ms of mono PCM in arrival order and only the
+latest video frame. It drops input on lock contention. Audio expires at 100 ms
+and video at 250 ms. Measure end-to-end latency separately.
 
 | Client | Capture | Echo control to evaluate | Hardware H.264 candidate | Local preferences |
 | --- | --- | --- | --- | --- |
@@ -127,14 +128,67 @@ The selected guest receives a synthetic packet
 after permission. Both guests receive silence while sharing is off. The test
 also stops and resumes sharing on one open channel.
 
-Only the test executable registers the [provider](../bridges/freerdp-bridge/rdp_audin.c).
-It calls send once per packet on the same thread as the channel callbacks.
-The app still disables microphone redirection. A live transport should wake
-on each submitted packet and use a timer for idle silence. Pass the source
-its capture ID, rate and packet size together. Serialize sends with close
-and format changes, and isolate channel errors from the desktop. The
-experiment does not measure latency or exercise physical capture, echo
-control or Windows.
+The [provider](../bridges/freerdp-bridge/rdp_audin.c) runs on the RDP worker
+when the Mac enables microphone support before connecting. The worker wakes
+on submitted audio and paces silence while the guest has an open channel
+without a grant. Synchronous dynamic channels keep sends, format changes
+and close on that worker. They also change scheduling for other channels
+on that connection, including graphics. Existing connections retain their
+original channel settings until reconnect.
+
+The [Mac input](../app/Sheprdr/Tiles/MacMicrophone.swift) uses the selected
+input and the current Mac output for Apple's voice processing. A separate
+worker resamples mono audio to the guest rate. It carries an unfinished packet
+across callbacks so a large input buffer cannot displace that fragment in the
+transport queue. Each new capture gets a fresh converter, rate, packet size
+and capture ID. Stop invalidates the ID before shutting down the audio unit.
+
+### Test the Mac microphone
+
+Use the packaged app on an Intel Mac and a Windows 11 RDP host with audio
+recording redirection allowed. A second desktop helps check isolation.
+Record the build, OS versions, input type and results. Keep test recordings
+local and use a short, non-sensitive phrase.
+
+1. **Local test.** Open Settings → Audio & Video. Check that opening the
+   page leaves the microphone idle. Click Test Microphone, grant access,
+   speak and check the meter. Leave the tab and check the Mac recording
+   indicator. If you deny access, confirm that the desktop still works and
+   the app offers to open System Settings.
+2. **Guest request first.** Enable microphone sharing and reconnect. Start
+   Windows Sound Recorder with the redirected input selected. Expect silence
+   and no Mac capture while sharing is Off. Approve the named desktop from
+   its microphone button. Check the banner, speak, then click Stop All while
+   recording. Speak again. Listen for speech only in the approved interval.
+   Resume on the same connection. Repeat with a browser that has permission
+   to record on the guest.
+3. **Permission first.** With all guest recording apps closed, grant sharing.
+   Check for Ready and an idle device. Open a recorder and look for Capturing.
+   Close it and check whether the guest releases the channel. In the tile’s
+   Connection Doctor, record the negotiated rate and frames per packet.
+4. **Isolation.** Keep two desktops open. Try focus changes, zoom, a pop-out,
+   speaker mute and keyboard broadcast. Check that only the named desktop
+   receives speech. Cancel a move, then approve it. Confirm the first guest
+   falls silent before the second receives sound. Stop from a pop-out.
+5. **Recovery.** While sharing, test sleep, disconnect, reconnect, quit and
+   unplug separately. Check that the input is released and no other device
+   takes over. Each restart requires another Share action. Check that a host
+   refusing redirection leaves the ordinary desktop usable.
+6. **Quality.** Try built-in, USB, wired and Bluetooth inputs. Speak in a
+   call with Mac speakers on and a remote listener checking for echo. Mute
+   the last audible desktop while talking. Check for gaps, added latency
+   and the delay between Stop and hardware release. Repeat with xrdp when
+   available, especially with its larger packets.
+
+For the graphics comparison, repeat the same scrolling and typing workload
+with identical resolution, network and host. Start each run with a new RDP
+connection. Compare support disabled, support enabled with sharing Off, and
+active capture. Use the [frame counters](../README.md#test-and-troubleshoot) by launching the app
+from the checkout with `SHEPRDR_FRAME_STATS=1 app/.build/Sheprdr.app/Contents/MacOS/Sheprdr`.
+Compare changes in `rdp.drawn` and `rdp.coalesced` over equal intervals within
+each connection generation. Measure keypress-to-display delay separately,
+for example by filming the key and screen together. Frame counters alone
+cannot measure typing delay.
 
 ### Reproduce the camera experiment
 
@@ -186,7 +240,8 @@ before writing an encoder. Verify actual hardware use. If unavailable, try
 efficient negotiated MJPEG or lower resolution and frame rate. Report
 unsupported combinations instead of silently starting CPU-heavy H.264 encoding.
 
-Target 48 kHz mono audio with negotiated fallback, under 100 ms additional
+Target 44.1 kHz mono for the Windows and xrdp offers above, with 48 kHz
+when negotiated. Aim for under 100 ms additional
 microphone latency on a LAN, camera startup under 3 seconds and camera latency
 under 250 ms. Block new media delivery immediately on Stop and aim to release
 hardware within 250 ms. Measure these independently of packets already in flight.
