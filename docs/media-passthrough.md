@@ -4,9 +4,9 @@ Proposed design for [Sheprdr #42](https://github.com/jimdawdy-hub/sheprdr/issues
 The first target is an Intel Mac connecting to a compatible Windows 11 host over
 native RDP. The shared design must also support a future Windows client.
 The features and performance targets below still need hardware verification.
-The Mac build now has an opt-in [microphone test path](#test-the-mac-microphone).
-The RDP bridge can redirect camera frames. The Mac app still leaves the
-camera channel disabled until the capture and permission controls are ready.
+The Mac app has separate opt-in [microphone](#test-the-mac-microphone) and
+[camera](#test-the-mac-camera) test paths. Camera checks with a simulated
+desktop do not establish compatibility with Windows or a physical camera.
 
 ## What the user can do
 
@@ -265,7 +265,9 @@ Use `sheprdr_media_request_camera` to fix the H.264 dimensions and frame rate
 for one grant. Start the encoder only when the guest opens that grant.
 Submit pictures in decoding order with the capture ID saved at startup.
 Use `sheprdr_rdp_clock_ms` to timestamp each frame before encoding.
-The controller holds one picture until the guest requests it. After a drop
+The controller holds one picture until the guest requests it. Check
+`sheprdr_media_video_ready` before encoding to skip raw frames while a previous
+picture is queued. After a drop
 or an expired reference, the next picture must be independently decodable.
 Force a keyframe with parameter sets if `sheprdr_media_submit_video` returns
 false and the capture ID is still current.
@@ -274,6 +276,47 @@ The RDP worker handles camera announcements, sample requests, writes, and
 idle release. A failed camera write stops camera sharing on that connection.
 Reconnect before trying again. Recheck the private FreeRDP stream and
 listener callbacks whenever the pinned version changes.
+
+### Test the Mac camera
+
+Use an Intel Mac and a Windows 11 RDP host that allows camera redirection.
+Record the app revision, operating systems, camera type, and guest app for
+each check. Keep test footage and private device identifiers out of logs.
+
+1. Open **Settings → Audio & Video**. Check that connecting and opening
+   Settings leave the camera light off. Select **Preview Camera**. Deny access
+   once and check that the desktop still works. Allow access and repeat.
+   Confirm local video stops on tab change, minimize, hide, or close.
+2. Enable camera sharing for new connections and reconnect. Choose **More →
+   Select Camera** for a desktop override. Share from the tile. Lock the Mac
+   while the permission prompt is open. Answering after unlock must leave
+   sharing off. Repeat with a live camera, then with sleep and user switching.
+3. Share again. **Waiting for desktop support** means no announcement has
+   gone out. Check host redirection policy if this persists. Expect this
+   state with xrdp. **Ready** means the camera announcement was sent. Check
+   what Windows actually lists before opening an app.
+4. Choose **Sheprdr Camera** in Windows Camera, then in Chrome. Check opening,
+   closing, switching apps, and opening the second app before closing the first.
+   The bridge accepts only one device channel per share. Confirm the camera
+   light goes out after the guest stops requesting pictures. Click Stop,
+   record when video ends and when the device disappears, then share again
+   without reconnecting.
+5. With two desktops, cancel a move and verify the first still receives
+   video. Approve the move and verify only the second receives video.
+   Share the microphone to the other desktop. Check the banner in a pop-out,
+   mute the speaker, then use **Stop All**. Disconnect, unplug and reconnect
+   the camera separately. Each requires a new local Share action.
+6. Try Low, Balanced and High with built-in and external cameras. A camera
+   without the requested mode or a Mac without a hardware encoder should
+   report a problem. Check latency, frame loss, CPU use and hardware release
+   during the meeting test below.
+
+The [Mac capture adapter](../app/Sheprdr/Tiles/MacCamera.swift) requests
+[hardware encoding](https://developer.apple.com/documentation/videotoolbox/kvtvideoencoderspecification_requirehardwareacceleratedvideoencoder)
+and checks the encoder in use. Preview uses a separate local capture session.
+Video sharing and quality preferences stay on the Mac. This implementation
+offers three presets. Custom settings in the proposed TOML format below are
+still pending.
 
 ### Audio and camera quality
 

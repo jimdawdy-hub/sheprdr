@@ -211,6 +211,17 @@ Microphone sharing is experimental and starts off. In **Settings → Audio & Vid
 
 Switching desktops and muting speakers keep the original destination by default. To use a different input for one desktop, choose **More → Select Microphone** on its tile. If the Mac's output changes, share again to use the new output for echo cancellation. During capture, **Connection Doctor** shows callback sizes and audio drops. See the [Mac microphone test checklist](docs/media-passthrough.md#test-the-mac-microphone) for hardware checks and troubleshooting.
 
+### Try the camera on a Mac
+
+Camera sharing is experimental and starts off. It targets Windows RDP desktops with camera redirection enabled. Linux desktops running xrdp do not support this test.
+
+1. In **Settings → Audio & Video**, select a camera and quality. **Preview Camera** shows local video only. Leave the tab to stop previewing.
+2. Enable camera sharing for new RDP connections. Connect or reconnect the Windows desktop. Click its camera button, check the device and destination, and approve access.
+3. Select **Sheprdr Camera** in the remote app. **Waiting for desktop support** means the camera has yet to be announced. **Ready** means Sheprdr sent the announcement. **Capturing** means the remote app has opened the stream.
+4. Click the camera again to stop video or **Stop All** to stop both camera and microphone. Each can go to a different desktop. The banner names their destinations.
+
+Use **More → Select Camera** for a desktop-specific camera or quality. Remote video requires hardware H.264 encoding on the Mac. See the [camera test checklist](docs/media-passthrough.md#test-the-mac-camera) for the remaining hardware checks.
+
 ### Broadcast to selected desktops
 
 Open **Broadcast Mode** from **View** or **⌘K**. Check the names and addresses of at least two connected desktops visible in the main window, then click **Start Broadcast**. The red banner shows the count. Each recipient has a red border.
