@@ -77,6 +77,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var keyboardMonitor: Any?
     private var workspaceObservers: [NSObjectProtocol] = []
     var workspaceEvents = NSWorkspace.shared.notificationCenter
+    var screenEvents: NotificationCenter = DistributedNotificationCenter.default()
     var network = WorkspaceNetwork()
     var recoveryProbe: (String, UInt16) async -> Bool = { host, port in
         await ConnectionProbe.tcp(host: host, port: port) == .open
@@ -262,6 +263,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for connection in connecting.values { connection.cancel() }
         recovery.removeAll()
         if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
+        screenEvents.removeObserver(self)
         for observer in workspaceObservers { workspaceEvents.removeObserver(observer) }
         for (id, connection) in sessions {
             stopAudio(id)
@@ -965,6 +967,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return handled ? nil : event
         }
+        // A screen lock need not change the active login session. Unlock never
+        // restores a grant, even if the permission prompt outlives the lock.
+        screenEvents.addObserver(self, selector: #selector(screenLocked(_:)),
+                                 name: .init("com.apple.screenIsLocked"), object: nil)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, NSWorkspace.sessionDidResignActiveNotification] {
             let observer = workspaceEvents.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -987,6 +993,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.online = available
             self?.recoverConnections()
         }
+    }
+
+    @objc private func screenLocked(_ notification: Notification) {
+        microphone.stop()
+        clearInput()
     }
 
     @objc private func gridScrolled() {
