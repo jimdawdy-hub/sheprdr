@@ -90,6 +90,20 @@ static UINT close_retired(IWTSVirtualChannelCallback *callback) {
     return CHANNEL_RC_OK;
 }
 
+static void retire_channel(CameraDevice *device) {
+    GENERIC_CHANNEL_CALLBACK *channel = device->hlistener->channel_callback;
+    if (!channel) return;
+    // Idle capture can leave a protocol stream open. A guest Stop can also
+    // leave a sample request pointing at the channel being displaced.
+    CameraDeviceStream *stream = &device->streams[0];
+    if (stream->streaming) ecam_dev_stop_stream(device, 0);
+    stream->hSampleReqChannel = NULL;
+    stream->samplesRequested = 0;
+    channel->plugin = &device->ecam->iface;
+    channel->iface.OnDataReceived = retired_request;
+    channel->iface.OnClose = close_retired;
+}
+
 static UINT close_device(IWTSVirtualChannelCallback *callback) {
     CameraDevice *device = (CameraDevice *)((GENERIC_CHANNEL_CALLBACK *)callback)->plugin;
     device->hlistener->channel_callback = NULL;
@@ -99,12 +113,16 @@ static UINT close_device(IWTSVirtualChannelCallback *callback) {
 static UINT connect_device(IWTSListenerCallback *listener, IWTSVirtualChannel *channel, BYTE *data,
                            BOOL *accept, IWTSVirtualChannelCallback **callback) {
     GENERIC_LISTENER_CALLBACK *incoming = (GENERIC_LISTENER_CALLBACK *)listener;
-    if (incoming->channel_callback) {
+    CameraDevice *device = (CameraDevice *)incoming->plugin;
+    RDPCamera *camera = (RDPCamera *)device->ihal;
+    SheprdrMediaStatus status = sheprdr_media_status(camera->session, SHEPRDR_CAMERA);
+    if (camera->open || status.grant != camera->grant || status.state != SHEPRDR_MEDIA_READY) {
         *accept = FALSE;
         return CHANNEL_RC_OK;
     }
     UINT result = ecam_dev_on_new_channel_connection(listener, channel, data, accept, callback);
     if (result == CHANNEL_RC_OK) {
+        retire_channel(device);
         incoming->channel_callback = (GENERIC_CHANNEL_CALLBACK *)*callback;
         (*callback)->OnClose = close_device;
     }
@@ -113,12 +131,7 @@ static UINT connect_device(IWTSListenerCallback *listener, IWTSVirtualChannel *c
 
 static void forget_device(RDPCamera *camera) {
     CameraDevice *device = camera->device;
-    GENERIC_CHANNEL_CALLBACK *channel = device->hlistener->channel_callback;
-    if (channel) {
-        channel->plugin = &device->ecam->iface;
-        channel->iface.OnDataReceived = retired_request;
-        channel->iface.OnClose = close_retired;
-    }
+    retire_channel(device);
     ecam_dev_destroy(device);
     camera->device = NULL;
     camera->grant = 0;
