@@ -277,6 +277,38 @@ idle release. A failed camera write stops camera sharing on that connection.
 Reconnect before trying again. Recheck the private FreeRDP stream and
 listener callbacks whenever the pinned version changes.
 
+### Receive the Mac camera on Arch Linux
+
+The [optional receiver](../scripts/xrdp_camera.py) connects to the current
+desktop through [xrdp's channel API](https://github.com/neutrinolabs/xrdp/blob/v0.10.6.1/xrdpapi/xrdpapi.c).
+It uses the same camera channel as the Windows path. It does not listen on a
+network port or save pictures. It supports the three Sheprdr H.264 presets.
+
+1. On the Linux desktop, use xrdp 0.10.6.1 with dynamic channels enabled.
+   Install Python 3, FFmpeg, `v4l-utils`, `v4l2loopback-dkms` and the header
+   package for the running kernel.
+2. Reserve a private loopback webcam for the desktop user. On a machine
+   with no existing loopback devices, load it with
+   `sudo modprobe v4l2loopback devices=1 video_nr=42 card_label='"Sheprdr Camera"' exclusive_caps=1`.
+   For this boot, run `sudo chown "$USER" /dev/video42` and
+   `sudo chmod 600 /dev/video42`. Check that `v4l2-ctl -d /dev/video42 -D`
+   reports **Sheprdr Camera**. The receiver refuses a shared device.
+3. Enable camera sharing on the Mac and reconnect. Inside the xrdp desktop,
+   run `python3 scripts/xrdp_camera.py` from this checkout as the desktop user.
+   Leave the terminal open. Within two minutes, share the Mac camera with this tile.
+4. Wait for **Sending**. Open Zoom and choose **Sheprdr Camera**. Try one
+   camera app at a time. Other processes running as this Linux user can read
+   the same virtual camera during a share.
+5. Click **Stop All** on the Mac to end sharing. Closing Zoom leaves the
+   receiver running. Pressing Ctrl+C in the terminal ends the receiver,
+   but the Mac's permission remains until you stop sharing there.
+   Start the receiver again for the next share.
+
+The xrdp API delivers a byte stream. The receiver uses the next picture's
+header to identify the end of the current picture. It discards the last
+buffered picture when sharing ends. Run `python3 -B scripts/tests/test_xrdp_camera.py`
+to test the receiver without a desktop or physical camera.
+
 ### Test the Mac camera
 
 Use an Intel Mac and a Windows 11 RDP host that allows camera redirection.
@@ -293,11 +325,13 @@ each check. Keep test footage and private device identifiers out of logs.
    sharing off. Repeat with a live camera, then with sleep and user switching.
 3. Share again. **Waiting for desktop support** means no announcement has
    gone out. Check host redirection policy if this persists. Expect this
-   state with xrdp. **Ready** means the camera announcement was sent. Check
+   state with xrdp until the receiver starts. **Ready** means the camera announcement was sent. Check
    what Windows actually lists before opening an app.
 4. Choose **Sheprdr Camera** in Windows Camera, then in Chrome. Check opening,
    closing, switching apps, and opening the second app before closing the first.
-   The bridge accepts only one device channel per share. Confirm the camera
+   The bridge lets a new channel replace an inactive one. A second channel
+   must leave a live capture alone. Check **More → Connection Doctor** for
+   requests and the counts of frames queued and sent. Confirm the camera
    light goes out after the guest stops requesting pictures. Click Stop,
    record when video ends and when the device disappears, then share again
    without reconnecting.
@@ -436,8 +470,8 @@ own Phase 0 hardware evidence before production controls can ship.
    dropped frames, latency and release time.
 3. **Apple Silicon and Linux guests.** Repeat Mac acceptance checks. Test
    [xrdp microphone redirection](https://github.com/neutrinolabs/xrdp/wiki/How-to-set-up-audio-redirection)
-   with the required audio modules. Treat upstream xrdp camera redirection as
-   unsupported for this release.
+   with the required audio modules. Verify the optional xrdp camera receiver
+   separately from built-in Windows camera redirection.
 4. **Linux client.** Implement native capture and permissions, test X11 and
    Wayland, and reuse the same device ownership and RDP tests.
 5. **Windows client.** Implement the Windows adapters independently of the

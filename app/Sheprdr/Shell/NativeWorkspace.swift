@@ -1986,7 +1986,7 @@ extension NativeWorkspace {
         switch problem {
         case .permission: detail = "Allow Sheprdr to use the camera in Privacy & Security, then try again."
         case .device: detail = "Reconnect the camera or choose More → Select Camera on the desktop."
-        case .channel: detail = "Check camera redirection on the Windows desktop, then reconnect."
+        case .channel: detail = "Reconnect and check Windows camera redirection or restart the Sheprdr Camera receiver on Linux xrdp."
         case .encoder: detail = "Hardware video encoding is unavailable. Close other video apps or try Low quality."
         case .format: detail = "Choose a lower quality in Settings → Audio & Video or use another camera."
         case .capture: detail = "Close other camera apps and try Preview Camera in Settings → Audio & Video."
