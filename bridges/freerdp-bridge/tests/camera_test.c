@@ -289,6 +289,39 @@ static void send_requested_keyframe(Guest *guest, PeerChannel *pictures, Sheprdr
     assert(pictures->data[1] == CAM_MSG_ID_SampleResponse && !memcmp(pictures->data + 3, key, sizeof(key)));
 }
 
+typedef enum { before_start, after_start, repeated_stop } PictureChannelRetry;
+
+static void restart_picture_channel(SheprdrMediaSession *session, PictureChannelRetry retry) {
+    Guest guest = {0};
+    PeerChannel pictures = {0};
+    uint64_t grant = sheprdr_media_request_camera(session, 1, (SheprdrCameraFormat){1280, 720, 30});
+    assert(sheprdr_media_permission(session, SHEPRDR_CAMERA, grant, true));
+    activate_without_format_list(&guest, session);
+    if (retry == before_start) peer_open(&guest.device, &pictures);
+    open_format(&guest.stream, hd);
+    if (retry != before_start) peer_open(&guest.device, &pictures);
+    uint64_t previous = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
+    assert(previous);
+
+    // Stop before the first picture request or Stop twice after a completed request.
+    if (retry == repeated_stop) {
+        request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
+        send_requested_keyframe(&guest, &pictures, session, previous);
+        request(&guest.stream, CAM_MSG_ID_StopStreamsRequest, CAM_MSG_ID_SuccessResponse);
+    }
+    request(&guest.stream, CAM_MSG_ID_StopStreamsRequest, CAM_MSG_ID_SuccessResponse);
+    request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
+    assert(!sheprdr_media_status(session, SHEPRDR_CAMERA).capture);
+    open_format(&guest.stream, hd);
+    uint64_t fresh = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
+    assert(fresh && fresh != previous);
+    request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
+    send_requested_keyframe(&guest, &pictures, session, fresh);
+    peer_close(&pictures);
+    close_guest(&guest);
+    assert(sheprdr_media_stop(session, SHEPRDR_CAMERA, grant));
+}
+
 static void windows_channels(SheprdrMediaSession *session, bool open_before_start) {
     Guest guest = {0};
     PeerChannel discovery = {0}, properties = {0}, pictures = {0};
@@ -362,17 +395,16 @@ static void windows_channels(SheprdrMediaSession *session, bool open_before_star
     request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
     peer_open(&guest.device, &while_stopped);
 
-    // The previous stream's unused channel stays retired. A new channel
-    // opened during Stop can request pictures once this stream starts.
+    // The same starter can use picture channels opened before or during Stop.
     open_format(&guest.stream, hd);
     uint64_t retry = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
     assert(retry && retry != resumed);
     assert(rdp_camera_send(guest.owner.video, 2) == CHANNEL_RC_OK);
     assert(!sheprdr_media_status(session, SHEPRDR_CAMERA).video_requested);
-    request(&unused, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
+    request(&unused, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
+    peer_close(&unused);
     request(&while_stopped, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
     request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
-    peer_close(&unused);
     peer_close(&while_stopped);
     request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
     send_requested_keyframe(&guest, &pictures, session, retry);
@@ -397,7 +429,7 @@ static void windows_channels(SheprdrMediaSession *session, bool open_before_star
     open_format(&guest.stream, hd);
     uint64_t restarted = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
     assert(restarted && restarted != capture);
-    request(&unused, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
+    request(&unused, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
     peer_close(&unused);
     request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
     send_requested_keyframe(&guest, &pictures, session, restarted);
@@ -569,6 +601,9 @@ int main(void) {
     SheprdrMediaSession *office = sheprdr_media_connect(media, "office", 1);
     SheprdrMediaSession *other = sheprdr_media_connect(media, "other", 1);
     before_media_type_list(office);
+    restart_picture_channel(office, repeated_stop);
+    restart_picture_channel(office, after_start);
+    restart_picture_channel(office, before_start);
     windows_channels(office, false);
     windows_channels(office, true);
     h264_passthrough(office);
