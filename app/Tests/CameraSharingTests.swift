@@ -1,0 +1,201 @@
+#if canImport(CSheprdrRDP)
+import CSheprdrRDP
+import Foundation
+import Testing
+@testable import SheprdrCompanion
+
+@MainActor
+final class TestCamera: CameraInput {
+    let builtIn = CameraDevice(uid: "internal", name: "Front")
+    let usb = CameraDevice(uid: "external", name: "USB")
+    var devices: [CameraDevice] { unplugged ? [usb] : [builtIn, usb] }
+    var defaultUID: String? { usb.uid }
+    var unplugged = false
+    var authorized = true
+    var requests: [@MainActor (Bool) -> Void] = []
+    var starts: [(CameraDevice, CameraQuality, CameraFeed?)] = []
+    var failures: [@MainActor (CameraProblem) -> Void] = []
+    var running = false
+
+    func requestPermission(_ reply: @escaping @MainActor (Bool) -> Void) { requests.append(reply) }
+    func isConnected(_ device: CameraDevice) -> Bool { devices.contains(device) }
+    func start(_ device: CameraDevice, quality: CameraQuality, feed: CameraFeed?,
+               failure: @escaping @MainActor (CameraProblem) -> Void) {
+        #expect(!running)
+        starts.append((device, quality, feed))
+        failures.append(failure)
+        running = true
+    }
+    func stop() { running = false }
+}
+
+@MainActor
+struct CameraSharingTests {
+    let input = TestCamera()
+    let defaults = UserDefaults(suiteName: UUID().uuidString)!
+    let mic: MicrophoneSharing
+    let camera: CameraSharing
+    let office: MediaRoute
+    let other: MediaRoute
+
+    init() throws {
+        let mic = MicrophoneSharing(input: TestMicrophone(), defaults: defaults)
+        self.mic = mic
+        camera = CameraSharing(input: input, defaults: defaults)
+        camera.enabled = true
+        office = try #require(mic.routeForConnection("office", generation: 1, cameraEnabled: camera.enabled))
+        other = try #require(mic.routeForConnection("other", generation: 1, cameraEnabled: true))
+    }
+
+    private func ask() {
+        camera.share(office, label: "Office", device: input.builtIn) { _ in true }
+    }
+
+    private func open(_ route: MediaRoute) throws -> CameraFeed {
+        let grant = sheprdr_media_status(route.raw, SHEPRDR_CAMERA).grant
+        sheprdr_media_camera_announced(route.raw, grant, true)
+        try #require(sheprdr_media_guest_open_camera(route.raw, grant) != 0)
+        camera.refresh()
+        return try #require(input.starts.last?.2)
+    }
+
+    @Test func independentlyOptedInChannelsUseOneSessionAndNeverAutoStart() throws {
+        #expect(!CameraSharing(input: input, defaults: UserDefaults(suiteName: UUID().uuidString)!).enabled)
+        #expect(office.cameraEnabled && !office.microphoneEnabled)
+        mic.enabled = true
+        let both = try #require(mic.routeForConnection("both", generation: 1, cameraEnabled: true))
+        #expect(both.cameraEnabled && both.microphoneEnabled)
+        let audio = try #require(mic.routeForConnection("mic", generation: 1))
+        #expect(audio.microphoneEnabled && !audio.cameraEnabled)
+        camera.share(audio, label: "Audio", device: input.usb) { _ in true }
+        #expect(input.requests.isEmpty && input.starts.isEmpty && camera.owner == nil)
+        let grant = sheprdr_media_request(both.raw, SHEPRDR_MICROPHONE, 5)
+        #expect(sheprdr_media_permission(both.raw, SHEPRDR_MICROPHONE, grant, true))
+        camera.share(both, label: "Both", device: input.usb) { _ in true }
+        input.requests[0](true)
+        _ = try open(both)
+        sheprdr_media_camera_failed(both.raw)
+        camera.refresh()
+        #expect(!input.running && camera.owner == nil)
+        #expect(sheprdr_media_status(both.raw, SHEPRDR_MICROPHONE).grant == grant)
+    }
+
+    @Test func noHardwareUntilPermissionAndGuestOpenAndNoStaleFrames() throws {
+        ask()
+        #expect(camera.state == .waiting && input.starts.isEmpty)
+        let grant = sheprdr_media_status(office.raw, SHEPRDR_CAMERA).grant
+        #expect(sheprdr_media_guest_open_camera(office.raw, grant) == 0)
+        input.requests[0](true)
+        #expect(camera.state == .waitingForDesktop && !input.running)
+        sheprdr_media_camera_announced(office.raw, grant, true)
+        camera.refresh()
+        #expect(camera.state == .ready && !input.running)
+        let stream = sheprdr_media_guest_open_camera(office.raw, grant)
+        camera.refresh()
+        #expect(camera.state == .capturing && input.running)
+        let feed = try #require(input.starts.first?.2)
+        let picture = try #require(CameraPicture(avcc: Data([2, 0x65, 1]), lengthSize: 1,
+            parameterSets: [Data([0x67, 1]), Data([0x68, 2])]))
+        #expect(feed.wantsFrame)
+        #expect(feed.submit(picture, sequence: 1, recorded: 10))
+        #expect(!feed.wantsFrame)
+        var bytes = [UInt8](repeating: 0, count: 100)
+        let capture = sheprdr_media_status(office.raw, SHEPRDR_CAMERA).capture
+        #expect(sheprdr_media_take(other.raw, SHEPRDR_CAMERA, capture, &bytes, 100, 11) == 0)
+        #expect(sheprdr_media_take(office.raw, SHEPRDR_CAMERA, capture, &bytes, 100, 11) == picture.bytes.count)
+        #expect(feed.wantsFrame)
+        #expect(sheprdr_media_guest_close(office.raw, SHEPRDR_CAMERA, stream))
+        camera.refresh()
+        #expect(!input.running && camera.state == .ready)
+        let fresh = try open(office)
+        input.failures[0](.capture)
+        #expect(input.running && !feed.wantsFrame)
+        #expect(!feed.submit(picture, sequence: 2, recorded: 12))
+        #expect(fresh.submit(picture, sequence: 1, recorded: 13))
+        camera.enabled = false
+        #expect(!fresh.wantsFrame && !input.running && camera.state == .off)
+        #expect(!fresh.submit(picture, sequence: 2, recorded: 14))
+    }
+
+    @Test func confirmationAndPermissionCannotSurviveStopOrReconnect() throws {
+        camera.share(office, label: "Office", device: input.builtIn) { _ in camera.stop(); return true }
+        #expect(input.requests.isEmpty)
+        ask()
+        camera.stop()
+        ask()
+        input.requests[0](true)
+        #expect(camera.state == .waiting)
+        input.requests[1](false)
+        #expect(camera.state == .off && !input.running)
+        ask()
+        let replacement = try #require(mic.routeForConnection("office", generation: 2, cameraEnabled: true))
+        input.requests[2](true)
+        #expect(camera.owner == nil && !input.running)
+        #expect(sheprdr_media_status(replacement.raw, SHEPRDR_CAMERA).grant == 0)
+    }
+
+    @Test func moveCancellationUnplugAndRevocationNeverSelectAnotherDevice() throws {
+        ask()
+        input.requests[0](true)
+        let old = try open(office)
+        camera.share(other, label: "Other", device: input.usb) { previous in
+            #expect(previous == "Office")
+            return false
+        }
+        #expect(old.wantsFrame && input.running && input.requests.count == 1)
+        camera.share(other, label: "Other", device: input.builtIn) { $0 == "Office" }
+        #expect(!input.running && !old.wantsFrame && camera.owner == other.tile)
+        input.requests[1](true)
+        _ = try open(other)
+        input.unplugged = true
+        camera.refresh()
+        #expect(!input.running && camera.owner == nil && input.starts.count == 2)
+        input.unplugged = false
+        ask()
+        input.requests[2](true)
+        _ = try open(office)
+        input.authorized = false
+        camera.refresh()
+        #expect(!input.running && camera.owner == nil)
+    }
+
+    @Test func previewStaysLocalAndNeverTakesAnActiveShare() throws {
+        camera.startPreview(input.usb)
+        camera.stopPreview()
+        input.requests[0](true)
+        #expect(!input.running)
+        camera.startPreview(input.usb)
+        input.requests[1](true)
+        #expect(input.running && input.starts[0].2 == nil && camera.owner == nil)
+        #expect(sheprdr_media_status(office.raw, SHEPRDR_CAMERA).grant == 0)
+        camera.stopPreview()
+        ask()
+        input.requests[2](true)
+        _ = try open(office)
+        camera.startPreview(input.usb)
+        #expect(input.requests.count == 3 && !camera.previewing && input.running)
+        input.failures[1](.capture)
+        #expect(camera.owner == nil && !input.running)
+    }
+
+    @Test func preferencesAreLocalAndChangingActiveQualityStopsTheCamera() throws {
+        #expect(camera.device(for: nil) == input.usb && camera.quality(for: nil) == .balanced)
+        camera.select(input.builtIn, for: nil)
+        camera.setQuality(.low, for: "office")
+        #expect(camera.device(for: "office") == input.builtIn)
+        ask()
+        input.requests[0](true)
+        _ = try open(office)
+        let video = sheprdr_media_status(office.raw, SHEPRDR_CAMERA).video
+        #expect(video.width == 640 && video.height == 360 && video.fps == 15)
+        camera.setQuality(.high, for: nil)
+        #expect(input.running)
+        camera.setQuality(nil, for: "office")
+        #expect(!input.running && camera.quality(for: "office") == .high)
+        let reopened = CameraSharing(input: input, defaults: defaults)
+        #expect(reopened.owner == nil && reopened.device(for: nil) == input.builtIn)
+        input.unplugged = true
+        #expect(reopened.device(for: "office") == nil)
+    }
+}
+#endif

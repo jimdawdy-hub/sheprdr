@@ -68,7 +68,7 @@ struct NativeWorkspaceShellTests {
         var synchronizedCaps = [Bool]()
         func synchronizeKeys(capsLock: Bool) { synchronizedCaps.append(capsLock) }
         var audioEvents = [Bool]()
-        var microphone: MicrophoneRoute?
+        var microphone: MediaRoute?
         func setAudioEnabled(_ enabled: Bool) { audioEvents.append(enabled) }
         var disconnected = false
         func disconnect() { disconnected = true }

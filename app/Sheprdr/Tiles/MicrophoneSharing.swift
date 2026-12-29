@@ -40,17 +40,22 @@ private final class WorkspaceMedia {
 }
 
 // The transport retains the route until all FreeRDP callbacks have finished.
-final class MicrophoneRoute {
+final class MediaRoute {
     private let media: WorkspaceMedia
     let raw: OpaquePointer
     let tile: String
+    let microphoneEnabled: Bool
+    let cameraEnabled: Bool
     var submit: (@Sendable (UInt64, UnsafeBufferPointer<Int16>, UInt64) -> Void)?
 
-    fileprivate init?(_ media: WorkspaceMedia, tile: String, generation: UInt64) {
+    fileprivate init?(_ media: WorkspaceMedia, tile: String, generation: UInt64,
+                      microphone: Bool = true, camera: Bool = false) {
         guard let raw = sheprdr_media_connect(media.raw, tile, generation) else { return nil }
         self.media = media
         self.tile = tile
         self.raw = raw
+        microphoneEnabled = microphone
+        cameraEnabled = camera
     }
 
     deinit { sheprdr_media_session_destroy(raw) }
@@ -61,7 +66,7 @@ final class MicrophoneSharing {
     enum State { case off, waiting, ready, capturing }
 
     private struct Share {
-        let route: MicrophoneRoute
+        let route: MediaRoute
         let label: String
         let device: MicrophoneDevice
         let grant: UInt64
@@ -96,8 +101,9 @@ final class MicrophoneSharing {
         }
     }
 
-    func routeForConnection(_ tile: String, generation: UInt64) -> MicrophoneRoute? {
-        enabled ? connect(tile, generation: generation) : nil
+    func routeForConnection(_ tile: String, generation: UInt64, cameraEnabled: Bool = false) -> MediaRoute? {
+        guard enabled || cameraEnabled else { return nil }
+        return MediaRoute(media, tile: tile, generation: generation, microphone: enabled, camera: cameraEnabled)
     }
 
     var stopOnFocusLoss: Bool {
@@ -156,7 +162,7 @@ final class MicrophoneSharing {
         return devices.first { $0.id == id }
     }
 
-    func diagnostics(for route: MicrophoneRoute?) -> String {
+    func diagnostics(for route: MediaRoute?) -> String {
         let permission = input.authorized ? "access allowed" : "access not granted"
         let source = share.flatMap { $0.route === route ? $0.device : nil } ?? device(for: route?.tile)
         let summary = "Microphone · \(source?.name ?? "input unavailable") · \(permission)"
@@ -174,12 +180,13 @@ final class MicrophoneSharing {
         return summary + (status.grant == 0 ? "\nSharing off" : "\nWaiting for access or a guest recording app")
     }
 
-    func connect(_ tile: String, generation: UInt64) -> MicrophoneRoute? {
-        MicrophoneRoute(media, tile: tile, generation: generation)
+    func connect(_ tile: String, generation: UInt64) -> MediaRoute? {
+        MediaRoute(media, tile: tile, generation: generation)
     }
 
-    func share(_ route: MicrophoneRoute, label: String, device: MicrophoneDevice,
+    func share(_ route: MediaRoute, label: String, device: MicrophoneDevice,
                confirm: (String?) -> Bool) {
+        guard route.microphoneEnabled else { return onProblem(.channel) }
         // A lock or sleep can arrive during the first confirmation, before
         // there is a grant to revoke. A move can also replace the grant.
         let generation = stopGeneration

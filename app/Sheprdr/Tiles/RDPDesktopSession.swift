@@ -20,15 +20,15 @@ final class RDPDesktopSession: RDPClipboardSession {
     private struct Release: @unchecked Sendable {
         let handle: OpaquePointer
         let audio: DesktopAudio
-        let microphone: MicrophoneRoute?
+        let microphone: MediaRoute?
     }
 
     private final class Handle: @unchecked Sendable {
         let pointer: OpaquePointer
         let audio: DesktopAudio
-        let microphone: MicrophoneRoute?
+        let microphone: MediaRoute?
 
-        init(_ pointer: OpaquePointer, audio: DesktopAudio, microphone: MicrophoneRoute?) {
+        init(_ pointer: OpaquePointer, audio: DesktopAudio, microphone: MediaRoute?) {
             self.pointer = pointer
             self.audio = audio
             self.microphone = microphone
@@ -50,7 +50,7 @@ final class RDPDesktopSession: RDPClipboardSession {
     let target: DesktopInputTarget
     private(set) var loginForTrustRetry: (username: String?, password: String?, remember: Bool)?
     private var handle: Handle?
-    var microphone: MicrophoneRoute? { handle?.microphone }
+    var microphone: MediaRoute? { handle?.microphone }
     private(set) var display: RDPDisplay
     private var pasteInProgress = false
     var explicitClipboardFingerprints = Set<Int>()
@@ -58,7 +58,7 @@ final class RDPDesktopSession: RDPClipboardSession {
     private var pendingDelivery: ContinuousClock.Instant?
 
     init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?,
-          remember: Bool = false, microphone: MicrophoneRoute? = nil) {
+          remember: Bool = false, microphone: MediaRoute? = nil) {
         let dynamicResolution = tile.dynamicResolution == true
         guard tile.kind == .rdp, let host = tile.host, let port = tile.port,
               let width = tile.width, let height = tile.height,
