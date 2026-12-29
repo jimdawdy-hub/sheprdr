@@ -136,14 +136,22 @@ struct CameraSharingTests {
 
     @Test func cameraDiagnosticsDistinguishOpeningFromSendingPictures() throws {
         ask()
+        #expect(!camera.diagnostics(for: office).contains("Frames queued"))
         input.requests[0](true)
         #expect(camera.diagnostics(for: office).contains("xrdp"))
-        let feed = try open(office)
-        #expect(camera.diagnostics(for: office).contains("No pictures requested"))
+        let grant = sheprdr_media_status(office.raw, SHEPRDR_CAMERA).grant
+        sheprdr_media_camera_announced(office.raw, grant, true)
+        let stream = sheprdr_media_guest_open_camera(office.raw, grant)
+        camera.refresh()
+        let feed = try #require(input.starts.last?.2)
+        #expect(camera.diagnostics(for: office).contains("Picture requests 0 · Refused 0"))
+        sheprdr_media_camera_requested(office.raw, grant, true)
+        #expect(camera.diagnostics(for: office).contains("Picture requests 1 · Refused 1"))
         let key = try #require(CameraPicture(avcc: Data([2, 0x65, 1]), lengthSize: 1,
             parameterSets: [Data([0x67, 1]), Data([0x68, 2])]))
         #expect(feed.submit(key, sequence: 1, recorded: 12))
         var bytes = [UInt8](repeating: 0, count: 100)
+        sheprdr_media_camera_requested(office.raw, grant, false)
         #expect(sheprdr_media_take(office.raw, SHEPRDR_CAMERA, feed.capture, &bytes, 100, 13) > 0)
         camera.refresh()
         #expect(camera.diagnostics(for: office).contains("Frames queued 1 · Sent 0"))
@@ -152,9 +160,20 @@ struct CameraSharingTests {
         camera.refresh()
         #expect(camera.state.rawValue == "Sending")
         #expect(camera.diagnostics(for: office).contains("Frames queued 1 · Sent 1"))
-        #expect(!camera.diagnostics(for: other).contains("Frames queued"))
+        #expect(sheprdr_media_guest_close(office.raw, SHEPRDR_CAMERA, stream))
+        camera.refresh()
+        #expect(camera.diagnostics(for: office).contains("Since sharing · Starts 1 · Sent 1"))
+        _ = try open(office)
+        #expect(camera.state == .capturing)
+        let retry = camera.diagnostics(for: office)
+        #expect(retry.contains("Latest capture · Frames queued 0 · Sent 0"))
+        #expect(retry.contains("Since sharing · Starts 2 · Sent 1"))
+        #expect(retry.contains("Picture requests 2 · Refused 1"))
+        let elsewhere = camera.diagnostics(for: other)
+        #expect(!elsewhere.contains("Frames queued") && !elsewhere.contains("Picture requests"))
         camera.stop()
-        #expect(!camera.diagnostics(for: office).contains("Frames queued"))
+        let off = camera.diagnostics(for: office)
+        #expect(!off.contains("Frames queued") && !off.contains("Since sharing") && !off.contains("Picture requests"))
     }
 
     @Test func moveCancellationUnplugAndRevocationNeverSelectAnotherDevice() throws {
