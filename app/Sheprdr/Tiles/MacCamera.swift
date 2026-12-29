@@ -163,8 +163,9 @@ private final class CameraCapture: NSObject, AVCaptureVideoDataOutputSampleBuffe
         let recorded = sheprdr_rdp_clock_ms()
         guard cadence.begin(at: recorded, ready: feed.wantsFrame) else { return }
         let properties = cadence.forceKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+        let timestamp = CMSampleBufferGetPresentationTimeStamp(sample)
         let result = VTCompressionSessionEncodeFrame(encoder, imageBuffer: image,
-            presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sample), duration: .invalid,
+            presentationTimeStamp: timestamp, duration: .invalid,
             frameProperties: properties, infoFlagsOut: nil) { [weak self] status, flags, compressed in
             self?.queue.async { [weak self] in
                 guard let self, !self.stopped else { return }
@@ -175,7 +176,9 @@ private final class CameraCapture: NSObject, AVCaptureVideoDataOutputSampleBuffe
                 self.cadence.finish(delivered: sent)
             }
         }
-        if result != noErr { fail(.encoder) }
+        // With one picture in flight, a buffered encoder cannot wait for the next input.
+        guard result == noErr, VTCompressionSessionCompleteFrames(encoder, untilPresentationTimeStamp: timestamp) == noErr
+        else { return fail(.encoder) }
     }
 }
 
