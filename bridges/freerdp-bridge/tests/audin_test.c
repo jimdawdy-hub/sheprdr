@@ -1,5 +1,16 @@
 #include "media_peer.h"
+#include "../rdp_audin.h"
+
+// A build with no system microphone providers would otherwise return NULL
+// even if the application accidentally asked FreeRDP to load one.
+static PVIRTUALCHANNELENTRY checked_addin(LPCSTR name, LPCSTR subsystem, LPCSTR type, DWORD flags) {
+    assert(!subsystem || strcmp(name, AUDIN_CHANNEL_NAME));
+    return freerdp_channels_load_static_addin_entry(name, subsystem, type, flags);
+}
+
+#define freerdp_channels_load_static_addin_entry checked_addin
 #include "../rdp_session.c"
+#undef freerdp_channels_load_static_addin_entry
 
 typedef struct {
     SheprdrRDPSession owner;
@@ -133,6 +144,24 @@ static UINT failed_write(IWTSVirtualChannel *channel, ULONG size, const BYTE *da
     return CHANNEL_RC_NOT_OPEN;
 }
 
+static void yield_after_eight_packets(SheprdrMedia *media) {
+    Guest guest = {0};
+    connect_guest(&guest, media, "burst");
+    open_mono(&guest);
+    SheprdrMediaSession *session = guest.owner.microphone;
+    uint64_t grant = sheprdr_media_request(session, SHEPRDR_MICROPHONE, 1);
+    assert(sheprdr_media_permission(session, SHEPRDR_MICROPHONE, grant, true));
+    uint64_t capture = sheprdr_media_status(session, SHEPRDR_MICROPHONE).capture;
+    int16_t burst[9 * 4] = {0};
+    memcpy(&burst[8 * 4], samples, sizeof(samples));
+    assert(sheprdr_rdp_submit_microphone(&guest.owner, capture, burst, 9 * 4, 10));
+    unsigned before = guest.channel.writes;
+    assert(rdp_audin_service(&guest.owner.mic, 10) == 0);
+    assert(guest.channel.writes == before + 8 * 2);
+    expect_audio(&guest, 11, samples);
+    disconnect_guest(&guest);
+}
+
 static void send_on_arrival(SheprdrMedia *media) {
     Guest guest = {0};
     connect_guest(&guest, media, "live");
@@ -171,6 +200,18 @@ static void send_on_arrival(SheprdrMedia *media) {
     assert(status.unavailable && status.state == SHEPRDR_MEDIA_OFF);
     assert(!sheprdr_media_request(session, SHEPRDR_MICROPHONE, 1));
     assert(atomic_load(&guest.owner.phase) == SHEPRDR_RDP_READY);
+    // The guest may reopen the channel. A failed write cannot restore consent.
+    guest.channel.channel.Write = peer_write;
+    BYTE reopen[] = {3, 4,0,0,0, 0,0,0,0};
+    assert(peer_send(&guest.channel, reopen, sizeof(reopen)) == CHANNEL_RC_OK);
+    status = sheprdr_media_status(session, SHEPRDR_MICROPHONE);
+    assert(!status.unavailable && !status.grant && !status.capture);
+    expect_audio(&guest, 17, silence);
+    grant = sheprdr_media_request(session, SHEPRDR_MICROPHONE, 2);
+    assert(sheprdr_media_permission(session, SHEPRDR_MICROPHONE, grant, true));
+    status = sheprdr_media_status(session, SHEPRDR_MICROPHONE);
+    assert(status.capture && sheprdr_rdp_submit_microphone(&guest.owner, status.capture, input, 4, 18));
+    expect_audio(&guest, 18, samples);
     assert(sheprdr_media_request(session, SHEPRDR_CAMERA, 1));
     sheprdr_rdp_begin_stop(&guest.owner);
     assert(!sheprdr_media_status(session, SHEPRDR_CAMERA).grant);
@@ -179,8 +220,12 @@ static void send_on_arrival(SheprdrMedia *media) {
 }
 
 int main(void) {
+    assert(load_addin(AUDIN_CHANNEL_NAME, "sheprdr", NULL, 0));
+    assert(!load_addin(AUDIN_CHANNEL_NAME, "mac", NULL, 0));
+    assert(!load_addin(AUDIN_CHANNEL_NAME, "pulse", NULL, 0));
     assert(freerdp_register_addin_provider(load_addin, 0) == CHANNEL_RC_OK);
     SheprdrMedia *media = sheprdr_media_create();
+    yield_after_eight_packets(media);
     send_on_arrival(media);
     stereo_only(media, "windows", 441);
     stereo_only(media, "xrdp", 2048);

@@ -75,6 +75,8 @@ void sheprdr_rdp_begin_stop(SheprdrRDPSession *session);
 // Stop cancels the worker and waits for teardown. Call it off the UI
 // thread. The owner serializes Stop and Destroy.
 void sheprdr_rdp_stop(SheprdrRDPSession *session);
+// Drain microphone callbacks before destroying the session. Even a rejected
+// submit reads the session to check its state.
 void sheprdr_rdp_destroy(SheprdrRDPSession *session);
 SheprdrRDPStatus sheprdr_rdp_status(const SheprdrRDPSession *session);
 // Both strings belong to FreeRDP, independently of the lifetime of the session.
