@@ -112,6 +112,8 @@ codesign --verify --deep --strict app/.build/Sheprdr.app
 
 `make native-deps` builds the pinned FreeRDP and Moonlight dependencies. Rerun it when upgrading to pick up self-contained Windows sign-in support and the audio and display channels. `make package-mac` produces an ad-hoc-signed bundle at `app/.build/Sheprdr.app` for the type of Mac that builds it, with the Mac clipboard helper, a signed Moonlight helper and the runtime libraries.
 
+**About Sheprdr** shows the version and build number. For downloads from the [Mac workflow](https://github.com/jimdawdy-hub/sheprdr/actions/workflows/mac.yml), the number in parentheses identifies the run. Run 117 is 0.3.1 (117), run 118 is 0.3.2 (118), and so on. Intel and Apple Silicon share a number. Retrying a run keeps it. Local builds count separately from the previous app in the same output directory. Removing that app resets the local count.
+
 ## Configure and launch
 
 On first launch, **VM Setup** opens with an empty workspace. Enter a hostname or IP address, or select a local network or Tailscale network and click **Scan**. Select a scan result to fill in the address and service. Sheprdr suggests a MagicDNS or local mDNS name when available and keeps the detected address for the connection.
