@@ -12,6 +12,7 @@ import sys
 
 
 OUTPUT = Path("/dev/video42")
+DEVICE = Path("/sys/devices/virtual/video4linux") / OUTPUT.name
 MAX_PICTURE = 1920 * 1080 * 2
 
 
@@ -133,10 +134,16 @@ def publish(control, device, fps):
         "-fps_mode", "passthrough", "-f", "v4l2", str(OUTPUT)
     ]
     with subprocess.Popen(command, stdin=subprocess.PIPE) as decoder:
+        ready = False
         try:
             for picture in pictures(control, device):
                 decoder.stdin.write(picture)
                 decoder.stdin.flush()
+                # Zoom can cache an empty camera list if opened before the first frame.
+                if not ready and (DEVICE / "state").read_text().strip() == "capture":
+                    ready = True
+                    print("Camera ready. Open Zoom and select Sheprdr Camera. "
+                          "If missing, quit Zoom completely and reopen it.", flush=True)
         finally:
             decoder.terminate()
 
@@ -144,8 +151,7 @@ def publish(control, device, fps):
 def main():
     if not os.environ.get("DISPLAY") or os.geteuid() == 0:
         raise OSError("Run as your desktop user inside the xrdp session.")
-    info = Path("/sys/devices/virtual/video4linux") / OUTPUT.name / "name"
-    if not OUTPUT.is_char_device() or info.read_text().strip() != "Sheprdr Camera":
+    if not OUTPUT.is_char_device() or (DEVICE / "name").read_text().strip() != "Sheprdr Camera":
         raise OSError("Set up the Sheprdr Camera loopback device first.")
     status = OUTPUT.stat()
     if status.st_uid != os.geteuid() or status.st_mode & 0o077:
@@ -155,7 +161,7 @@ def main():
         print("Share the camera with this desktop from Sheprdr on your Mac.", flush=True)
         with channel(camera_name(control)) as device:
             fps = start_stream(device)
-            print("Select Sheprdr Camera in Zoom. Video continues after you close Zoom.")
+            print("Starting video. Closing Zoom alone will leave the camera on.")
             print("Stop sharing on the Mac or press Ctrl+C here to end the stream.", flush=True)
             publish(control, device, fps)
 
