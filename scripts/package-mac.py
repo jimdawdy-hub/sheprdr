@@ -26,8 +26,8 @@ def xcframeworks(prefix, destination):
     for name, archives, headers, requirements in [
         (
             "rdp",
-            ("sheprdr_rdp", "sheprdr_frame"),
-            ("sheprdr_rdp.h", "sheprdr_frame.h"),
+            ("sheprdr_rdp", "sheprdr_frame", "sheprdr_media"),
+            ("sheprdr_rdp.h", "sheprdr_frame.h", "sheprdr_media.h"),
             "freerdp-client3, freerdp3, winpr3, libcrypto >= 3",
         ),
         (

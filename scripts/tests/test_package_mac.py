@@ -14,6 +14,14 @@ sdk = root / "vendor" / "xcframeworks"
 
 
 class ReleaseBundleTests(unittest.TestCase):
+    def test_only_microphone_access_is_declared_for_media_sharing(self):
+        for path in (root / "app/Info.plist", bundle / "Contents/Info.plist"):
+            info = plistlib.loads(path.read_bytes())
+            self.assertIn("microphone", info.get("NSMicrophoneUsageDescription", "").lower())
+            self.assertNotIn("NSCameraUsageDescription", info)
+        headers = sdk / f"Sheprdr-rdp.xcframework/macos-{platform.machine()}/Headers"
+        self.assertTrue((headers / "sheprdr_media.h").is_file())
+
     def test_swift_product_linked_after_the_native_archives(self):
         # Re-signing the bundle updates its timestamp even when SwiftPM reused a stale executable.
         for name in ("rdp", "moonlight"):

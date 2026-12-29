@@ -22,6 +22,56 @@ private func makeRouter() -> NativeInputRouter {
     )
 }
 
+@Test func microphoneShortcutsStayLocalEvenDuringGuestInputAndNeverReplaceExistingShortcuts() {
+    for command in MicrophoneCommand.allCases {
+        var router = makeRouter()
+        router.microphoneShortcuts = [command: NativeShortcut(modifiers: [.control, .command], key: keyM)]
+        _ = router.focus(desktop)
+        _ = router.modifier(code: leftControl, down: true)
+        _ = router.modifier(code: leftCommand, down: true)
+        #expect(router.key(code: keyM, down: true) == [.microphone(command)])
+        #expect(router.key(code: keyM, down: true, repeat: true).isEmpty)
+        #expect(router.key(code: keyM, down: false).isEmpty)
+        #expect(router.modifier(code: leftControl, down: false).isEmpty)
+        #expect(router.modifier(code: leftCommand, down: false).isEmpty)
+        router.microphoneShortcuts = [command: router.zoom]
+        _ = router.modifier(code: leftShift, down: true)
+        _ = router.modifier(code: leftControl, down: true)
+        _ = router.modifier(code: leftOption, down: true)
+        #expect(router.key(code: keyZ, down: true) == [.zoom])
+    }
+}
+
+@Test func microphoneKeybindingEditorRejectsCollisionsAndAllowsUnassignedKeys() throws {
+    var router = makeRouter()
+    try router.setMicrophoneShortcuts([.share: "ctrl+cmd+m", .stop: "", .stopAll: "ctrl+cmd+shift+m"])
+    let previous = router.microphoneShortcuts
+    #expect(previous.count == 2 && previous[.share]?.key == keyM)
+    for reserved in ["ctrl+opt+shift+q", "ctrl+opt+shift+z", "cmd+1", "ctrl+cmd+p",
+                     "cmd+v", "cmd+shift+v", "cmd+q", "ctrl+cmd+f", "nonsense"] {
+        #expect(throws: (any Error).self) { try router.setMicrophoneShortcuts([.select: reserved]) }
+    }
+    #expect(throws: (any Error).self) {
+        try router.setMicrophoneShortcuts([.share: "cmd+ctrl+m", .stop: "ctrl+cmd+m"])
+    }
+    #expect(router.microphoneShortcuts == previous)
+    try router.setMicrophoneShortcuts([:])
+    #expect(router.microphoneShortcuts.isEmpty)
+}
+
+@Test func restoringMicrophoneShortcutsKeepsStopAndReportsOnlyConflicts() {
+    var router = makeRouter()
+    let skipped = router.restoreMicrophoneShortcuts([
+        .share: "ctrl+opt+shift+z", .select: "nonsense",
+        .stop: "ctrl+cmd+m", .stopAll: "ctrl+cmd+shift+m"
+    ])
+    #expect(Set(skipped) == [.share, .select])
+    #expect(Set(router.microphoneShortcuts.keys) == [.stop, .stopAll])
+    let duplicate = router.restoreMicrophoneShortcuts([.share: "ctrl+cmd+m", .stop: "cmd+ctrl+m"])
+    #expect(duplicate == [.share])
+    #expect(Set(router.microphoneShortcuts.keys) == [.stop])
+}
+
 @Test func paletteChordNeverLeaksKeysOrModifiersToACapturedGuest() {
     let keyK: UInt16 = 0x28
     for target in [desktop, moonlight, nil] {

@@ -1,7 +1,51 @@
 #if canImport(CSheprdrRDP)
+import AudioToolbox
 import AVFAudio
+import Foundation
 import Testing
 @testable import SheprdrCompanion
+
+@Test func voiceProcessingUsesMinimumDuckingBeforeStartingTheMicrophone() throws {
+    let unit = try MacMicrophone.makeVoiceUnit()
+    defer { AudioComponentInstanceDispose(unit) }
+    var config = AUVoiceIOOtherAudioDuckingConfiguration(mEnableAdvancedDucking: true, mDuckingLevel: .max)
+    var size = UInt32(MemoryLayout.size(ofValue: config))
+    let result = AudioUnitGetProperty(unit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration,
+                                      kAudioUnitScope_Global, 0, &config, &size)
+    try #require(result == noErr)
+    #expect(!config.mEnableAdvancedDucking.boolValue)
+    #expect(config.mDuckingLevel == .min)
+}
+
+@Test @MainActor func missingMacMicrophoneCannotStartOrChooseAnotherDevice() {
+    let input = MacMicrophone()
+    let missing = MicrophoneDevice(id: 0, uid: "not-attached", name: "Missing")
+    #expect(!input.running)
+    #expect(throws: MicrophoneProblem.self) {
+        try input.start(missing, rate: 44100) { _, _ in Issue.record("Unexpected microphone audio") }
+    }
+    input.stop()
+    #expect(!input.running)
+}
+
+@Test func microphoneConvertsContinuousMacAudioToNegotiatedMonoPCM() throws {
+    let source = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
+                                           channels: 1, interleaved: true))
+    let input = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 4096))
+    input.frameLength = input.frameCapacity
+    let samples = try #require(input.int16ChannelData)[0]
+    samples.initialize(repeating: 2048, count: 4096)
+    for rate: UInt32 in [44100, 16000, 48000] {
+        let converter = try MicrophoneConverter(source: source, rate: rate)
+        var output: [Int16] = []
+        for _ in 0..<20 {
+            try converter.convert(input) { output.append(contentsOf: $0) }
+        }
+        // Allow the converter's filter to retain a short tail between callbacks.
+        #expect(abs(output.count - 20 * 4096 * Int(rate) / 48000) < 128)
+        #expect(output.dropFirst(128).allSatisfy { abs(Int($0) - 2048) < 16 })
+    }
+}
 
 @Test func desktopAudioStaysSilentUntilEnabledThenPlaysStereoAndFlushesOnMute() throws {
     let engine = AVAudioEngine()

@@ -28,6 +28,9 @@ typedef struct {
     uint64_t device;  // Local opaque handle. Zero means no selection.
     uint64_t grant;   // Identifies one local request, including the permission prompt.
     uint64_t capture; // Nonzero only for the lifetime of one authorized guest open.
+    uint32_t rate, frames; // Mono PCM sample rate and guest packet size for this capture.
+    bool unavailable; // The channel failed. A new guest open can restore availability.
+    uint64_t discarded_samples; // PCM expired or overwritten in this capture's transport queue.
 } SheprdrMediaStatus;
 
 // One controller per workspace. Drain callbacks before destroying a session,
@@ -50,14 +53,17 @@ void sheprdr_media_stop_all(SheprdrMedia *media);
 
 // A microphone can stay open and silent while Off. A camera is advertised
 // for one specific grant. Revoking that grant also retires its guest open.
-uint64_t sheprdr_media_guest_open_microphone(SheprdrMediaSession *session);
+uint64_t sheprdr_media_guest_open_microphone(SheprdrMediaSession *session, uint32_t rate,
+                                              uint32_t frames);
+void sheprdr_media_microphone_failed(SheprdrMediaSession *session);
 uint64_t sheprdr_media_guest_open_camera(SheprdrMediaSession *session, uint64_t advertised_grant);
 bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t open);
 
 // Pass monotonic milliseconds and the capture ID saved when starting the source.
 // A false submit drops just this packet. Check status to decide when to close.
-// Take hands off the latest packet to the transport. Early reads and short
-// buffers return zero without consuming it. Stop discards pending packets.
+// Submit any whole number of mono int16 samples, or one complete video frame.
+// Take returns one negotiated audio packet in order or the latest video frame.
+// Early reads and short buffers leave data queued. Stop discards pending data.
 bool sheprdr_media_submit(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t capture,
                           const void *data, size_t size, uint64_t recorded_ms);
 size_t sheprdr_media_take(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t capture,

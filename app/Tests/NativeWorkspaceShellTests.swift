@@ -1,5 +1,6 @@
 #if canImport(CSheprdrRDP)
 import AppKit
+import CSheprdrRDP
 import Testing
 @testable import SheprdrCompanion
 
@@ -17,6 +18,17 @@ import Testing
 final class PresentationTestWindow: NSWindow {
     var covered = false
     override var occlusionState: NSWindow.OcclusionState { covered ? [] : .visible }
+}
+
+// Keep simulated lock events inside the test process.
+private final class TestScreenEvents: NotificationCenter, ScreenLockNotifications, @unchecked Sendable {
+    private(set) var delivery: DistributedNotificationCenter.SuspensionBehavior?
+
+    func addObserver(_ observer: Any, selector: Selector, name: Notification.Name?,
+                     object: String?, suspensionBehavior: DistributedNotificationCenter.SuspensionBehavior) {
+        delivery = suspensionBehavior
+        super.addObserver(observer, selector: selector, name: name, object: object)
+    }
 }
 
 @Suite(.serialized) @MainActor
@@ -56,6 +68,7 @@ struct NativeWorkspaceShellTests {
         var synchronizedCaps = [Bool]()
         func synchronizeKeys(capsLock: Bool) { synchronizedCaps.append(capsLock) }
         var audioEvents = [Bool]()
+        var microphone: MicrophoneRoute?
         func setAudioEnabled(_ enabled: Bool) { audioEvents.append(enabled) }
         var disconnected = false
         func disconnect() { disconnected = true }
@@ -158,6 +171,235 @@ struct NativeWorkspaceShellTests {
         #expect(throws: GuestPasteError.tooLarge) { try GuestPasteText(sample, limit: sample.utf8.count - 1) }
         #expect(throws: GuestPasteError.noText) { try GuestPasteText(nil, limit: 1024) }
         #expect(throws: GuestPasteError.unsupportedText) { try GuestPasteText("a\0b", limit: 1024) }
+    }
+
+    @Test func hidingTheAppEndsLocalMicrophoneTestingEvenDuringPermission() async throws {
+        let input = TestMicrophone()
+        try await withWorkspace(prepare: { $0.microphone.input = input }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let delegate: NSApplicationDelegate = shell
+            let hidden = Notification(name: NSApplication.didHideNotification, object: NSApp)
+            shell.microphone.startTest(input.usb) { _ in }
+            delegate.applicationDidHide?(hidden)
+            input.requests[0](true)
+            try #require(!input.running && !shell.microphone.testing)
+            shell.microphone.startTest(input.usb) { _ in }
+            input.requests[1](true)
+            #expect(input.running)
+            delegate.applicationDidHide?(hidden)
+            #expect(!input.running && !shell.microphone.testing)
+        }
+    }
+
+    @Test func microphoneSettingsRequireExplicitTestingAndStopOnTabChange() async throws {
+        let input = TestMicrophone()
+        try await withWorkspace(prepare: { $0.microphone.input = input }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let settings = try #require(buttons("Settings", in: window).first)
+            settings.performClick(nil)
+            let editor = try #require(NSApp.windows.first { $0.title == "VM Setup" && $0.isVisible })
+            defer { editor.close() }
+            @MainActor func tabs(_ view: NSView) -> NSSegmentedControl? {
+                if let control = view as? NSSegmentedControl, control.segmentCount == 5 { return control }
+                for child in view.subviews { if let control = tabs(child) { return control } }
+                return nil
+            }
+            let bar = try #require(editor.contentView.flatMap(tabs))
+            bar.selectedSegment = 4
+            _ = bar.sendAction(bar.action, to: bar.target)
+            #expect(editor.title == "Audio & Video" && input.requests.isEmpty)
+            let enable = try #require(buttons("Enable microphone sharing on new RDP connections", in: editor).first)
+            #expect(enable.state == .off)
+            enable.performClick(nil)
+            #expect(shell.microphone.enabled && input.requests.isEmpty)
+            let test = try #require(buttons("Test Microphone", in: editor).first)
+            test.performClick(nil)
+            try #require(input.requests.count == 1)
+            input.requests[0](true)
+            #expect(input.running && shell.microphone.owner == nil)
+            let reopened = try #require(editor.contentView.flatMap(tabs))
+            reopened.selectedSegment = 1
+            _ = reopened.sendAction(reopened.action, to: reopened.target)
+            #expect(!input.running && !shell.microphone.testing)
+        }
+    }
+
+    @Test func microphoneNamesItsDesktopAndSurvivesFocusMuteAndPopOutUntilSleep() async throws {
+        let input = TestMicrophone()
+        try await withWorkspace(prepare: { workspace in
+            workspace.microphone.input = input
+            workspace.microphone.enabled = true
+            workspace.presentAlert = { _ in .alertFirstButtonReturn }
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let grid = try #require(window.contentView?.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard })
+            let rdp = cards.filter { $0.tile.kind == .rdp }
+            try #require(rdp.count >= 2)
+            let first = rdp[0]
+            let session = try attachReady(first, to: window)
+            let route = try #require(shell.microphone.connect(first.tile.id, generation: 1))
+            session.microphone = route
+            _ = try attachReady(rdp[1], to: window)
+            #expect(input.requests.isEmpty)
+            #expect(sheprdr_media_guest_open_microphone(route.raw, 44100, 441) != 0)
+            first.microphoneButton.performClick(nil)
+            try #require(input.requests.count == 1)
+            #expect(first.microphoneButton.toolTip?.contains("Waiting") == true)
+            input.requests[0](true)
+            #expect(input.running)
+            let banner = try #require(window.contentView?.subviews.compactMap { $0 as? NSButton }
+                .first { $0.title.contains("Stop All") && $0.title.contains(first.tile.label) })
+            #expect(!banner.isHidden)
+            first.speakerButton.performClick(nil)
+            first.speakerButton.performClick(nil)
+            rdp[1].focusButton.performClick(nil)
+            first.popOutButton.performClick(nil)
+            let detached = try #require(first.window)
+            #expect(detached !== window && input.running && input.stops == 0)
+            #expect(first.microphoneButton.toolTip?.contains("Capturing") == true)
+            shell.workspaceEvents.post(name: NSWorkspace.willSleepNotification, object: nil)
+            #expect(!input.running && banner.isHidden)
+            shell.workspaceEvents.post(name: NSWorkspace.didWakeNotification, object: nil)
+            #expect(shell.microphone.state == .off && input.starts.count == 1)
+            detached.close()
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func screenLockRevokesMicrophoneEvenDuringPermissionPrompt(permissionPending: Bool) async throws {
+        let input = TestMicrophone()
+        let screen = TestScreenEvents()
+        try await withWorkspace(prepare: { workspace in
+            workspace.microphone.input = input
+            workspace.screenEvents = screen
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let mic = shell.microphone
+            let route = try #require(mic.connect("office", generation: 1))
+            try #require(sheprdr_media_guest_open_microphone(route.raw, 44100, 441) != 0)
+            mic.share(route, label: "Office", device: input.builtIn) { _ in true }
+            let answer = try #require(input.requests.first)
+            if !permissionPending { answer(true) }
+            try #require(mic.state == (permissionPending ? .waiting : .capturing))
+
+            // AppKit can suspend ordinary distributed notifications as soon
+            // as another app, including the permission dialog, takes focus.
+            shell.applicationDidResignActive(.init(name: NSApplication.didResignActiveNotification))
+            try #require(mic.state != .off)
+            #expect(screen.delivery == .deliverImmediately)
+            screen.post(name: .init("com.apple.screenIsLocked"), object: nil)
+            #expect(mic.state == .off && !input.running)
+            #expect(sheprdr_media_status(route.raw, SHEPRDR_MICROPHONE).grant == 0)
+            screen.post(name: .init("com.apple.screenIsUnlocked"), object: nil)
+            if permissionPending { answer(true) }
+            mic.refresh()
+            #expect(mic.state == .off && mic.owner == nil && !input.running)
+            #expect(input.requests.count == 1)
+            #expect(input.starts.count == (permissionPending ? 0 : 1))
+        }
+    }
+
+    @Test func screenLockAlsoStopsTheLocalMeterUntilAnotherExplicitTest() async throws {
+        let input = TestMicrophone()
+        let screen = TestScreenEvents()
+        try await withWorkspace(prepare: { workspace in
+            workspace.microphone.input = input
+            workspace.screenEvents = screen
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let mic = shell.microphone
+            mic.startTest(input.builtIn) { _ in }
+            input.requests[0](true)
+            try #require(input.running && mic.testing)
+            screen.post(name: .init("com.apple.screenIsLocked"), object: nil)
+            #expect(!input.running && !mic.testing)
+            screen.post(name: .init("com.apple.screenIsUnlocked"), object: nil)
+            #expect(input.starts.count == 1 && !mic.testing)
+            mic.startTest(input.builtIn) { _ in }
+            input.requests[1](true)
+            #expect(input.running && mic.testing)
+        }
+    }
+
+    @Test(arguments: [MicrophoneProblem.permission, .device, .outputChanged, .capture, .channel])
+    func microphoneWarningsLetMainActorWorkContinue(problem: MicrophoneProblem) async throws {
+        try await withWorkspace(prepare: { shell in
+            shell.presentAlert = { _ in
+                Issue.record("A synchronous warning blocks pending pastes and reconnects")
+                return .alertSecondButtonReturn
+            }
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            shell.microphone.onProblem(problem)
+            defer { if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) } }
+            await Task.yield()
+            #expect(NSApp.modalWindow == nil)
+            #expect(window.attachedSheet == nil)
+            let dismiss = try #require(buttons("Dismiss", in: window).first)
+            #expect(!buttons("Open System Settings", in: window).isEmpty == (problem == .permission))
+            dismiss.performClick(nil)
+            #expect(buttons("Dismiss", in: window).isEmpty)
+        }
+    }
+
+    @Test func deniedLocalMeterOffersSystemSettingsInTheSettingsWindow() async throws {
+        let input = TestMicrophone()
+        try await withWorkspace(prepare: { $0.microphone.input = input }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let settings = try #require(buttons("Settings", in: window).first)
+            settings.performClick(nil)
+            let editor = try #require(NSApp.windows.first { $0.title == "VM Setup" && $0.isVisible })
+            defer { editor.close() }
+            shell.microphone.startTest(input.builtIn) { _ in }
+            input.requests[0](false)
+            let sheet = try #require(editor.attachedSheet)
+            defer { editor.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            #expect(!buttons("Open System Settings", in: sheet).isEmpty)
+            #expect(window.attachedSheet == nil && !input.running)
+        }
+    }
+
+    @Test func microphoneWarningKeepsTheFocusedGuestAndAllowsPasteAndRetry() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .filter { $0.tile.kind == .rdp })
+            try #require(cards.count >= 2)
+            let retry = try attachReady(cards[0], to: window)
+            var reconnected = false
+            shell.recoveryProbe = { _, _ in true }
+            shell.attach(retry, profile: cards[0].tile, reconnect: { reconnected = true })
+            let active = try attachReady(cards[1], to: window)
+            cards[1].focusButton.performClick(nil)
+            try #require(root.focusedGuest?() == active.target)
+            shell.pasteboard.clearContents()
+            shell.pasteboard.setString("pending", forType: .string)
+            root.paste(nil)
+            shell.microphone.onProblem(.device)
+            defer { if let sheet = window.attachedSheet { window.endSheet(sheet) } }
+            shell.workspaceEvents.post(name: NSWorkspace.didWakeNotification, object: nil)
+            for _ in 0..<80 where active.typed.isEmpty || !reconnected {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            #expect(reconnected && retry.disconnected)
+            #expect(active.typed == ["pending"])
+            #expect(window.attachedSheet == nil)
+            #expect(root.focusedGuest?() == active.target)
+        }
+    }
+
+    @Test func aConflictingSavedMicShortcutOffersKeybindingsWithoutErasingIt() async throws {
+        let saved: [MicrophoneCommand: String] = [.share: "ctrl+opt+shift+z", .stop: "ctrl+cmd+m"]
+        try await withWorkspace(prepare: { $0.microphone.shortcuts = saved }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let sheet = try #require(window.attachedSheet)
+            defer { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            #expect(!buttons("Edit Keybindings…", in: sheet).isEmpty)
+            #expect(shell.microphone.shortcuts == saved)
+        }
     }
 
     @Test func editMenuPastesOnlyWhenTheWorkspaceHasAGuestTarget() async throws {

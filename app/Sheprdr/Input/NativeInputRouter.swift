@@ -73,6 +73,13 @@ enum GuestPointerEvent: Equatable {
     case wheel(vertical: Int, horizontal: Int, at: GuestPixel)
 }
 
+enum MicrophoneCommand: String, CaseIterable {
+    case share = "Share Microphone"
+    case stop = "Stop Sharing Microphone"
+    case stopAll = "Stop All Media Sharing"
+    case select = "Select Microphone"
+}
+
 enum NativeInputEffect: Equatable {
     case paste(DesktopInputTarget, terminal: Bool = false)
     case palette
@@ -82,6 +89,7 @@ enum NativeInputEffect: Equatable {
     case zoom
     case mac
     case disconnect(DesktopInputTarget)
+    case microphone(MicrophoneCommand)
     case key(DesktopInputTarget, UInt16, down: Bool, repeat: Bool)
     case pointer(DesktopInputTarget, GuestPointerEvent)
 }
@@ -90,6 +98,7 @@ struct NativeInputRouter {
     let zoom: NativeShortcut
     let mac: NativeShortcut
     let numberShortcuts: Bool
+    var microphoneShortcuts: [MicrophoneCommand: NativeShortcut] = [:]
 
     static let moonlightDisconnect = NativeShortcut(modifiers: [.shift, .control, .option], key: 0x0c)
 
@@ -105,6 +114,42 @@ struct NativeInputRouter {
         self.zoom = zoom
         self.mac = mac
         self.numberShortcuts = numberShortcuts
+    }
+
+    mutating func setMicrophoneShortcuts(_ values: [MicrophoneCommand: String]) throws {
+        var updated = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: numberShortcuts)
+        for command in MicrophoneCommand.allCases {
+            try updated.bindMicrophone(command, to: values[command])
+        }
+        microphoneShortcuts = updated.microphoneShortcuts
+    }
+
+    // A configuration edited outside Settings can conflict with saved local
+    // shortcuts. Preserve the usable ones, giving Stop priority over Share.
+    mutating func restoreMicrophoneShortcuts(_ values: [MicrophoneCommand: String]) -> [MicrophoneCommand] {
+        microphoneShortcuts.removeAll()
+        var skipped: [MicrophoneCommand] = []
+        for command in [MicrophoneCommand.stopAll, .stop, .share, .select] {
+            do { try bindMicrophone(command, to: values[command]) }
+            catch { skipped.append(command) }
+        }
+        return skipped
+    }
+
+    private mutating func bindMicrophone(_ command: MicrophoneCommand, to value: String?) throws {
+        struct Conflict: LocalizedError {
+            let shortcut: String
+            var errorDescription: String? { "\(shortcut) is already assigned. Choose a different shortcut." }
+        }
+        guard let value, !value.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let key = try WorkspaceConfig.Hotkey(value, field: command.rawValue)
+        guard let shortcut = NativeKeyboard.shortcut(from: key),
+              shortcut != Self.moonlightDisconnect,
+              !["cmd+q", "cmd+v", "shift+cmd+v", "ctrl+cmd+f"].contains(key.displayString),
+              hostAction(shortcut, pasteKey: false) == nil else {
+            throw Conflict(shortcut: key.displayString)
+        }
+        microphoneShortcuts[command] = shortcut
     }
 
     mutating func focus(_ target: DesktopInputTarget?) -> [NativeInputEffect] {
@@ -236,6 +281,9 @@ struct NativeInputRouter {
             case 0x23: return .popOut    // P
             default: break
             }
+        }
+        if let command = microphoneShortcuts.first(where: { $0.value == shortcut })?.key {
+            return .microphone(command)
         }
         return nil
     }

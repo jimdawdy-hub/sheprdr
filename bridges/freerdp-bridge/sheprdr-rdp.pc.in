@@ -6,5 +6,5 @@ Name: sheprdr-rdp
 Description: Sheprdr native RDP and retained frame bridge
 Version: 0.1.0
 Requires: freerdp-client3, freerdp3, winpr3, libcrypto >= 3
-Libs: -L${libdir} -lsheprdr_rdp -lsheprdr_frame
+Libs: -L${libdir} -lsheprdr_rdp -lsheprdr_frame -lsheprdr_media
 Cflags: -I${includedir}

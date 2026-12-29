@@ -200,6 +200,17 @@ New connections start muted. Click a speaker in a tile header to listen to that 
 
 Choose **View → Audio Follows Focus** to hear only the desktop receiving keyboard input. Moving focus switches audio, and leaving the workspace silences it. This preference is saved as `follow_focus_audio` in `[window]`. The RDP server must allow audio redirection.
 
+### Try the microphone on a Mac
+
+Microphone sharing is experimental and starts off. In **Settings → Audio & Video**, choose an input and click **Test Microphone** to check its level locally. Leave the tab to end the test.
+
+1. Enable microphone sharing for new RDP connections. Connect or reconnect the Windows desktop. The server must allow audio recording redirection.
+2. Click the microphone beside that desktop’s speaker. Check the named input and destination before approving. Allow microphone access on the Mac if prompted.
+3. Choose the redirected input in the remote recording app. **Ready** means you have granted access. **Capturing** means the guest has opened the microphone.
+4. Click **Stop All** in the banner or click the same microphone again to revoke access. Locking the Mac, switching users or sleeping also stops sharing. Unlocking, waking, reconnecting or answering an old permission prompt never starts it again.
+
+Switching desktops and muting speakers keep the original destination by default. To use a different input for one desktop, choose **More → Select Microphone** on its tile. If the Mac's output changes, share again to use the new output for echo cancellation. During capture, **Connection Doctor** shows callback sizes and audio drops. See the [Mac microphone test checklist](docs/media-passthrough.md#test-the-mac-microphone) for hardware checks and troubleshooting.
+
 ### Broadcast to selected desktops
 
 Open **Broadcast Mode** from **View** or **⌘K**. Check the names and addresses of at least two connected desktops visible in the main window, then click **Start Broadcast**. The red banner shows the count. Each recipient has a red border.

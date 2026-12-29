@@ -35,6 +35,12 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     private let clipboardStatus = NSTextField(wrappingLabelWithString: "")
     private var editor: WorkspaceSettingsProfileEditor?
     private var transient = PendingRDPLogins()
+#if canImport(CSheprdrRDP)
+    var microphone: MicrophoneSharing?
+    private var microphoneKeys: [MicrophoneCommand: NSTextField] = [:]
+    private weak var testButton: NSButton?
+    private weak var inputLevel: NSLevelIndicator?
+#endif
 
     init(store: WorkspaceSettingsStore, onSave: @escaping (WorkspaceConfig) -> Void) {
         _ = NSApplication.shared
@@ -80,6 +86,18 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         form.row("Return to Mac", toMac)
         form.addArrangedSubview(numberShortcuts)
         form.row("Detach Moonlight", NSTextField(labelWithString: "Control + Option + Shift + Q (reserved)"))
+#if canImport(CSheprdrRDP)
+        if let microphone {
+            let saved = microphone.shortcuts
+            for command in MicrophoneCommand.allCases {
+                let field = NSTextField(string: saved[command] ?? "")
+                field.placeholderString = "Unassigned"
+                microphoneKeys[command] = field
+                form.row(command.rawValue, field, labelWidth: 192)
+            }
+            form.note("Microphone shortcuts apply on this Mac. Leave a shortcut blank to clear it.")
+        }
+#endif
         form.note("Enter modifiers and a key, for example ctrl+opt+shift+z.")
         let save = NSButton(title: "Save Keybindings", target: self, action: #selector(saveKeys))
         save.identifier = .init("keys.save")
@@ -162,8 +180,77 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         }
     }
 
+#if canImport(CSheprdrRDP)
+    func showAudioVideo() {
+        guard let microphone else { return }
+        editor?.stop()
+        editor = nil
+        microphone.stopTest()
+        let form = SettingsForm()
+        func option(_ title: String, _ key: ReferenceWritableKeyPath<MicrophoneSharing, Bool>) {
+            let button = NSButton(checkboxWithTitle: title, target: self, action: #selector(changeMicrophoneOption(_:)))
+            button.state = microphone[keyPath: key] ? .on : .off
+            button.cell?.representedObject = key
+            form.addArrangedSubview(button)
+        }
+        option("Enable microphone sharing on new RDP connections", \.enabled)
+        form.note("Reconnect open desktops after changing this setting. Click a desktop’s microphone to approve sharing. Turning this off stops sharing immediately.")
+        let picker = microphone.devicePicker(for: nil)
+        picker.target = self
+        picker.action = #selector(selectDefaultMicrophone(_:))
+        form.row("Microphone", picker)
+        form.note("Changing the active input stops sharing. Choose a different input for a desktop in its More menu. Your Mac’s output device controls playback.")
+        let meter = NSLevelIndicator()
+        meter.levelIndicatorStyle = .continuousCapacity
+        meter.minValue = 0
+        meter.maxValue = 1
+        meter.warningValue = 0.8
+        meter.criticalValue = 0.95
+        form.row("Input level", meter)
+        inputLevel = meter
+        let button = NSButton(title: "Test Microphone", target: self, action: #selector(toggleMicrophoneTest))
+        form.addArrangedSubview(button)
+        testButton = button
+        form.note("Stop sharing before testing. Only this Mac receives test audio. The test stops when you leave this tab.")
+        option("Stop sharing when I switch desktops or apps", \.stopOnFocusLoss)
+        option("Stop sharing when the desktop is hidden", \.stopWhenHidden)
+        present(tab: 4, title: "Audio & Video", body: form)
+        updateMicrophoneTest()
+    }
+
+    @objc private func changeMicrophoneOption(_ sender: NSButton) {
+        guard let key = sender.cell?.representedObject as? ReferenceWritableKeyPath<MicrophoneSharing, Bool> else { return }
+        microphone?[keyPath: key] = sender.state == .on
+    }
+
+    @objc private func selectDefaultMicrophone(_ picker: NSPopUpButton) {
+        microphone?.selectItem(picker, for: nil)
+    }
+
+    @objc private func toggleMicrophoneTest() {
+        guard let microphone else { return }
+        if microphone.testing { return microphone.stopTest() }
+        guard let device = microphone.device(for: nil) else { return microphone.onProblem(.device) }
+        microphone.startTest(device) { [weak self] level in self?.inputLevel?.doubleValue = level }
+    }
+
+    func updateMicrophoneTest() {
+        guard let microphone, let testButton else { return }
+        testButton.isEnabled = microphone.owner == nil
+        testButton.title = microphone.testing ? "Stop Test" : "Test Microphone"
+        if !microphone.testing { inputLevel?.doubleValue = 0 }
+    }
+
+    func windowWillMiniaturize(_ notification: Notification) { microphone?.stopTest() }
+#endif
+
     private func present(tab: Int, title: String, body: SettingsForm) {
-        let tabs = NSSegmentedControl(labels: ["VM Setup", "Keybindings", "Integrations", "Clipboard"], trackingMode: .selectOne,
+        var titles = ["VM Setup", "Keybindings", "Integrations", "Clipboard"]
+#if canImport(CSheprdrRDP)
+        if microphone != nil { titles.append("Audio & Video") }
+        if tab != 4 { microphone?.stopTest() }
+#endif
+        let tabs = NSSegmentedControl(labels: titles, trackingMode: .selectOne,
                                      target: self, action: #selector(switchTab(_:)))
         tabs.selectedSegment = tab
         let done = NSButton(title: "Done", target: self, action: #selector(closeWindow))
@@ -187,6 +274,9 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         case 1: showKeybindings()
         case 2: showIntegrations()
         case 3: showClipboard()
+#if canImport(CSheprdrRDP)
+        case 4: showAudioVideo()
+#endif
         default: showVMSetup()
         }
     }
@@ -202,8 +292,22 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
 
     @objc private func saveKeys() {
         do {
+#if canImport(CSheprdrRDP)
+            let shortcuts = microphoneKeys.mapValues(\.stringValue)
+            if microphone != nil {
+                let zoomKey = try WorkspaceConfig.Hotkey(zoom.stringValue, field: "Overview / Zoom")
+                let macKey = try WorkspaceConfig.Hotkey(toMac.stringValue, field: "Return to Mac")
+                guard let zoomBinding = NativeKeyboard.shortcut(from: zoomKey),
+                      let macBinding = NativeKeyboard.shortcut(from: macKey) else { throw CompanionLaunchError.invalidConfig }
+                var router = NativeInputRouter(zoom: zoomBinding, mac: macBinding, numberShortcuts: numberShortcuts.state == .on)
+                try router.setMicrophoneShortcuts(shortcuts)
+            }
+#endif
             let config = try store.save(zoomHotkey: zoom.stringValue, macHotkey: toMac.stringValue,
                                         numberShortcuts: numberShortcuts.state == .on)
+#if canImport(CSheprdrRDP)
+            microphone?.shortcuts = shortcuts
+#endif
             onSave(config)
             keyStatus.stringValue = "Keybindings saved."
         } catch { keyStatus.stringValue = error.localizedDescription }
@@ -212,6 +316,9 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     @objc private func closeWindow() { window.close() }
 
     func windowWillClose(_ notification: Notification) {
+#if canImport(CSheprdrRDP)
+        microphone?.stopTest()
+#endif
         editor?.stop()
         editor = nil
         window.contentView = nil
@@ -231,10 +338,10 @@ final class SettingsForm: NSStackView {
     required init?(coder: NSCoder) { return nil }
 
     @discardableResult
-    func row(_ title: String, _ field: NSView) -> NSView {
+    func row(_ title: String, _ field: NSView, labelWidth: CGFloat = 119) -> NSView {
         let label = NSTextField(labelWithString: title)
         label.alignment = .right
-        label.widthAnchor.constraint(equalToConstant: 119).isActive = true
+        label.widthAnchor.constraint(equalToConstant: labelWidth).isActive = true
         field.setAccessibilityLabel(title)
         let line = NSStackView(views: [label, field])
         line.alignment = .centerY

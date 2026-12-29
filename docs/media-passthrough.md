@@ -4,6 +4,8 @@ Proposed design for [Sheprdr #42](https://github.com/jimdawdy-hub/sheprdr/issues
 The first target is an Intel Mac connecting to a compatible Windows 11 host over
 native RDP. The shared design must also support a future Windows client.
 The features and performance targets below still need hardware verification.
+The Mac build now has an opt-in [microphone test path](#test-the-mac-microphone).
+Camera redirection remains a synthetic experiment.
 
 ## What the user can do
 
@@ -42,7 +44,7 @@ request a device, but only the local user can authorize sharing.
 | Start keyboard broadcast | Never include media in broadcast. |
 | Share a device already in use by another desktop | Ask to move it, naming both desktops. Cancel leaves the original session untouched. Stop the old stream before attaching the new one. |
 | Remote app releases a device | Close physical capture and return to Ready while the local grant remains valid. |
-| Local stop, sleep, disconnect, connection replacement or quit | Revoke the affected grants, discard queued samples and release devices. A reconnect starts Off, including automatic recovery. |
+| Local stop, screen lock, user switch, sleep, disconnect, connection replacement or quit | Revoke affected grants, discard queued samples and release devices. Unlock, wake and reconnect leave sharing Off. A late permission reply cannot restart capture. |
 | Unplug, revoke permission or lose a device | Stop the affected stream, notify the user and require explicit reselection. Never switch silently to another source. |
 
 A physical device has at most one remote owner. Microphone and camera can go
@@ -63,10 +65,10 @@ UI must confirm the move, revoke the old grant, and release the old source
 before it requests the new one. A guest open and permission together issue a
 capture ID. Save it with the source. Never fetch a fresh ID for an old callback.
 
-The provider negotiates a format and submits complete packets. The controller
-retains only the latest packet for each route and drops input on contention.
-It expires audio at 100 ms and video at 250 ms. These limits bound queue age.
-Measure end-to-end latency separately.
+The controller keeps up to 100 ms of complete mono PCM packets, room for
+one unfinished packet and only the latest video frame. It drops input on lock
+contention. Every audio sample expires at 100 ms, including the unfinished
+packet. Video expires at 250 ms. Measure end-to-end latency separately.
 
 | Client | Capture | Echo control to evaluate | Hardware H.264 candidate | Local preferences |
 | --- | --- | --- | --- | --- |
@@ -127,14 +129,116 @@ The selected guest receives a synthetic packet
 after permission. Both guests receive silence while sharing is off. The test
 also stops and resumes sharing on one open channel.
 
-Only the test executable registers the [provider](../bridges/freerdp-bridge/rdp_audin.c).
-It calls send once per packet on the same thread as the channel callbacks.
-The app still disables microphone redirection. A live transport should wake
-on each submitted packet and use a timer for idle silence. Pass the source
-its capture ID, rate and packet size together. Serialize sends with close
-and format changes, and isolate channel errors from the desktop. The
-experiment does not measure latency or exercise physical capture, echo
-control or Windows.
+The [provider](../bridges/freerdp-bridge/rdp_audin.c) runs on the RDP worker
+when the Mac enables microphone support before connecting. The worker wakes
+on submitted audio and paces silence while the guest has an open channel
+without a grant. Synchronous dynamic channels keep sends, format changes
+and close on that worker. They also change scheduling for other channels
+on that connection, including graphics. Existing connections retain their
+original channel settings until reconnect.
+
+The [Mac input](../app/Sheprdr/Tiles/MacMicrophone.swift) uses the selected
+input and the current Mac output for Apple's voice processing. Changing the
+output stops the microphone. Share or test again to use the new output.
+Sheprdr requests Apple's [minimum ducking level](https://developer.apple.com/documentation/audiotoolbox/auvoiceiootheraudioduckinglevel/min)
+with voice-triggered ducking disabled. Check the actual volume with speakers.
+
+A separate worker resamples mono audio to the guest rate, then submits up to
+100 ms once per callback. The transport assembles guest packets and preserves
+each callback's timestamp. A delayed read can discard an old fragment without
+discarding the fresh audio that followed it. A guest requesting a full 100 ms
+per packet leaves little time for scheduling delays before samples expire.
+Each new capture gets a fresh converter, rate, packet size and capture ID.
+Stop invalidates the ID before shutting down the audio unit.
+
+### Test the Mac microphone
+
+Use the packaged app on an Intel Mac. In **Settings → Audio & Video**, enable
+microphone sharing for new RDP connections. Connect or reconnect to a
+Windows 11 host or a Linux desktop running xrdp. The host must allow microphone
+redirection. Record the build, OS versions, input type and results separately
+for each host type.
+**A pass on Linux with xrdp does not cover Windows.** A second desktop helps
+check isolation.
+
+Use the **Zoom self-test** for a real-world check of call quality. Also use
+a continuous recording on the remote desktop to verify silence after Stop All
+and screen lock. Choose Windows Sound Recorder or a Linux audio recorder and
+select the redirected microphone. Keep recordings local and use short,
+non-sensitive phrases.
+
+1. **First permission prompt.** If macOS has yet to ask, run this before
+   the local test. Leave **Stop sharing when I switch desktops or apps** off.
+   Start recording on the remote desktop. Click Share and confirm the
+   desktop. While macOS is asking for microphone access, lock the Mac
+   with Control–Command–Q.
+   Unlock, allow access and speak. Expect Off, no recording indicator for
+   Sheprdr and silence in the recording until you explicitly share again.
+   Close the recorder. If another first-use prompt is available, repeat
+   with the focus option on and record whether the prompt itself cancels
+   sharing.
+2. **Local test.** Open Settings → Audio & Video. Check that opening the
+   page leaves the microphone idle. Click Test Microphone, grant access,
+   speak and check the meter. Leave the tab and check the Mac recording
+   indicator. If you deny access, confirm that the desktop still works and
+   the app offers to open System Settings.
+3. **Zoom self-test (recommended for call quality).** Share the microphone
+   with the remote desktop and unmute that tile’s speaker. Open Zoom on
+   the remote desktop and select the redirected microphone. Run the
+   [Zoom microphone test](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0062765)
+   in a test meeting or under **Settings → Audio**. Speak a short phrase
+   and listen to the replay. Repeat while scrolling quickly on the remote
+   desktop. Listen for missing words, gaps or distortion. Close Zoom and
+   click **Stop All** before the recorder checks.
+4. **Guest request first.** Start the remote recorder with the redirected
+   input selected. Expect silence and no Mac capture while sharing is Off.
+   Click the tile’s microphone button and approve the named desktop.
+   Check the banner and speak. Keep recording while
+   you click **Stop All**, say a different phrase, then resume sharing on
+   the same connection and speak again. Play back the recording. The first
+   and last phrases should be audible and the middle one silent. Repeat
+   with a browser that has permission to record on the guest. Stop sharing
+   and close both recording apps.
+5. **Permission first.** With all guest recording apps closed, grant sharing.
+   Check for Ready and an idle device. Open a recorder and look for Capturing.
+   While capturing, open Connection Doctor on that tile. Record the negotiated
+   rate, frames per packet, Mac callback size and peak, dropped callbacks and
+   discarded samples. Repeat during fast scrolling. Close the recorder and
+   check whether the guest releases the channel.
+6. **Isolation.** Keep two desktops open. Try focus changes, zoom, a pop-out,
+   speaker mute and keyboard broadcast. Check that only the named desktop
+   receives speech. Cancel a move, then approve it. Confirm the first guest
+   falls silent before the second receives sound. Stop from a pop-out.
+7. **Lock and recovery.** Start recording on the remote desktop and keep
+   the recorder running throughout the check. Speak while sharing, lock
+   the Mac, then speak again while locked and after unlocking.
+   Confirm that the banner disappears and sharing stays Off. Share again
+   and speak. On playback, verify silence from lock until the new Share.
+   Check that locking also stops the local meter. Try a user switch, sleep,
+   disconnect, reconnect, quit and unplug separately. Check that the input
+   is released and no other device takes over. Each restart requires another
+   Share action. Check that a host refusing redirection leaves the ordinary
+   desktop usable.
+8. **Devices and echo.** Try built-in, USB, wired and Bluetooth inputs. Confirm
+   capture uses the selected input and the picker hides temporary voice
+   devices. Play sound from two desktops and compare volume before,
+   during and after capture. Change the Mac output, check the explanation
+   and verify automatic retries and pending pastes can finish with the
+   warning open. Share again. Speak in a call with Mac speakers on and a
+   remote listener checking for echo. Mute the last audible desktop while
+   talking. Check for gaps, added latency and the delay between Stop and
+   hardware release. Compare results across host types, especially with
+   the larger packets used by xrdp.
+
+For the graphics comparison, repeat the same scrolling and typing workload
+with identical resolution, network and host. Start each run with a new RDP
+connection. Compare support disabled, support enabled with sharing Off, and
+active capture. Use the [frame counters](../README.md#test-and-troubleshoot) by launching the app
+from the checkout with `SHEPRDR_FRAME_STATS=1 app/.build/Sheprdr.app/Contents/MacOS/Sheprdr`.
+Compare changes in `rdp.drawn` and `rdp.coalesced` over equal intervals within
+each connection generation. Measure keypress-to-display delay separately,
+for example by filming the key and screen together. Frame counters alone
+cannot measure typing delay.
 
 ### Reproduce the camera experiment
 
@@ -186,7 +290,8 @@ before writing an encoder. Verify actual hardware use. If unavailable, try
 efficient negotiated MJPEG or lower resolution and frame rate. Report
 unsupported combinations instead of silently starting CPU-heavy H.264 encoding.
 
-Target 48 kHz mono audio with negotiated fallback, under 100 ms additional
+Target 44.1 kHz mono for the Windows and xrdp offers above, with 48 kHz
+when negotiated. Aim for under 100 ms additional
 microphone latency on a LAN, camera startup under 3 seconds and camera latency
 under 250 ms. Block new media delivery immediately on Stop and aim to release
 hardware within 250 ms. Measure these independently of packets already in flight.
@@ -259,7 +364,7 @@ results separate from synthetic tests.
 | 1 | Shared controller, before adding providers | Two desktops, independent owners, denied and late permission, Stop All, queued samples, and replacement connections. |
 | 2 | Microphone path | Custom AUDIN registration, negotiated audio, and stop and resume on an open channel. Verify ordinary speaker playback still works. |
 | 3 | Camera path | Selected camera only, guest open and close, bounded frames, and immediate local stop. Record what the guest still lists. |
-| 4 | Final pull requests | Claude and Spark each review the final changes together, including build results, limitations, and remaining hardware checks. Jim initiates Spark's review. |
+| 4 | Final pull requests | Claude and Spark each review the final changes together, including build results, limitations, and remaining hardware checks. The project owner initiates Spark's review. |
 
 Gates 2 and 3 can proceed independently after gate 1. A provider needs its
 own Phase 0 hardware evidence before production controls can ship.
@@ -289,7 +394,8 @@ own Phase 0 hardware evidence before production controls can ship.
 
 Use small PRs. Write focused failing tests first with synthetic devices and
 disposable servers. Cover permission denial, stale permission replies, unplug,
-Stop All, sleep, quit, reconnect, focus changes, broadcast and two concurrent
-desktops. Verify that only the intended guest receives each device. Retest
-speaker playback, clipboard, display and keyboard routing, plus existing Mac
+Stop All, screen lock, user switch, sleep, quit, reconnect, focus changes,
+broadcast and two concurrent desktops. Verify that only the intended guest
+receives each device. Retest speaker playback, clipboard, display and
+keyboard routing, plus existing Mac
 and Linux builds. Record real hardware results separately from simulated tests.

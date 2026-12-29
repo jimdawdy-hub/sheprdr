@@ -13,6 +13,15 @@ static const size_t packet_limit[kind_count] = {
 };
 static const uint64_t max_age_ms[kind_count] = { [SHEPRDR_MICROPHONE] = 100, [SHEPRDR_CAMERA] = 250 };
 
+// A capture callback can split a guest packet or span several. Keep each
+// sample's arrival time so a fresh tail cannot extend an old fragment's life.
+enum { audio_slots = 2 * SHEPRDR_MEDIA_MAX_AUDIO_BYTES / sizeof(int16_t) };
+typedef struct {
+    int16_t samples[audio_slots];
+    uint64_t times[audio_slots];
+    size_t head, count;
+} AudioQueue;
+
 typedef struct {
     SheprdrMediaSession *owner;
     SheprdrMediaStatus status;
@@ -34,6 +43,8 @@ struct SheprdrMediaSession {
     bool connected;
     uint64_t generation;
     uint64_t open[kind_count];
+    uint32_t rate, frames;
+    bool microphone_failed;
     char tile[];
 };
 
@@ -136,6 +147,7 @@ SheprdrMediaStatus sheprdr_media_status(SheprdrMediaSession *session, SheprdrMed
     pthread_mutex_lock(&media->locks[kind]);
     const Route *route = &media->routes[kind];
     if (route->owner == session) result = route->status;
+    if (kind == SHEPRDR_MICROPHONE) result.unavailable = session->microphone_failed;
     pthread_mutex_unlock(&media->locks[kind]);
     return result;
 }
@@ -146,12 +158,15 @@ uint64_t sheprdr_media_request(SheprdrMediaSession *session, SheprdrMediaKind ki
     pthread_mutex_lock(&media->locks[kind]);
     Route *route = &media->routes[kind];
     uint64_t grant = 0;
-    void *packet = session->connected && !route->owner ? malloc(packet_limit[kind]) : NULL;
+    const size_t bytes = kind == SHEPRDR_MICROPHONE ? sizeof(AudioQueue) : packet_limit[kind];
+    const bool available = kind != SHEPRDR_MICROPHONE || !session->microphone_failed;
+    void *packet = session->connected && available && !route->owner ? malloc(bytes) : NULL;
     if (packet) {
         grant = ++media->serial;
         route->packet = packet;
         route->owner = session;
-        route->status = (SheprdrMediaStatus){SHEPRDR_MEDIA_WAITING, device, grant, 0};
+        route->status = (SheprdrMediaStatus){
+            .state = SHEPRDR_MEDIA_WAITING, .device = device, .grant = grant};
     }
     pthread_mutex_unlock(&media->locks[kind]);
     return grant;
@@ -163,6 +178,13 @@ static void update_capture(Route *route, SheprdrMediaKind kind) {
     route->recorded_ms = 0;
     route->status.state = owner->open[kind] ? SHEPRDR_MEDIA_CAPTURING : SHEPRDR_MEDIA_READY;
     route->status.capture = owner->open[kind] ? ++owner->media->serial : 0;
+    if (kind == SHEPRDR_MICROPHONE) {
+        AudioQueue *queue = route->packet;
+        queue->head = queue->count = 0;
+        route->status.discarded_samples = 0;
+        route->status.rate = owner->open[kind] ? owner->rate : 0;
+        route->status.frames = owner->open[kind] ? owner->frames : 0;
+    }
 }
 
 bool sheprdr_media_permission(SheprdrMediaSession *session, SheprdrMediaKind kind,
@@ -199,7 +221,8 @@ void sheprdr_media_stop_all(SheprdrMedia *media) {
     unlock_routes(media);
 }
 
-static uint64_t guest_open(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t grant) {
+static uint64_t guest_open(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t grant,
+                           uint32_t rate, uint32_t frames) {
     if (!session) return 0;
     SheprdrMedia *media = session->media;
     pthread_mutex_lock(&media->locks[kind]);
@@ -209,18 +232,35 @@ static uint64_t guest_open(SheprdrMediaSession *session, SheprdrMediaKind kind, 
     const bool allowed = kind == SHEPRDR_MICROPHONE || (ready && route->status.grant == grant);
     if (session->connected && !session->open[kind] && allowed) {
         open = session->open[kind] = ++media->serial;
+        if (kind == SHEPRDR_MICROPHONE) {
+            session->rate = rate;
+            session->frames = frames;
+            session->microphone_failed = false;
+        }
         if (ready) update_capture(route, kind);
     }
     pthread_mutex_unlock(&media->locks[kind]);
     return open;
 }
 
-uint64_t sheprdr_media_guest_open_microphone(SheprdrMediaSession *session) {
-    return guest_open(session, SHEPRDR_MICROPHONE, 0);
+uint64_t sheprdr_media_guest_open_microphone(SheprdrMediaSession *session, uint32_t rate,
+                                              uint32_t frames) {
+    if (rate < 8000 || rate > 48000 || !frames || frames > rate / 10) return 0;
+    return guest_open(session, SHEPRDR_MICROPHONE, 0, rate, frames);
 }
 
 uint64_t sheprdr_media_guest_open_camera(SheprdrMediaSession *session, uint64_t advertised_grant) {
-    return guest_open(session, SHEPRDR_CAMERA, advertised_grant);
+    return guest_open(session, SHEPRDR_CAMERA, advertised_grant, 0, 0);
+}
+
+void sheprdr_media_microphone_failed(SheprdrMediaSession *session) {
+    if (!session) return;
+    SheprdrMedia *media = session->media;
+    pthread_mutex_lock(&media->locks[SHEPRDR_MICROPHONE]);
+    session->microphone_failed = true;
+    session->open[SHEPRDR_MICROPHONE] = 0;
+    if (media->routes[SHEPRDR_MICROPHONE].owner == session) revoke(media, SHEPRDR_MICROPHONE);
+    pthread_mutex_unlock(&media->locks[SHEPRDR_MICROPHONE]);
 }
 
 bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t open) {
@@ -238,18 +278,73 @@ bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind ki
     return current;
 }
 
+// Keep up to 100 ms of complete packets plus the unfinished packet. Both
+// parts still expire sample by sample at 100 ms, including across wraparound.
+static size_t audio_limit(const Route *route) {
+    const size_t frames = route->status.frames;
+    return (route->status.rate / 10 / frames + 1) * frames;
+}
+
+static size_t expire_audio(AudioQueue *queue, size_t limit, uint64_t now_ms) {
+    const size_t before = queue->count;
+    while (queue->count && now_ms >= queue->times[queue->head] &&
+           now_ms - queue->times[queue->head] >= max_age_ms[SHEPRDR_MICROPHONE]) {
+        if (++queue->head == limit) queue->head = 0;
+        --queue->count;
+    }
+    return before - queue->count;
+}
+
+static void queue_audio(Route *route, const uint8_t *data, size_t bytes, uint64_t recorded_ms) {
+    AudioQueue *queue = route->packet;
+    const size_t limit = audio_limit(route);
+    route->status.discarded_samples += expire_audio(queue, limit, recorded_ms);
+    size_t tail = (queue->head + queue->count) % limit;
+    for (size_t i = 0; i < bytes; i += sizeof(int16_t)) {
+        memcpy(&queue->samples[tail], data + i, sizeof(int16_t));
+        queue->times[tail] = recorded_ms;
+        if (++tail == limit) tail = 0;
+    }
+    queue->count += bytes / sizeof(int16_t);
+    if (queue->count >= limit) {
+        const size_t frames = route->status.frames;
+        const size_t keep = limit - frames + queue->count % frames;
+        route->status.discarded_samples += queue->count - keep;
+        queue->count = keep;
+        queue->head = (tail + limit - queue->count) % limit;
+    }
+}
+
+static size_t take_audio(Route *route, void *data, size_t capacity, uint64_t now_ms) {
+    AudioQueue *queue = route->packet;
+    const size_t limit = audio_limit(route), frames = route->status.frames;
+    route->status.discarded_samples += expire_audio(queue, limit, now_ms);
+    if (queue->count < frames || capacity < frames * sizeof(int16_t) ||
+        now_ms < queue->times[(queue->head + frames - 1) % limit]) return 0;
+    const size_t first = frames < limit - queue->head ? frames : limit - queue->head;
+    memcpy(data, queue->samples + queue->head, first * sizeof(int16_t));
+    memcpy((uint8_t *)data + first * sizeof(int16_t), queue->samples, (frames - first) * sizeof(int16_t));
+    queue->head = (queue->head + frames) % limit;
+    queue->count -= frames;
+    return frames * sizeof(int16_t);
+}
+
 bool sheprdr_media_submit(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t capture,
                           const void *data, size_t size, uint64_t recorded_ms) {
     if (!session || (unsigned)kind >= kind_count || !capture || !data || !size ||
-        size > packet_limit[kind]) return false;
+        size > packet_limit[kind] || (kind == SHEPRDR_MICROPHONE && size % sizeof(int16_t))) return false;
     SheprdrMedia *media = session->media;
     if (pthread_mutex_trylock(&media->locks[kind]) != 0) return false;
     Route *route = &media->routes[kind];
     const bool accept = route->owner == session && route->status.capture == capture &&
                         recorded_ms >= route->recorded_ms;
     if (accept) {
-        memcpy(route->packet, data, size);
-        route->size = size;
+        if (kind == SHEPRDR_MICROPHONE) {
+            queue_audio(route, data, size, recorded_ms);
+        } else {
+            memcpy(route->packet, data, size);
+            route->size = size;
+        }
         route->recorded_ms = recorded_ms;
     }
     pthread_mutex_unlock(&media->locks[kind]);
@@ -263,8 +358,13 @@ size_t sheprdr_media_take(SheprdrMediaSession *session, SheprdrMediaKind kind, u
     pthread_mutex_lock(&media->locks[kind]);
     Route *route = &media->routes[kind];
     size_t size = 0;
-    if (route->owner == session && route->status.capture == capture && route->size &&
-        now_ms >= route->recorded_ms) {
+    if (route->owner != session || route->status.capture != capture) {
+        pthread_mutex_unlock(&media->locks[kind]);
+        return 0;
+    }
+    if (kind == SHEPRDR_MICROPHONE) {
+        size = take_audio(route, data, capacity, now_ms);
+    } else if (route->size && now_ms >= route->recorded_ms) {
         if (now_ms - route->recorded_ms >= max_age_ms[kind]) {
             route->size = 0;
         } else if (route->size <= capacity) {

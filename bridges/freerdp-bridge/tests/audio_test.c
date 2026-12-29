@@ -89,20 +89,27 @@ static void test_audio_capture(uint32_t rate, BYTE channels, BYTE bits, const BY
         output.expected[2] = -32768;
         output.expected[3] = 32512;
     }
+    SheprdrMedia *media = sheprdr_media_create();
+    SheprdrMediaSession *microphone = mute_left ? sheprdr_media_connect(media, "office", 1) : NULL;
+    assert(!mute_left || microphone);
     const SheprdrRDPOptions options = {
         .host = "127.0.0.1", .port = 3389, .width = 800, .height = 600,
         .audio = {.receive = capture, .context = &output},
+        .microphone = microphone,
     };
     freerdp *instance = freerdp_new();
     assert(instance);
     instance->ContextSize = sizeof(SessionContext);
     assert(freerdp_context_new(instance));
-    SheprdrRDPSession owner = {.instance = instance, .phase = SHEPRDR_RDP_READY, .audio = options.audio};
+    SheprdrRDPSession owner = {.instance = instance, .phase = SHEPRDR_RDP_READY, .audio = options.audio,
+                               .microphone = microphone};
+    if (microphone) assert(sheprdr_media_request(microphone, SHEPRDR_MICROPHONE, 5));
     ((SessionContext *)instance->context)->owner = &owner;
     assert(configure(instance, &options));
     rdpSettings *settings = instance->context->settings;
     assert(freerdp_settings_get_bool(settings, FreeRDP_AudioPlayback));
-    assert(!freerdp_settings_get_bool(settings, FreeRDP_AudioCapture));
+    assert(freerdp_settings_get_bool(settings, FreeRDP_AudioCapture) == (microphone != NULL));
+    assert((freerdp_dynamic_channel_collection_find(settings, AUDIN_CHANNEL_NAME) != NULL) == (microphone != NULL));
     assert(!freerdp_settings_get_bool(settings, FreeRDP_RemoteConsoleAudio));
     assert(freerdp_settings_set_bool(settings, FreeRDP_SynchronousStaticChannels, TRUE));
     ADDIN_ARGV *args = freerdp_static_channel_collection_find(settings, RDPSND_CHANNEL_NAME);
@@ -157,8 +164,14 @@ static void test_audio_capture(uint32_t rate, BYTE channels, BYTE bits, const BY
     lifecycle(plugin, &owner, CHANNEL_EVENT_DISCONNECTED, NULL, 0);
     lifecycle(plugin, &owner, CHANNEL_EVENT_TERMINATED, NULL, 0);
     test_transport_exit_stops_audio(&owner);
+    if (microphone) {
+        assert(!sheprdr_media_status(microphone, SHEPRDR_MICROPHONE).grant);
+        assert(!sheprdr_media_request(microphone, SHEPRDR_MICROPHONE, 5));
+    }
     freerdp_context_free(instance);
     freerdp_free(instance);
+    sheprdr_media_session_destroy(microphone);
+    sheprdr_media_destroy(media);
 }
 
 int main(void) {

@@ -2,6 +2,7 @@
 #define SHEPRDR_RDP_H
 
 #include "sheprdr_frame.h"
+#include "sheprdr_media.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,6 +28,9 @@ typedef struct {
     const char *certificate_sha256;
     bool dynamic_resolution;
     SheprdrRDPAudio audio;
+    // Optional app-controlled input. Keep this connection's media session alive
+    // until destroy returns. A NULL session omits microphone redirection.
+    SheprdrMediaSession *microphone;
 } SheprdrRDPOptions;
 
 typedef enum {
@@ -58,6 +62,10 @@ typedef struct {
 SheprdrRDPSession *sheprdr_rdp_start(const SheprdrRDPOptions *options);
 // Always require an explicit certificate pin and omit the clipboard channel.
 SheprdrRDPSession *sheprdr_rdp_start_tile(const SheprdrRDPOptions *options);
+// Stamp the start of a capture callback before conversion or scheduling work.
+uint64_t sheprdr_rdp_clock_ms(void);
+bool sheprdr_rdp_submit_microphone(SheprdrRDPSession *session, uint64_t capture,
+                                   const int16_t *samples, size_t count, uint64_t recorded_ms);
 // Call once off the UI thread after submitting final releases, before stop.
 // Waits at most 250 ms for the transport worker, not for a server reply.
 bool sheprdr_rdp_finish_input(SheprdrRDPSession *session);
@@ -67,6 +75,8 @@ void sheprdr_rdp_begin_stop(SheprdrRDPSession *session);
 // Stop cancels the worker and waits for teardown. Call it off the UI
 // thread. The owner serializes Stop and Destroy.
 void sheprdr_rdp_stop(SheprdrRDPSession *session);
+// Drain microphone callbacks before destroying the session. Even a rejected
+// submit reads the session to check its state.
 void sheprdr_rdp_destroy(SheprdrRDPSession *session);
 SheprdrRDPStatus sheprdr_rdp_status(const SheprdrRDPSession *session);
 // Both strings belong to FreeRDP, independently of the lifetime of the session.

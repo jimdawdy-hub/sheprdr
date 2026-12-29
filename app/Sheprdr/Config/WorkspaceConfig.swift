@@ -33,6 +33,10 @@ struct WorkspaceConfig: Decodable {
 
         init(from decoder: Decoder) throws {
             let raw = try decoder.singleValueContainer().decode(String.self)
+            try self.init(raw, field: decoder.codingPath.map(\.stringValue).joined(separator: "."))
+        }
+
+        init(_ raw: String, field: String) throws {
             let parts = raw.lowercased().components(separatedBy: "+").map {
                 $0.trimmingCharacters(in: .whitespaces)
             }
@@ -41,8 +45,7 @@ struct WorkspaceConfig: Decodable {
             let key = lastPart == "return" ? "enter" : lastPart
             guard !modifiers.isEmpty, modifiers.count == parts.count - 1,
                   Self.namedKeys.contains(key) || WorkspaceConfig.matches(key, "[a-z0-9]") else {
-                throw InvalidSetting(decoder.codingPath.map(\.stringValue).joined(separator: "."),
-                                     "must contain distinct modifiers and a key.")
+                throw InvalidSetting(field, "must contain distinct modifiers and a key.")
             }
             self.modifiers = modifiers
             self.key = key
