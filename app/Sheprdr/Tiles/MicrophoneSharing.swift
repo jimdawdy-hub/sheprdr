@@ -59,6 +59,7 @@ final class MicrophoneSharing {
     private let media = WorkspaceMedia()
     private let defaults: UserDefaults
     private var share: Share?
+    private var stopGeneration: UInt64 = 0
     private var testID: UUID?
     var testing: Bool { testID != nil }
     private var capture: UInt64 = 0
@@ -163,8 +164,10 @@ final class MicrophoneSharing {
 
     func share(_ route: MicrophoneRoute, label: String, device: MicrophoneDevice,
                confirm: (String?) -> Bool) {
-        let previous = share
-        guard confirm(previous?.label), share?.grant == previous?.grant else { return }
+        // A lock or sleep can arrive during the first confirmation, before
+        // there is a grant to revoke. A move can also replace the grant.
+        let generation = stopGeneration
+        guard confirm(share?.label), stopGeneration == generation else { return }
         stop()
         let grant = sheprdr_media_request(route.raw, SHEPRDR_MICROPHONE, UInt64(device.id))
         guard grant != 0 else { return onProblem(.channel) }
@@ -187,6 +190,7 @@ final class MicrophoneSharing {
     }
 
     func stop() {
+        stopGeneration &+= 1
         stopTest()
         guard let share else { return }
         _ = sheprdr_media_stop(share.route.raw, SHEPRDR_MICROPHONE, share.grant)

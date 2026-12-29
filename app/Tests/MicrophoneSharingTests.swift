@@ -196,6 +196,30 @@ struct MicrophoneSharingTests {
         sharing.stop()
     }
 
+    @Test func localMeterStopsAfterDenialOrLossOfItsSelectedDevice() async throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        var problems: [MicrophoneProblem] = []
+        sharing.onProblem = { problems.append($0) }
+        sharing.startTest(input.builtIn) { _ in }
+        input.requests[0](false)
+        #expect(!sharing.testing && input.starts.isEmpty && problems == [.permission])
+
+        input.unplugged = true
+        sharing.startTest(input.builtIn) { _ in }
+        input.requests[1](true)
+        #expect(!sharing.testing && input.starts.isEmpty && problems.last == .device)
+
+        input.unplugged = false
+        sharing.startTest(input.builtIn) { _ in }
+        input.requests[2](true)
+        try #require(sharing.testing && input.running)
+        input.unplugged = true
+        for _ in 0..<100 where sharing.testing { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!sharing.testing && !input.running && input.starts.count == 1)
+        #expect(problems == [.permission, .device, .device])
+    }
+
     @Test func guestOpeningAndClosingDrivesCaptureEvenWithoutDisplayUpdates() async throws {
         let input = TestMicrophone()
         let sharing = MicrophoneSharing(input: input)
@@ -430,6 +454,39 @@ struct MicrophoneSharingTests {
         sharing.refresh()
         #expect(!input.running && sharing.owner == nil)
         #expect(sheprdr_media_status(replacement.raw, mic).grant == 0)
+    }
+
+    @Test func stopWhileTheFirstShareIsBeingConfirmedInvalidatesThatConfirmation() throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let route = try #require(sharing.connect("office", generation: 1))
+        sharing.share(route, label: "Office", device: input.usb) { _ in
+            sharing.stop()
+            return true
+        }
+        #expect(input.requests.isEmpty && sharing.state == .off)
+        #expect(sheprdr_media_status(route.raw, mic).grant == 0)
+    }
+
+    @Test func replacingAGrantDuringConfirmationIgnoresBothOldReplies() throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let one = try #require(sharing.connect("one", generation: 1))
+        let two = try #require(sharing.connect("two", generation: 1))
+        try #require(sheprdr_media_guest_open_microphone(one.raw, 44100, 441) != 0)
+        sharing.share(one, label: "First", device: input.usb) { _ in true }
+        let first = try #require(input.requests.first)
+        sharing.share(two, label: "Second", device: input.usb) { _ in
+            sharing.share(one, label: "First", device: input.builtIn) { _ in true }
+            return true
+        }
+        try #require(input.requests.count == 2)
+        first(true)
+        #expect(sharing.owner == "one" && sharing.state == .waiting && input.starts.isEmpty)
+        #expect(sheprdr_media_status(two.raw, mic).grant == 0)
+        input.requests[1](true)
+        #expect(input.starts.count == 1 && input.starts.first?.0 == input.builtIn.id)
+        sharing.stop()
     }
 
     @Test func movesRequireConfirmationAndDeviceLossNeverSelectsAnotherMic() throws {
