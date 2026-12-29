@@ -324,6 +324,19 @@ static void compressed_camera(SheprdrMedia *media, SheprdrMediaSession *home) {
     assert(!sheprdr_media_take(office, SHEPRDR_CAMERA, id, &received, 1, 257));
     assert(!sheprdr_media_submit_video(office, id, 8, false, &delta, 1, 258));
     assert(sheprdr_media_submit_video(office, id, 9, true, &first, 1, 259));
+    // A delayed guest must ask again before we feed another picture into a buffered encoder.
+    assert(sheprdr_media_take(office, SHEPRDR_CAMERA, id, &received, 1, 260));
+    assert(!sheprdr_media_video_ready(office, id));
+    assert(!sheprdr_media_take(home, SHEPRDR_CAMERA, id, &received, 1, 261));
+    assert(!sheprdr_media_video_ready(office, id));
+    assert(!sheprdr_media_take(office, SHEPRDR_CAMERA, id, &received, 1, 262));
+    assert(sheprdr_media_video_ready(office, id));
+    assert(sheprdr_media_submit_video(office, id, 10, false, &delta, 1, 263));
+    assert(sheprdr_media_take(office, SHEPRDR_CAMERA, id, &received, 1, 264));
+    assert(sheprdr_media_video_ready(office, id));
+    assert(sheprdr_media_submit_video(office, id, 11, false, &delta, 1, 265));
+    assert(sheprdr_media_take(office, SHEPRDR_CAMERA, id, &received, 1, 415));
+    assert(!sheprdr_media_video_ready(office, id));
     assert(sheprdr_media_guest_close(office, SHEPRDR_CAMERA, open));
     assert(sheprdr_media_guest_open_camera(office, grant));
     uint64_t fresh = sheprdr_media_status(office, SHEPRDR_CAMERA).capture;
