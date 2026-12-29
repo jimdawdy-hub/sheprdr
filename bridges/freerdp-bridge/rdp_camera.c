@@ -66,18 +66,20 @@ static INT16 formats(ICamHal *hal, const char *id, size_t index,
     return -1;
 }
 
-static UINT retire_stream(CameraDevice *device, bool keep_pair) {
+static UINT retire_stream(CameraDevice *device, bool keep_channels) {
     RDPCamera *camera = (RDPCamera *)device->ihal;
     CameraDeviceStream *stream = &device->streams[0];
     GENERIC_CHANNEL_CALLBACK *recipient = stream->hSampleReqChannel;
     LONG pending = stream->samplesRequested;
     stream->samplesRequested = 0;
     stream->hSampleReqChannel = NULL;
-    // A guest can restart on the same channels after Stop or idle release. Keep
-    // only that pairing, never outstanding requests or a captured picture.
-    if (!keep_pair || !recipient) camera->starter = NULL;
-    for (CameraChannel *item = camera->channels; item; item = item->next)
-        item->may_sample = keep_pair && item->may_sample && &item->callback == recipient;
+    // The same starter can reuse its picture channels even if Stop came
+    // before the first request. Never carry requests or pictures across Stop.
+    if (!keep_channels) {
+        camera->starter = NULL;
+        for (CameraChannel *item = camera->channels; item; item = item->next)
+            item->may_sample = false;
+    }
     ecam_dev_stop_stream(device, 0);
     while (recipient && pending-- > 0) {
         UINT result = ecam_dev_send_sample_error_response(device, recipient, 0, CAM_ERROR_CODE_NotInitialized);
