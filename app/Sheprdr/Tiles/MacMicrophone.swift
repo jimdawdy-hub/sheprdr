@@ -32,6 +32,17 @@ private enum MacAudioDevices {
         return value.takeRetainedValue() as String
     }
 
+    static func privateAggregate(_ id: AudioDeviceID) -> Bool {
+        guard number(id, kAudioDevicePropertyTransportType) == kAudioDeviceTransportTypeAggregate else { return false }
+        var address = property(kAudioAggregateDevicePropertyComposition)
+        var value: Unmanaged<CFDictionary>?
+        var size = UInt32(MemoryLayout.size(ofValue: value))
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr,
+              let value else { return true }
+        let composition = value.takeRetainedValue() as NSDictionary
+        return (composition[kAudioAggregateDeviceIsPrivateKey] as? NSNumber)?.boolValue == true
+    }
+
     static var inputs: [MicrophoneDevice] {
         var address = property(kAudioHardwarePropertyDevices)
         var size: UInt32 = 0
@@ -44,11 +55,12 @@ private enum MacAudioDevices {
         var devices: [MicrophoneDevice] = []
         for id in ids where id != 0 {
             var streams = property(kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput)
-            guard AudioObjectGetPropertyDataSize(id, &streams, 0, nil, &size) == noErr, size > 0,
-                  let uid = text(id, kAudioDevicePropertyDeviceUID),
-                  let name = text(id, kAudioObjectPropertyName) else { continue }
-            let device = MicrophoneDevice(id: id, uid: uid, name: name)
-            devices.append(device)
+            guard AudioObjectGetPropertyDataSize(id, &streams, 0, nil, &size) == noErr, size > 0 else { continue }
+            if let device = MicrophoneDevice.listedInput(
+                id: id, uid: text(id, kAudioDevicePropertyDeviceUID), name: text(id, kAudioObjectPropertyName),
+                hidden: number(id, kAudioDevicePropertyIsHidden) != 0, privateAggregate: privateAggregate(id)) {
+                devices.append(device)
+            }
         }
         return devices
     }

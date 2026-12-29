@@ -20,6 +20,7 @@ final class TestMicrophone: MicrophoneInput {
     var authorized = true
     var requests: [@MainActor (Bool) -> Void] = []
     var starts: [(UInt32, UInt32, MicrophoneSink)] = []
+    var runningAfterStart = true
     var stops = 0
     var running = false
     var outputChanged = false
@@ -34,7 +35,7 @@ final class TestMicrophone: MicrophoneInput {
         if fail { throw MicrophoneProblem.capture }
         #expect(!running)
         starts.append((device.id, rate, sink))
-        running = true
+        running = runningAfterStart
     }
 
     func stop() {
@@ -59,6 +60,16 @@ struct MicrophoneSharingTests {
         #expect(sharing.device(for: "office") == nil)
         sharing.select(input.builtIn, for: "office")
         #expect(sharing.device(for: "office") == input.builtIn)
+    }
+
+    @Test func microphonePickerExcludesHiddenOrPrivateVoiceProcessingDevices() {
+        func candidate(hidden: Bool, privateAggregate: Bool) -> MicrophoneDevice? {
+            MicrophoneDevice.listedInput(id: 17, uid: "aggregate", name: "Studio",
+                                         hidden: hidden, privateAggregate: privateAggregate)
+        }
+        #expect(candidate(hidden: false, privateAggregate: true) == nil)
+        #expect(candidate(hidden: true, privateAggregate: false) == nil)
+        #expect(candidate(hidden: false, privateAggregate: false)?.uid == "aggregate")
     }
 
     @Test func converterThatReadItsClockBeforeEnqueueCanRetryTheSameBuffer() {
@@ -220,6 +231,17 @@ struct MicrophoneSharingTests {
         await Task.yield()
         #expect(levels == [0.5])
         sharing.stop()
+    }
+
+    @Test func localMeterImmediatelyVerifiesItsSelectedInputAfterStart() {
+        let input = TestMicrophone()
+        input.runningAfterStart = false
+        let sharing = MicrophoneSharing(input: input)
+        var problems: [MicrophoneProblem] = []
+        sharing.onProblem = { problems.append($0) }
+        sharing.startTest(input.usb) { _ in Issue.record("Unexpected meter level") }
+        input.requests[0](true)
+        #expect(!sharing.testing && problems == [.capture])
     }
 
     @Test func localMeterStopsAfterDenialOrLossOfItsSelectedDevice() async throws {

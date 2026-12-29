@@ -6,6 +6,14 @@ struct MicrophoneDevice: Equatable {
     let id: UInt32
     let uid: String
     let name: String
+
+    // Voice processing can publish temporary, private aggregate devices.
+    // User-created public aggregates are still valid choices.
+    static func listedInput(id: UInt32, uid: String?, name: String?,
+                            hidden: Bool, privateAggregate: Bool) -> Self? {
+        guard !hidden, !privateAggregate, let uid, let name else { return nil }
+        return Self(id: id, uid: uid, name: name)
+    }
 }
 
 enum MicrophoneProblem: Error { case permission, device, outputChanged, capture, channel }
@@ -233,6 +241,11 @@ final class MicrophoneSharing {
             } catch {
                 self.stopTest()
                 return self.onProblem(.capture)
+            }
+            // Voice processing may change the current input during startup.
+            if let problem = self.captureProblem {
+                self.stopTest()
+                return self.onProblem(problem)
             }
             Task { [weak self] in
                 while self?.testID == id {
