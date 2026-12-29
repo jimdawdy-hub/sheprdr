@@ -16,6 +16,7 @@ final class TestMicrophone: MicrophoneInput {
     var starts: [(UInt32, UInt32, MicrophoneSink)] = []
     var stops = 0
     var running = false
+    var statistics: MicrophoneCaptureStats?
     var fail = false
 
     func requestPermission(_ reply: @escaping @MainActor (Bool) -> Void) {
@@ -60,6 +61,21 @@ struct MicrophoneSharingTests {
         #expect(!queue.take(at: 100) { _, time in received.append(time) })
         #expect(queue.take(at: 102) { _, time in received.append(time) })
         #expect(received == [101])
+    }
+
+    @Test func captureDiagnosticsCountBusyFullAndExpiredCallbacksWithoutBlocking() {
+        let queue = MicrophoneBuffers([NSObject()])
+        let accepted = queue.offer(at: 10, frames: 4096) { _ in
+            #expect(!queue.offer(at: 11, frames: 128) { _ in true })
+            return true
+        }
+        #expect(accepted)
+        #expect(!queue.offer(at: 20, frames: 512) { _ in true })
+        #expect(queue.take(at: 110) { _, _ in Issue.record("Expired callback was converted") })
+        #expect(queue.offer(at: 111, frames: 128) { _ in true })
+        let stats = queue.statistics
+        #expect(stats.frames == 128 && stats.largest == 4096)
+        #expect(stats.dropped == 3)
     }
 
     @Test func captureBuffersAreBoundedAndNeverReuseAFrameDuringConversion() {
@@ -144,8 +160,11 @@ struct MicrophoneSharingTests {
         input.requests[0](true)
         #expect(sheprdr_media_guest_open_microphone(route.raw, 44100, 2048) != 0)
         sharing.refresh()
+        input.statistics = MicrophoneCaptureStats(frames: 512, largest: 4096, dropped: 3)
         let message = sharing.diagnostics(for: route)
         #expect(message.contains("USB") && message.contains("44100 Hz") && message.contains("2048 frames"))
+        #expect(message.contains("512 frames") && message.contains("peak 4096") && message.contains("3 callbacks dropped"))
+        #expect(!sharing.diagnostics(for: other).contains("peak 4096"))
         #expect(!sharing.diagnostics(for: other).contains("44100 Hz"))
         #expect(!message.contains(input.usb.uid))
         sharing.stop()

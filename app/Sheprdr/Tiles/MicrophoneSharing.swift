@@ -17,6 +17,7 @@ protocol MicrophoneInput: AnyObject {
     var defaultInputID: UInt32 { get }
     var authorized: Bool { get }
     var running: Bool { get }
+    var statistics: MicrophoneCaptureStats? { get }
     func requestPermission(_ reply: @escaping @MainActor (Bool) -> Void)
     // Deliver converted samples serially to the sink for this capture only.
     func start(_ device: MicrophoneDevice, rate: UInt32, sink: @escaping MicrophoneSink) throws
@@ -153,7 +154,11 @@ final class MicrophoneSharing {
         let status = sheprdr_media_status(route.raw, SHEPRDR_MICROPHONE)
         if status.unavailable { return summary + "\nAUDIN unavailable" }
         if status.capture != 0 {
-            return summary + "\nAUDIN · \(status.rate) Hz · \(status.frames) frames per packet"
+            var detail = summary + "\nAUDIN · \(status.rate) Hz · \(status.frames) frames per packet"
+            if status.capture == capture, let stats = input.statistics {
+                detail += "\nMac input · \(stats.frames) frames per callback (peak \(stats.largest)) · \(stats.dropped) callbacks dropped"
+            }
+            return detail
         }
         return summary + (status.grant == 0 ? "\nSharing off" : "\nWaiting for access or a guest recording app")
     }

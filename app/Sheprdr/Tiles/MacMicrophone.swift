@@ -57,6 +57,7 @@ final class MacMicrophone: MicrophoneInput {
     var defaultInputID: AudioDeviceID { MacAudioDevices.defaultDevice(kAudioHardwarePropertyDefaultInputDevice) }
     var authorized: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
     var running: Bool { capture?.running == true }
+    var statistics: MicrophoneCaptureStats? { capture?.statistics }
 
     func requestPermission(_ reply: @escaping @MainActor (Bool) -> Void) {
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
@@ -93,6 +94,7 @@ private final class VoiceCapture: @unchecked Sendable {
     private let device: MicrophoneDevice
     private let output: AudioDeviceID
     private let buffers: MicrophoneBuffers<AVAudioPCMBuffer>
+    var statistics: MicrophoneCaptureStats { buffers.statistics }
     private let converter: MicrophoneConverter
     private let sink: MicrophoneSink
     private let worker = DispatchQueue(label: "org.sheprdr.microphone", qos: .userInitiated)
@@ -191,7 +193,7 @@ private final class VoiceCapture: @unchecked Sendable {
                         _ stamp: UnsafePointer<AudioTimeStamp>, _ frames: UInt32) -> OSStatus {
         guard frames > 0, !wake.isCancelled else { return noErr }
         var result: OSStatus = noErr
-        let ready = buffers.offer(at: sheprdr_rdp_clock_ms()) { buffer in
+        let ready = buffers.offer(at: sheprdr_rdp_clock_ms(), frames: frames) { buffer in
             guard frames <= buffer.frameCapacity else { result = kAudioUnitErr_TooManyFramesToProcess; return false }
             buffer.frameLength = frames
             result = AudioUnitRender(unit, flags, stamp, 1, frames, buffer.mutableAudioBufferList)
