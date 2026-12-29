@@ -4,6 +4,7 @@ import struct
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import xrdp_camera as camera
@@ -65,6 +66,22 @@ class ReceiverTests(unittest.TestCase):
         self.stream.sendall(b"\x02\x12\0\0\0\0\x01\x65abc")
         self.stream.shutdown(socket.SHUT_WR)
         self.assertIsNone(next(camera.pictures(self.control, self.device), None))
+
+    def test_wait_for_virtual_camera_before_telling_user_to_open_zoom(self):
+        with (patch.object(camera.subprocess, "Popen"),
+              patch.object(Path, "read_text", side_effect=["output\n", "capture\n"]),
+              patch("builtins.print") as message):
+            def feed(control, device):
+                yield b"first"
+                message.assert_not_called()
+                yield b"second"
+                message.assert_called_once()
+                self.assertIn("Zoom", message.call_args.args[0])
+                yield b"third"
+
+            with patch.object(camera, "pictures", feed):
+                camera.publish(self.control, self.device, 30)
+            message.assert_called_once()
 
 
 if __name__ == "__main__":
