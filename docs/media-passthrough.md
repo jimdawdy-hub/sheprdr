@@ -140,6 +140,9 @@ original channel settings until reconnect.
 The [Mac input](../app/Sheprdr/Tiles/MacMicrophone.swift) uses the selected
 input and the current Mac output for Apple's voice processing. Changing the
 output stops the microphone. Share or test again to use the new output.
+Sheprdr requests Apple's [minimum ducking level](https://developer.apple.com/documentation/audiotoolbox/auvoiceiootheraudioduckinglevel/min)
+with voice-triggered ducking disabled. Check the actual volume with speakers.
+
 A separate worker resamples mono audio to the guest rate, then submits up to
 100 ms once per callback. The transport assembles guest packets and preserves
 each callback's timestamp. A delayed read can discard an old fragment without
@@ -191,8 +194,8 @@ local and use a short, non-sensitive phrase.
    banner disappears and sharing stays Off until you explicitly share again.
    Check that locking also stops the local meter. Try a user switch, sleep,
    disconnect, reconnect, quit and unplug separately. Check that the input
-   is released and no other device
-   takes over. Each restart requires another Share action. Check that a host
+   is released and no other device takes over. Each restart requires another
+   Share action. Check that a host
    refusing redirection leaves the ordinary desktop usable.
 7. **Quality.** Try built-in, USB, wired and Bluetooth inputs. Confirm
    capture uses the selected input and the picker hides temporary voice
@@ -201,8 +204,8 @@ local and use a short, non-sensitive phrase.
    and verify automatic retries and pending pastes can finish with the
    warning open. Share again. Speak in a call with Mac speakers on and a
    remote listener checking for echo. Mute the last audible desktop while
-   talking. Check for gaps, added latency
-   and the delay between Stop and hardware release. Repeat with xrdp when
+   talking. Check for gaps, added latency and the delay between Stop and
+   hardware release. Repeat with xrdp when
    available, especially with its larger packets.
 
 For the graphics comparison, repeat the same scrolling and typing workload
@@ -371,6 +374,6 @@ Use small PRs. Write focused failing tests first with synthetic devices and
 disposable servers. Cover permission denial, stale permission replies, unplug,
 Stop All, screen lock, user switch, sleep, quit, reconnect, focus changes,
 broadcast and two concurrent desktops. Verify that only the intended guest
-receives each device. Retest
-speaker playback, clipboard, display and keyboard routing, plus existing Mac
+receives each device. Retest speaker playback, clipboard, display and
+keyboard routing, plus existing Mac
 and Linux builds. Record real hardware results separately from simulated tests.
