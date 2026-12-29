@@ -339,6 +339,8 @@ static void h264_passthrough(SheprdrMediaSession *session) {
     assert(sheprdr_media_submit_video(session, capture, 1, true, key, sizeof(key), 2));
     assert(WaitForSingleObject(guest.owner.wake, 0) == WAIT_OBJECT_0);
     assert(rdp_camera_send(guest.owner.video, 3) == CHANNEL_RC_OK);
+    SheprdrMediaStatus progress = sheprdr_media_status(session, SHEPRDR_CAMERA);
+    assert(progress.video_queued == 1 && !progress.video_requested && !progress.video_sent);
     request(&guest.stream, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
     assert(rdp_camera_send(guest.owner.video, 4) == CHANNEL_RC_OK);
     assert(guest.stream.size == sizeof(key) + 3 && guest.stream.data[1] == CAM_MSG_ID_SampleResponse);
@@ -348,9 +350,15 @@ static void h264_passthrough(SheprdrMediaSession *session) {
     assert(rdp_camera_send(guest.owner.video, 6) == CHANNEL_RC_OK);
     assert(guest.stream.size == sizeof(delta) + 3 && !memcmp(guest.stream.data + 3, delta, sizeof(delta)));
     assert(rdp_camera_send(guest.owner.video, GetTickCount64() + ECAM_CAPTURE_IDLE_TIMEOUT_MS) == CHANNEL_RC_OK);
+    progress = sheprdr_media_status(session, SHEPRDR_CAMERA);
+    assert(progress.video_queued == 2 && progress.video_requested && progress.video_sent == 2);
     request(&guest.stream, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
     uint64_t fresh = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
     assert(fresh && fresh != capture);
+    sheprdr_media_camera_sent(session, capture);
+    assert(rdp_camera_send(guest.owner.video, 7) == CHANNEL_RC_OK);
+    progress = sheprdr_media_status(session, SHEPRDR_CAMERA);
+    assert(!progress.video_queued && progress.video_requested && !progress.video_sent);
     assert(!sheprdr_media_submit_video(session, fresh, 3, false, delta, sizeof(delta), 7));
     assert(sheprdr_media_submit_video(session, fresh, 4, true, key, sizeof(key), 8));
     assert(ResetEvent(guest.owner.wake));

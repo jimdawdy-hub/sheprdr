@@ -134,6 +134,29 @@ struct CameraSharingTests {
         #expect(sheprdr_media_status(replacement.raw, SHEPRDR_CAMERA).grant == 0)
     }
 
+    @Test func cameraDiagnosticsDistinguishOpeningFromSendingPictures() throws {
+        ask()
+        input.requests[0](true)
+        #expect(camera.diagnostics(for: office).contains("xrdp"))
+        let feed = try open(office)
+        #expect(camera.diagnostics(for: office).contains("No pictures requested"))
+        let key = try #require(CameraPicture(avcc: Data([2, 0x65, 1]), lengthSize: 1,
+            parameterSets: [Data([0x67, 1]), Data([0x68, 2])]))
+        #expect(feed.submit(key, sequence: 1, recorded: 12))
+        var bytes = [UInt8](repeating: 0, count: 100)
+        #expect(sheprdr_media_take(office.raw, SHEPRDR_CAMERA, feed.capture, &bytes, 100, 13) > 0)
+        camera.refresh()
+        #expect(camera.diagnostics(for: office).contains("Frames queued 1 · Sent 0"))
+        #expect(camera.state == .capturing)
+        sheprdr_media_camera_sent(office.raw, feed.capture)
+        camera.refresh()
+        #expect(camera.state.rawValue == "Sending")
+        #expect(camera.diagnostics(for: office).contains("Frames queued 1 · Sent 1"))
+        #expect(!camera.diagnostics(for: other).contains("Frames queued"))
+        camera.stop()
+        #expect(!camera.diagnostics(for: office).contains("Frames queued"))
+    }
+
     @Test func moveCancellationUnplugAndRevocationNeverSelectAnotherDevice() throws {
         ask()
         input.requests[0](true)
