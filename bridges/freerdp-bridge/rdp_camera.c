@@ -166,6 +166,10 @@ static UINT sync_device(RDPCamera *camera, SheprdrMediaStatus status, bool new_c
             camera->type.Height = status.video.height;
             camera->type.FrameRateNumerator = status.video.fps;
         }
+        // A guest can query or start our single format before asking FreeRDP to list it.
+        CameraDeviceStream *stream = &camera->device->streams[0];
+        stream->formats = (CAM_MEDIA_FORMAT_INFO){camera->type.Format, camera->type.Format};
+        stream->currMediaType = camera->type;
     }
     UINT result = ecam_send_device_added_notification(plugin, camera->control, label,
                                                       camera->device->deviceId);
