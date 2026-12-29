@@ -284,6 +284,27 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test(arguments: [MicrophoneProblem.permission, .device, .capture, .channel])
+    func microphoneWarningsLetMainActorWorkContinue(problem: MicrophoneProblem) async throws {
+        try await withWorkspace(prepare: { shell in
+            shell.presentAlert = { _ in
+                Issue.record("A synchronous warning blocks pending pastes and reconnects")
+                return .alertSecondButtonReturn
+            }
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            shell.microphone.onProblem(problem)
+            let sheet = try #require(window.attachedSheet)
+            defer { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            await Task.yield()
+            #expect(window.attachedSheet === sheet)
+            #expect(NSApp.modalWindow == nil)
+            if problem == .permission {
+                #expect(!buttons("Open System Settings", in: sheet).isEmpty)
+            }
+        }
+    }
+
     @Test func editMenuPastesOnlyWhenTheWorkspaceHasAGuestTarget() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView as? WorkspaceContentView)
