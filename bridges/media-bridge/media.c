@@ -284,9 +284,18 @@ static size_t audio_limit(const Route *route) {
     return (route->status.rate / 10 / frames + 1) * frames;
 }
 
+static void expire_audio(AudioQueue *queue, size_t limit, uint64_t now_ms) {
+    while (queue->count && now_ms >= queue->times[queue->head] &&
+           now_ms - queue->times[queue->head] >= max_age_ms[SHEPRDR_MICROPHONE]) {
+        if (++queue->head == limit) queue->head = 0;
+        --queue->count;
+    }
+}
+
 static void queue_audio(Route *route, const uint8_t *data, size_t bytes, uint64_t recorded_ms) {
     AudioQueue *queue = route->packet;
     const size_t limit = audio_limit(route);
+    expire_audio(queue, limit, recorded_ms);
     size_t tail = (queue->head + queue->count) % limit;
     for (size_t i = 0; i < bytes; i += sizeof(int16_t)) {
         memcpy(&queue->samples[tail], data + i, sizeof(int16_t));
@@ -304,11 +313,7 @@ static void queue_audio(Route *route, const uint8_t *data, size_t bytes, uint64_
 static size_t take_audio(Route *route, void *data, size_t capacity, uint64_t now_ms) {
     AudioQueue *queue = route->packet;
     const size_t limit = audio_limit(route), frames = route->status.frames;
-    while (queue->count && now_ms >= queue->times[queue->head] &&
-           now_ms - queue->times[queue->head] >= max_age_ms[SHEPRDR_MICROPHONE]) {
-        if (++queue->head == limit) queue->head = 0;
-        --queue->count;
-    }
+    expire_audio(queue, limit, now_ms);
     if (queue->count < frames || capacity < frames * sizeof(int16_t) ||
         now_ms < queue->times[(queue->head + frames - 1) % limit]) return 0;
     const size_t first = frames < limit - queue->head ? frames : limit - queue->head;

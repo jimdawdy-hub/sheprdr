@@ -304,6 +304,33 @@ struct MicrophoneSharingTests {
         }
     }
 
+    @Test func stalePartialPacketCannotDisplaceTheNewest100Milliseconds() throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let route = try #require(sharing.connect("linux", generation: 1))
+        route.submit = { [weak route] capture, samples, time in
+            guard let route else { return }
+            #expect(samples.count <= 4410)
+            _ = sheprdr_media_submit(route.raw, SHEPRDR_MICROPHONE, capture, samples.baseAddress,
+                                     samples.count * 2, time)
+        }
+        try #require(sheprdr_media_guest_open_microphone(route.raw, 44100, 2048) != 0)
+        sharing.share(route, label: "Linux", device: input.usb) { _ in true }
+        defer { sharing.stop() }
+        input.requests[0](true)
+        let deliver = try #require(input.starts.first?.2)
+        let capture = sheprdr_media_status(route.raw, mic).capture
+        [Int16](repeating: -1, count: 2047).withUnsafeBufferPointer { deliver($0, 100) }
+        let samples = (0..<5000).map { Int16($0) }
+        samples.withUnsafeBufferPointer { deliver($0, 200) }
+        var packet = [Int16](repeating: 0, count: 2048)
+        for start in [590, 590 + 2048] {
+            try #require(sheprdr_media_take(route.raw, mic, capture, &packet, 4096, 201) == 4096)
+            #expect(packet.first == samples[start])
+            #expect(packet.last == samples[start + 2047])
+        }
+    }
+
     @Test func largeMacCallbacksWakeTheWindowsReceiverOncePerBurst() throws {
         final class Bursts: @unchecked Sendable {
             var sizes: [Int] = []
