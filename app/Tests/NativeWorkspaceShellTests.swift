@@ -332,14 +332,31 @@ struct NativeWorkspaceShellTests {
         }) { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
             shell.microphone.onProblem(problem)
-            let sheet = try #require(window.attachedSheet)
-            defer { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            defer { if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) } }
             await Task.yield()
-            #expect(window.attachedSheet === sheet)
             #expect(NSApp.modalWindow == nil)
-            if problem == .permission {
-                #expect(!buttons("Open System Settings", in: sheet).isEmpty)
-            }
+            #expect(window.attachedSheet == nil)
+            let dismiss = try #require(buttons("Dismiss", in: window).first)
+            #expect(!buttons("Open System Settings", in: window).isEmpty == (problem == .permission))
+            dismiss.performClick(nil)
+            #expect(buttons("Dismiss", in: window).isEmpty)
+        }
+    }
+
+    @Test func deniedLocalMeterOffersSystemSettingsInTheSettingsWindow() async throws {
+        let input = TestMicrophone()
+        try await withWorkspace(prepare: { $0.microphone.input = input }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let settings = try #require(buttons("Settings", in: window).first)
+            settings.performClick(nil)
+            let editor = try #require(NSApp.windows.first { $0.title == "VM Setup" && $0.isVisible })
+            defer { editor.close() }
+            shell.microphone.startTest(input.builtIn) { _ in }
+            input.requests[0](false)
+            let sheet = try #require(editor.attachedSheet)
+            defer { editor.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            #expect(!buttons("Open System Settings", in: sheet).isEmpty)
+            #expect(window.attachedSheet == nil && !input.running)
         }
     }
 
@@ -369,7 +386,8 @@ struct NativeWorkspaceShellTests {
             }
             #expect(reconnected && retry.disconnected)
             #expect(active.typed == ["pending"])
-            #expect(window.attachedSheet == nil && root.focusedGuest?() == active.target)
+            #expect(window.attachedSheet == nil)
+            #expect(root.focusedGuest?() == active.target)
         }
     }
 
