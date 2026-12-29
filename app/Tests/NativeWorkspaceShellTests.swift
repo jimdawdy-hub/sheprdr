@@ -20,6 +20,17 @@ final class PresentationTestWindow: NSWindow {
     override var occlusionState: NSWindow.OcclusionState { covered ? [] : .visible }
 }
 
+// Keep simulated lock events inside the test process.
+private final class TestScreenEvents: NotificationCenter, @unchecked Sendable {
+    private(set) var delivery: DistributedNotificationCenter.SuspensionBehavior?
+
+    func addObserver(_ observer: Any, selector: Selector, name: Notification.Name?,
+                     object: String?, suspensionBehavior: DistributedNotificationCenter.SuspensionBehavior) {
+        delivery = suspensionBehavior
+        super.addObserver(observer, selector: selector, name: name, object: object)
+    }
+}
+
 @Suite(.serialized) @MainActor
 struct NativeWorkspaceShellTests {
     final class ReadySession: NativeDesktopSession {
@@ -258,7 +269,7 @@ struct NativeWorkspaceShellTests {
     @Test(arguments: [false, true])
     func screenLockRevokesMicrophoneEvenDuringPermissionPrompt(permissionPending: Bool) async throws {
         let input = TestMicrophone()
-        let screen = NotificationCenter()
+        let screen = TestScreenEvents()
         try await withWorkspace(prepare: { workspace in
             workspace.microphone.input = input
             workspace.screenEvents = screen
@@ -272,6 +283,11 @@ struct NativeWorkspaceShellTests {
             if !permissionPending { answer(true) }
             try #require(mic.state == (permissionPending ? .waiting : .capturing))
 
+            // AppKit can suspend ordinary distributed notifications as soon
+            // as another app, including the permission dialog, takes focus.
+            shell.applicationDidResignActive(.init(name: NSApplication.didResignActiveNotification))
+            try #require(mic.state != .off)
+            #expect(screen.delivery == .deliverImmediately)
             screen.post(name: .init("com.apple.screenIsLocked"), object: nil)
             #expect(mic.state == .off && !input.running)
             #expect(sheprdr_media_status(route.raw, SHEPRDR_MICROPHONE).grant == 0)
@@ -286,7 +302,7 @@ struct NativeWorkspaceShellTests {
 
     @Test func screenLockAlsoStopsTheLocalMeterUntilAnotherExplicitTest() async throws {
         let input = TestMicrophone()
-        let screen = NotificationCenter()
+        let screen = TestScreenEvents()
         try await withWorkspace(prepare: { workspace in
             workspace.microphone.input = input
             workspace.screenEvents = screen
