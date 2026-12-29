@@ -81,6 +81,7 @@ final class NativeTileCard: NSView {
             speakerButton.state = audible ? .on : .off
             speakerButton.contentTintColor = audible ? .controlAccentColor : .secondaryLabelColor
             speakerButton.title = title
+            speakerButton.imagePosition = .imageOnly
             speakerButton.toolTip = title
             speakerButton.setAccessibilityLabel(title)
         }
@@ -115,6 +116,7 @@ final class NativeTileCard: NSView {
 
     private func showInput(_ button: NSButton, title: String, symbol: String, active: Bool) {
         button.title = title
+        button.imagePosition = .imageOnly
         button.toolTip = title
         button.setAccessibilityLabel(title)
         button.contentTintColor = active ? .systemOrange : .secondaryLabelColor
