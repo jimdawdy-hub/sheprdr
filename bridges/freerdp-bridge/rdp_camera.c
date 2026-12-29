@@ -157,8 +157,11 @@ static UINT device_request(IWTSVirtualChannelCallback *callback, wStream *data) 
     if (id == CAM_MSG_ID_SampleRequest) {
         if (Stream_GetRemainingLength(data) < 3) return ERROR_INVALID_DATA;
         // FreeRDP stores one destination for all outstanding requests.
-        if (!stream->streaming || !channel->may_sample ||
-            (stream->samplesRequested > 0 && stream->hSampleReqChannel != target))
+        const bool refused = !stream->streaming || !channel->may_sample ||
+                             (stream->samplesRequested > 0 && stream->hSampleReqChannel != target);
+        if (message[2] < ECAM_DEVICE_MAX_STREAMS)
+            sheprdr_media_camera_requested(camera->session, camera->grant, refused);
+        if (refused)
             return ecam_dev_send_sample_error_response(device, target, message[2], CAM_ERROR_CODE_NotInitialized);
     }
     return ecam_dev_on_data_received(callback, data);

@@ -108,13 +108,27 @@ void sheprdr_media_camera_announced(SheprdrMediaSession *session, uint64_t grant
     pthread_mutex_unlock(&media->locks[SHEPRDR_CAMERA]);
 }
 
+void sheprdr_media_camera_requested(SheprdrMediaSession *session, uint64_t grant, bool refused) {
+    if (!session || !grant) return;
+    SheprdrMedia *media = session->media;
+    pthread_mutex_lock(&media->locks[SHEPRDR_CAMERA]);
+    Route *route = &media->routes[SHEPRDR_CAMERA];
+    if (route->owner == session && route->status.grant == grant) {
+        route->status.video_requests++;
+        if (refused) route->status.video_refused++;
+    }
+    pthread_mutex_unlock(&media->locks[SHEPRDR_CAMERA]);
+}
+
 void sheprdr_media_camera_sent(SheprdrMediaSession *session, uint64_t capture) {
     if (!session || !capture) return;
     SheprdrMedia *media = session->media;
     pthread_mutex_lock(&media->locks[SHEPRDR_CAMERA]);
     Route *route = &media->routes[SHEPRDR_CAMERA];
-    if (route->owner == session && route->status.capture == capture)
+    if (route->owner == session && route->status.capture == capture) {
         route->status.video_sent++;
+        route->status.video_total_sent++;
+    }
     pthread_mutex_unlock(&media->locks[SHEPRDR_CAMERA]);
 }
 
@@ -255,6 +269,7 @@ static void update_capture(Route *route, SheprdrMediaKind kind) {
         route->status.rate = owner->open[kind] ? owner->rate : 0;
         route->status.frames = owner->open[kind] ? owner->frames : 0;
     } else if (route->status.capture) {
+        route->status.video_starts++;
         route->status.video_requested = false;
         route->status.video_queued = 0;
         route->status.video_sent = 0;

@@ -286,13 +286,16 @@ final class CameraSharing {
         guard let route else { return summary + "\nCamera disabled on this connection" }
         let status = sheprdr_media_status(route.raw, SHEPRDR_CAMERA)
         if status.unavailable { return summary + "\nCamera channel unavailable. Reconnect." }
-        guard let share, share.route === route else { return summary + "\nSharing off" }
+        guard let share, share.route === route, status.grant == share.grant else { return summary + "\nSharing off" }
+        if state == .waiting { return summary + "\n\(state.rawValue)" }
         let device = summary + "\n\(share.device.name) · \(share.quality.title) · \(state.rawValue)"
         if state == .waitingForDesktop {
             return device + "\nCheck Windows camera redirection or start the Sheprdr Camera receiver on Linux xrdp."
         }
-        let demand = status.video_requested ? "Pictures requested" : "No pictures requested"
-        return device + "\n\(demand) · Frames queued \(status.video_queued) · Sent \(status.video_sent)"
+        return device
+            + "\nLatest capture · Frames queued \(status.video_queued) · Sent \(status.video_sent)"
+            + "\nSince sharing · Starts \(status.video_starts) · Sent \(status.video_total_sent)"
+            + "\nPicture requests \(status.video_requests) · Refused \(status.video_refused)"
     }
 }
 #endif
