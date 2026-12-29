@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Receive one explicitly shared Sheprdr camera inside the current xrdp session."""
+import ctypes
+import os
+from pathlib import Path
+import re
+import select
+import socket
+import struct
+import subprocess
+import sys
+
+
+OUTPUT = Path("/dev/video42")
+MAX_PICTURE = 1920 * 1080 * 2
+
+
+def channel(name):
+    """Open an xrdp dynamic channel and keep a duplicate of its Unix socket."""
+    api = ctypes.CDLL("/usr/lib/xrdp/libxrdpapi.so.0")
+    api.WTSVirtualChannelOpenEx.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(api.WTSVirtualChannelOpenEx(ctypes.c_uint(-1), name, 1))
+    if not handle:
+        raise OSError("Enable camera sharing on the Mac and reconnect this xrdp desktop.")
+    try:
+        data, size = ctypes.c_void_p(), ctypes.c_uint()
+        if not api.WTSVirtualChannelQuery(handle, 1, ctypes.byref(data), ctypes.byref(size)):
+            raise OSError("xrdp did not provide a channel socket.")
+        try:
+            if size.value != ctypes.sizeof(ctypes.c_int) or not data:
+                raise OSError("Invalid xrdp channel socket.")
+            fd = ctypes.c_int.from_address(data.value).value
+            sock = socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.settimeout(5)
+            return sock
+        finally:
+            api.WTSFreeMemory(data)
+    finally:
+        api.WTSVirtualChannelClose(handle)
+
+
+def read(sock, length):
+    data = bytearray()
+    while len(data) < length:
+        chunk = sock.recv(length - len(data))
+        if not chunk:
+            raise ConnectionError("Desktop disconnected.")
+        data.extend(chunk)
+    return bytes(data)
+
+
+def expect(sock, message):
+    if read(sock, len(message)) != message:
+        raise ValueError("Unexpected camera response.")
+
+
+def camera_name(control):
+    expect(control, b"\x02\x03")  # MS-RDPECAM SelectVersionRequest
+    control.sendall(b"\x02\x04")
+    if not select.select([control], [], [], 120)[0]:
+        raise TimeoutError("No camera shared within two minutes.")
+    expect(control, b"\x02\x05" + "Sheprdr Camera\0".encode("utf-16le"))
+    name = b""
+    while len(name) < 32:
+        byte = read(control, 1)
+        if byte == b"\0":
+            if re.fullmatch(rb"SheprdrCamera[0-9a-f]{1,16}", name):
+                return name
+            break
+        name += byte
+    raise ValueError("Invalid Sheprdr camera channel.")
+
+
+def start_stream(device):
+    device.sendall(b"\x02\x07")  # ActivateDeviceRequest
+    expect(device, b"\x02\x01")
+    device.sendall(b"\x02\x0b\0")  # MediaTypeListRequest, stream zero
+    expect(device, b"\x02\x0c")
+    description = read(device, 26)
+    for width, height, fps in [(640, 360, 15), (1280, 720, 30), (1920, 1080, 30)]:
+        if description == struct.pack("<B6IB", 1, width, height, fps, 1, 1, 1, 1):
+            device.sendall(b"\x02\x0f\0" + description)
+            expect(device, b"\x02\x01")
+            return fps
+    raise ValueError("Expected one of Sheprdr’s H.264 camera presets.")
+
+
+def pictures(control, device):
+    # xrdp drops message boundaries. Each Sheprdr SampleResponse starts with
+    # stream zero and a four-byte Annex B start code, absent inside encoded data.
+    start = b"\0\0\0\x01"
+    header = b"\x02\x12\0" + start
+    request = b"\x02\x11\0"
+    pending = bytearray()
+    first = True
+    while not select.select([control], [], [], 0)[0]:
+        device.sendall(request)
+        while True:
+            ready = select.select([control, device], [], [], 5)[0]
+            if control in ready:
+                return  # Removal or disconnect. Never follow a replacement grant.
+            if not ready:
+                raise TimeoutError("No camera picture for five seconds.")
+            chunk = device.recv(65536)
+            if not chunk:
+                return
+            offset = max(0, len(pending) - len(header) + 1)
+            pending.extend(chunk)
+            if first:
+                if len(pending) < len(header):
+                    continue
+                if not pending.startswith(header):
+                    raise ValueError("Expected an H.264 camera picture.")
+                del pending[:len(header)]
+                first = False
+                break
+            end = pending.find(header, offset)
+            if end != -1:
+                if not 0 < end <= MAX_PICTURE - len(start):
+                    raise ValueError("Invalid camera picture size.")
+                yield start + pending[:end]
+                del pending[:end + len(header)]
+                break
+            if len(pending) >= MAX_PICTURE + len(header):
+                raise ValueError("Oversized camera picture.")
+
+
+def publish(control, device, fps):
+    command = [
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-probesize", "32", "-threads", "1",
+        "-max_pixels", str(1920 * 1088), "-f", "h264", "-framerate", str(fps),
+        "-i", "pipe:0", "-pix_fmt", "yuyv422",
+        "-fps_mode", "passthrough", "-f", "v4l2", str(OUTPUT)
+    ]
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as decoder:
+        try:
+            for picture in pictures(control, device):
+                decoder.stdin.write(picture)
+                decoder.stdin.flush()
+        finally:
+            decoder.terminate()
+
+
+def main():
+    if not os.environ.get("DISPLAY") or os.geteuid() == 0:
+        raise OSError("Run as your desktop user inside the xrdp session.")
+    info = Path("/sys/devices/virtual/video4linux") / OUTPUT.name / "name"
+    if not OUTPUT.is_char_device() or info.read_text().strip() != "Sheprdr Camera":
+        raise OSError("Set up the Sheprdr Camera loopback device first.")
+    status = OUTPUT.stat()
+    if status.st_uid != os.geteuid() or status.st_mode & 0o077:
+        raise OSError("The virtual camera must be private to your desktop user.")
+    subprocess.run(["v4l2-ctl", "-d", str(OUTPUT), "--set-ctrl=timeout=500"], check=True)
+    with channel(b"RDCamera_Device_Enumerator") as control:
+        print("Share the camera with this desktop from Sheprdr on your Mac.", flush=True)
+        with channel(camera_name(control)) as device:
+            fps = start_stream(device)
+            print("Select Sheprdr Camera in Zoom. Video continues after you close Zoom.")
+            print("Stop sharing on the Mac or press Ctrl+C here to end the stream.", flush=True)
+            publish(control, device, fps)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Sheprdr Camera — {error}")
