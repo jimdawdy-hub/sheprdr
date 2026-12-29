@@ -310,10 +310,13 @@ network port or save pictures. It supports the three Sheprdr H.264 presets.
    For this boot, run `sudo chown "$USER" /dev/video42` and
    `sudo chmod 600 /dev/video42`. Check that `v4l2-ctl -d /dev/video42 -D`
    reports **Sheprdr Camera**. The receiver refuses a shared device.
-3. Enable camera sharing on the Mac and reconnect. Inside the xrdp desktop,
-   run `python3 scripts/xrdp_camera.py` from this checkout as the desktop user.
-   Leave the terminal open. Within two minutes, share the Mac camera with this tile.
-4. Wait for **Camera ready** in the Linux terminal. Open Zoom and choose
+3. Enable camera sharing on the Mac and reconnect. Before opening Zoom,
+   start **Sheprdr Camera** from the Linux applications menu if the launcher
+   is installed. Otherwise run `python3 scripts/xrdp_camera.py` from this
+   checkout inside the xrdp desktop. Leave the terminal open.
+4. Within two minutes, click the camera icon on the Linux tile on the Mac
+   and choose **Share Camera**. Wait for **Camera ready** in the Linux
+   terminal. Then open Zoom and choose
    **Sheprdr Camera**. If Zoom was already running and the camera is missing,
    quit Zoom completely and reopen it. Try one camera app at a time. Other
    processes running as this Linux user can read the same virtual camera during a share.
