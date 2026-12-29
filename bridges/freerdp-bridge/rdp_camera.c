@@ -337,6 +337,7 @@ UINT rdp_camera_send(RDPCamera *camera, uint64_t now_ms) {
     result = camera->receive(device, 0, camera->frame, size);
     // FreeRDP can report success after discarding a picture during conversion.
     if (result == CHANNEL_RC_OK && stream->samplesRequested == pending) return ERROR_INVALID_DATA;
+    if (result == CHANNEL_RC_OK) sheprdr_media_camera_sent(camera->session, status.capture);
     return result;
 }
 

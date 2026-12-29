@@ -85,6 +85,7 @@ final class CameraSharing {
         case waitingForDesktop = "Waiting for desktop support"
         case ready = "Ready"
         case capturing = "Capturing"
+        case sending = "Sending"
     }
 
     private struct Share {
@@ -269,7 +270,11 @@ final class CameraSharing {
             }
         }
         guard self.share != nil else { return }
-        state = capture != 0 ? .capturing : (status.announced ? .ready : .waitingForDesktop)
+        if capture != 0 {
+            state = status.video_sent > 0 ? .sending : .capturing
+        } else {
+            state = status.announced ? .ready : .waitingForDesktop
+        }
     }
 
     func diagnostics(for route: MediaRoute?) -> String {
@@ -279,7 +284,12 @@ final class CameraSharing {
         let status = sheprdr_media_status(route.raw, SHEPRDR_CAMERA)
         if status.unavailable { return summary + "\nCamera channel unavailable. Reconnect." }
         guard let share, share.route === route else { return summary + "\nSharing off" }
-        return summary + "\n\(share.device.name) · \(share.quality.title) · \(state.rawValue)"
+        let device = summary + "\n\(share.device.name) · \(share.quality.title) · \(state.rawValue)"
+        if state == .waitingForDesktop {
+            return device + "\nCheck Windows camera redirection or start the Sheprdr Camera receiver on Linux xrdp."
+        }
+        let demand = status.video_requested ? "Pictures requested" : "No pictures requested"
+        return device + "\n\(demand) · Frames queued \(status.video_queued) · Sent \(status.video_sent)"
     }
 }
 #endif

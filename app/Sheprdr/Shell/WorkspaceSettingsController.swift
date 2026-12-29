@@ -236,7 +236,7 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         divider.boxType = .separator
         form.full(divider)
         option("Enable camera sharing on new RDP connections", \.enabled)
-        form.note("Reconnect open desktops after enabling. Click the camera on a Windows desktop to share. Turning this off stops sharing immediately.")
+        form.note("Reconnect after enabling. Click the camera on a Windows desktop to share. On Linux xrdp, start the Sheprdr Camera receiver first. Turning this off stops sharing immediately.")
         let device = camera.devicePicker(for: nil)
         device.target = self
         device.action = #selector(selectDefaultCamera(_:))

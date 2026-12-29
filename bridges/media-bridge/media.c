@@ -106,6 +106,16 @@ void sheprdr_media_camera_announced(SheprdrMediaSession *session, uint64_t grant
     pthread_mutex_unlock(&media->locks[SHEPRDR_CAMERA]);
 }
 
+void sheprdr_media_camera_sent(SheprdrMediaSession *session, uint64_t capture) {
+    if (!session || !capture) return;
+    SheprdrMedia *media = session->media;
+    pthread_mutex_lock(&media->locks[SHEPRDR_CAMERA]);
+    Route *route = &media->routes[SHEPRDR_CAMERA];
+    if (route->owner == session && route->status.capture == capture)
+        route->status.video_sent++;
+    pthread_mutex_unlock(&media->locks[SHEPRDR_CAMERA]);
+}
+
 bool sheprdr_media_video_ready(SheprdrMediaSession *session, uint64_t capture) {
     if (!session || !capture) return false;
     SheprdrMedia *media = session->media;
@@ -240,6 +250,10 @@ static void update_capture(Route *route, SheprdrMediaKind kind) {
         route->status.discarded_samples = 0;
         route->status.rate = owner->open[kind] ? owner->rate : 0;
         route->status.frames = owner->open[kind] ? owner->frames : 0;
+    } else if (route->status.capture) {
+        route->status.video_requested = false;
+        route->status.video_queued = 0;
+        route->status.video_sent = 0;
     }
 }
 
@@ -416,6 +430,7 @@ static bool submit(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t
             memcpy(route->packet, data, size);
             route->size = size;
             route->video_sequence = sequence;
+            route->status.video_queued++;
             wake_camera(session);
         }
         route->recorded_ms = recorded_ms;
@@ -445,6 +460,8 @@ size_t sheprdr_media_take(SheprdrMediaSession *session, SheprdrMediaKind kind, u
         pthread_mutex_unlock(&media->locks[kind]);
         return 0;
     }
+    // The camera worker takes a picture only to answer a guest sample request.
+    if (kind == SHEPRDR_CAMERA) route->status.video_requested = true;
     if (kind == SHEPRDR_MICROPHONE) {
         size = take_audio(route, data, capacity, now_ms);
     } else if (route->size && now_ms >= route->recorded_ms) {

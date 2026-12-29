@@ -107,7 +107,7 @@ final class NativeTileCard: NSView {
         case .waiting: symbol = "hourglass"
         case .waitingForDesktop: symbol = "clock"
         case .ready: symbol = "video"
-        case .capturing: symbol = "video.fill"
+        case .capturing, .sending: symbol = "video.fill"
         }
         let action = state == .off ? "Share Camera" : "Stop Sharing Camera"
         let title = "Camera \(state.rawValue) · \(tile.label) · \(action)"

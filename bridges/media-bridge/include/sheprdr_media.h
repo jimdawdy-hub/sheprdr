@@ -37,6 +37,9 @@ typedef struct {
     uint64_t discarded_samples; // PCM expired or overwritten in this capture's transport queue.
     SheprdrCameraFormat video; // H.264 for this grant. Zero for uncompressed input.
     bool announced; // The camera announcement was sent on the negotiated channel.
+    // Latest capture in this grant. Keep its totals when a guest stops or goes idle.
+    bool video_requested;
+    uint64_t video_queued, video_sent;
 } SheprdrMediaStatus;
 
 // One controller per workspace. Drain callbacks before destroying a session,
@@ -69,6 +72,7 @@ uint64_t sheprdr_media_guest_open_microphone(SheprdrMediaSession *session, uint3
 void sheprdr_media_microphone_failed(SheprdrMediaSession *session);
 void sheprdr_media_camera_failed(SheprdrMediaSession *session);
 void sheprdr_media_camera_announced(SheprdrMediaSession *session, uint64_t grant, bool announced);
+void sheprdr_media_camera_sent(SheprdrMediaSession *session, uint64_t capture);
 uint64_t sheprdr_media_guest_open_camera(SheprdrMediaSession *session, uint64_t advertised_grant);
 bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t open);
 
