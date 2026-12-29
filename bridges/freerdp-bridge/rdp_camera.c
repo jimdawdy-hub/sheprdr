@@ -125,6 +125,10 @@ static UINT device_request(IWTSVirtualChannelCallback *callback, wStream *data) 
     if (Stream_GetRemainingLength(data) < CAM_HEADER_SIZE) return ERROR_NO_DATA;
     const BYTE *message = Stream_ConstPointer(data);
     const BYTE id = message[1];
+    // A pre-opened picture channel stays silent until Start. Channels used
+    // for discovery or control must start the stream themselves to sample.
+    if (!stream->streaming && id != CAM_MSG_ID_SampleRequest)
+        channel->may_sample = false;
     if (id == CAM_MSG_ID_StartStreamsRequest) {
         if (camera->starter && (stream->streaming || camera->starter != channel)) {
             if (camera->open || !valid_restart(device, data))
@@ -194,9 +198,7 @@ static UINT connect_device(IWTSListenerCallback *listener, IWTSVirtualChannel *c
     item->callback = (GENERIC_CHANNEL_CALLBACK){
         .iface = {.OnOpen = ecam_dev_on_open, .OnDataReceived = device_request, .OnClose = close_device},
         .plugin = incoming->plugin, .channel_mgr = incoming->channel_mgr, .channel = channel};
-    // Windows opens a picture channel after Start. A single-channel peer
-    // requests pictures directly on the starter instead.
-    item->may_sample = device->streams[0].streaming;
+    item->may_sample = true;
     item->next = camera->channels;
     camera->channels = item;
     *callback = &item->callback.iface;
