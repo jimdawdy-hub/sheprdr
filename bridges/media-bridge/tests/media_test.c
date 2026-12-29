@@ -276,6 +276,71 @@ static void replacement_retires_callbacks(SheprdrMedia *media, SheprdrMediaSessi
     sheprdr_media_session_destroy(replacement);
 }
 
+static void wake_camera(void *context) {
+    ++*(unsigned *)context;
+}
+
+static void compressed_camera(SheprdrMedia *media, SheprdrMediaSession *home) {
+    SheprdrMediaSession *office = sheprdr_media_connect(media, "camera", 1);
+    assert(office);
+    unsigned wakes = 0;
+    sheprdr_media_camera_wake(office, wake_camera, &wakes);
+    const SheprdrCameraFormat hd = {1280, 720, 30};
+    assert(!sheprdr_media_request_camera(office, 7, (SheprdrCameraFormat){0, 720, 30}));
+    assert(!sheprdr_media_request_camera(office, 7, (SheprdrCameraFormat){1280, 719, 30}));
+    assert(!sheprdr_media_request_camera(office, 7, (SheprdrCameraFormat){1280, 720, 31}));
+    assert(!sheprdr_media_request_camera(office, 7, (SheprdrCameraFormat){1922, 1080, 30}));
+    uint64_t grant = sheprdr_media_request_camera(office, 7, hd);
+    assert(grant && !wakes && !sheprdr_media_request_camera(home, 7, hd));
+    assert(sheprdr_media_permission(office, SHEPRDR_CAMERA, grant, true));
+    assert(wakes);
+    uint64_t open = sheprdr_media_guest_open_camera(office, grant);
+    assert(open);
+    SheprdrMediaStatus live = sheprdr_media_status(office, SHEPRDR_CAMERA);
+    assert(live.capture && live.video.width == 1280 && live.video.height == 720 && live.video.fps == 30);
+    uint8_t first = 1, delta = 2, next = 3, received = 0;
+    uint64_t id = live.capture;
+    assert(!sheprdr_media_submit_video(home, id, 1, true, &first, 1, 1));
+    assert(!sheprdr_media_submit(office, SHEPRDR_CAMERA, id, &first, 1, 1));
+    assert(!sheprdr_media_submit_video(office, id, 1, false, &delta, 1, 1));
+    wakes = 0;
+    assert(sheprdr_media_submit_video(office, id, 2, true, &first, 1, 2));
+    assert(wakes);
+    // A delta frame needs the previous picture. It cannot replace it in the one-frame queue.
+    assert(!sheprdr_media_submit_video(office, id, 3, false, &delta, 1, 3));
+    assert(sheprdr_media_take(office, SHEPRDR_CAMERA, id, &received, 1, 4) == 1 && received == first);
+    assert(!sheprdr_media_submit_video(office, id, 4, false, &delta, 1, 4));
+    assert(sheprdr_media_submit_video(office, id, 5, true, &next, 1, 5));
+    assert(sheprdr_media_take(office, SHEPRDR_CAMERA, id, &received, 1, 6) == 1 && received == next);
+    assert(sheprdr_media_submit_video(office, id, 6, false, &delta, 1, 6));
+    assert(sheprdr_media_take(office, SHEPRDR_CAMERA, id, &received, 1, 7) == 1 && received == delta);
+    assert(!sheprdr_media_submit_video(office, id, 5, true, &first, 1, 7));
+    assert(sheprdr_media_submit_video(office, id, 7, false, &delta, 1, 7));
+    assert(!sheprdr_media_take(office, SHEPRDR_CAMERA, id, &received, 1, 257));
+    assert(!sheprdr_media_submit_video(office, id, 8, false, &delta, 1, 258));
+    assert(sheprdr_media_submit_video(office, id, 9, true, &first, 1, 259));
+    assert(sheprdr_media_guest_close(office, SHEPRDR_CAMERA, open));
+    assert(sheprdr_media_guest_open_camera(office, grant));
+    uint64_t fresh = sheprdr_media_status(office, SHEPRDR_CAMERA).capture;
+    assert(!sheprdr_media_submit_video(office, id, 10, true, &next, 1, 260));
+    assert(!sheprdr_media_submit_video(office, fresh, 10, false, &delta, 1, 260));
+    assert(sheprdr_media_submit_video(office, fresh, 1, true, &first, 1, 261));
+    wakes = 0;
+    sheprdr_media_stop_all(media);
+    assert(wakes && !sheprdr_media_take(office, SHEPRDR_CAMERA, fresh, &received, 1, 262));
+    sheprdr_media_camera_wake(office, NULL, NULL);
+    wakes = 0;
+    grant = sheprdr_media_request_camera(office, 7, hd);
+    assert(sheprdr_media_permission(office, SHEPRDR_CAMERA, grant, true));
+    sheprdr_media_camera_failed(office);
+    assert(!wakes && !sheprdr_media_request_camera(office, 7, hd));
+    assert(sheprdr_media_status(office, SHEPRDR_CAMERA).unavailable);
+    assert(!sheprdr_media_status(office, SHEPRDR_MICROPHONE).unavailable);
+    assert(sheprdr_media_request_camera(home, 7, hd));
+    sheprdr_media_stop_all(media);
+    sheprdr_media_session_destroy(office);
+}
+
 int main(void) {
     SheprdrMedia *media = sheprdr_media_create();
     assert(media);
@@ -285,6 +350,7 @@ int main(void) {
     demand_cannot_answer_prompt(office);
     SheprdrMediaSession *home = sheprdr_media_connect(media, "home", 1);
     assert(home);
+    compressed_camera(media, home);
     one_owner(office, home);
     move_requires_stop(office, home);
     stop_invalidates_samples(media, office, home);
