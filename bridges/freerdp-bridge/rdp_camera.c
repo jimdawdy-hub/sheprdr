@@ -73,7 +73,7 @@ static UINT retire_stream(CameraDevice *device, bool keep_pair) {
     LONG pending = stream->samplesRequested;
     stream->samplesRequested = 0;
     stream->hSampleReqChannel = NULL;
-    // Guest Stop can be followed by Start on the same live channels. Keep
+    // A guest can restart on the same channels after Stop or idle release. Keep
     // only that pairing, never outstanding requests or a captured picture.
     if (!keep_pair || !recipient) camera->starter = NULL;
     for (CameraChannel *item = camera->channels; item; item = item->next)
@@ -133,7 +133,7 @@ static UINT device_request(IWTSVirtualChannelCallback *callback, wStream *data) 
         if (camera->starter && (stream->streaming || camera->starter != channel)) {
             if (camera->open || !valid_restart(device, data))
                 return ecam_channel_send_error_response(device->ecam, target, CAM_ERROR_CODE_InvalidRequest);
-            UINT result = retire_stream(device, false);
+            UINT result = retire_stream(device, camera->starter == channel);
             if (result != CHANNEL_RC_OK) return result;
         }
         UINT result = ecam_dev_on_data_received(callback, data);
