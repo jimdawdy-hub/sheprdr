@@ -255,6 +255,35 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func screenLockRevokesMicrophoneEvenDuringPermissionPrompt(permissionPending: Bool) async throws {
+        let input = TestMicrophone()
+        let screen = NotificationCenter()
+        try await withWorkspace(prepare: { workspace in
+            workspace.microphone.input = input
+            workspace.screenEvents = screen
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let mic = shell.microphone
+            let route = try #require(mic.connect("office", generation: 1))
+            try #require(sheprdr_media_guest_open_microphone(route.raw, 44100, 441) != 0)
+            mic.share(route, label: "Office", device: input.builtIn) { _ in true }
+            let answer = try #require(input.requests.first)
+            if !permissionPending { answer(true) }
+            try #require(mic.state == (permissionPending ? .waiting : .capturing))
+
+            screen.post(name: .init("com.apple.screenIsLocked"), object: nil)
+            #expect(mic.state == .off && !input.running)
+            #expect(sheprdr_media_status(route.raw, SHEPRDR_MICROPHONE).grant == 0)
+            screen.post(name: .init("com.apple.screenIsUnlocked"), object: nil)
+            if permissionPending { answer(true) }
+            mic.refresh()
+            #expect(mic.state == .off && mic.owner == nil && !input.running)
+            #expect(input.requests.count == 1)
+            #expect(input.starts.count == (permissionPending ? 0 : 1))
+        }
+    }
+
     @Test func editMenuPastesOnlyWhenTheWorkspaceHasAGuestTarget() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView as? WorkspaceContentView)
