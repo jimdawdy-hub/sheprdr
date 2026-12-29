@@ -61,6 +61,7 @@ final class MacMicrophone: MicrophoneInput {
     var defaultInputID: AudioDeviceID { MacAudioDevices.defaultDevice(kAudioHardwarePropertyDefaultInputDevice) }
     var authorized: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
     var running: Bool { capture?.running == true }
+    var outputChanged: Bool { capture?.outputChanged == true }
     var statistics: MicrophoneCaptureStats? { capture?.statistics }
 
     func isConnected(_ device: MicrophoneDevice) -> Bool {
@@ -162,11 +163,14 @@ private final class VoiceCapture: @unchecked Sendable {
                                     1, &current, &size) == noErr && current == device.id
     }
 
+    var outputChanged: Bool {
+        MacAudioDevices.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice) != output
+    }
+
     var running: Bool {
         var started: UInt32 = 0
         var size = UInt32(MemoryLayout.size(ofValue: started))
         return !wake.isCancelled && selectedInput &&
-            MacAudioDevices.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice) == output &&
             AudioUnitGetProperty(unit, kAudioOutputUnitProperty_IsRunning, kAudioUnitScope_Global,
                                  0, &started, &size) == noErr && started != 0
     }

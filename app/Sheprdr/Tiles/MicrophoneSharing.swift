@@ -8,7 +8,7 @@ struct MicrophoneDevice: Equatable {
     let name: String
 }
 
-enum MicrophoneProblem: Error { case permission, device, capture, channel }
+enum MicrophoneProblem: Error { case permission, device, outputChanged, capture, channel }
 typealias MicrophoneSink = @Sendable (UnsafeBufferPointer<Int16>, UInt64) -> Void
 
 @MainActor
@@ -18,6 +18,7 @@ protocol MicrophoneInput: AnyObject {
     var defaultInputID: UInt32 { get }
     var authorized: Bool { get }
     var running: Bool { get }
+    var outputChanged: Bool { get }
     var statistics: MicrophoneCaptureStats? { get }
     func requestPermission(_ reply: @escaping @MainActor (Bool) -> Void)
     // Deliver converted samples serially to the sink for this capture only.
@@ -237,9 +238,9 @@ final class MicrophoneSharing {
                 while self?.testID == id {
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
                     guard let self, self.testID == id else { return }
-                    if !self.input.authorized || !self.input.running || !self.input.isConnected(device) {
+                    if let problem = self.inputProblem(device) ?? self.captureProblem {
                         self.stopTest()
-                        return self.onProblem(self.input.authorized ? .device : .permission)
+                        return self.onProblem(problem)
                     }
                 }
             }
@@ -253,6 +254,16 @@ final class MicrophoneSharing {
         onChange()
     }
 
+    private func inputProblem(_ device: MicrophoneDevice) -> MicrophoneProblem? {
+        if !input.authorized { return .permission }
+        return input.isConnected(device) ? nil : .device
+    }
+
+    private var captureProblem: MicrophoneProblem? {
+        if input.outputChanged { return .outputChanged }
+        return input.running ? nil : .capture
+    }
+
     func refresh() {
         guard let share else { return }
         let status = sheprdr_media_status(share.route.raw, SHEPRDR_MICROPHONE)
@@ -262,13 +273,9 @@ final class MicrophoneSharing {
         }
         guard status.grant == share.grant else { return stop() }
         guard status.state != SHEPRDR_MEDIA_WAITING else { return }
-        guard input.authorized else {
+        if let problem = inputProblem(share.device) {
             stop()
-            return onProblem(.permission)
-        }
-        guard input.isConnected(share.device) else {
-            stop()
-            return onProblem(.device)
+            return onProblem(problem)
         }
         if status.capture != capture {
             input.stop()
@@ -288,9 +295,9 @@ final class MicrophoneSharing {
                 }
             }
         }
-        if capture != 0 && !input.running {
+        if capture != 0, let problem = captureProblem {
             stop()
-            return onProblem(.capture)
+            return onProblem(problem)
         }
         state = capture == 0 ? .ready : .capturing
     }

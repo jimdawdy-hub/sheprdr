@@ -22,6 +22,7 @@ final class TestMicrophone: MicrophoneInput {
     var starts: [(UInt32, UInt32, MicrophoneSink)] = []
     var stops = 0
     var running = false
+    var outputChanged = false
     var statistics: MicrophoneCaptureStats?
     var fail = false
 
@@ -275,6 +276,25 @@ struct MicrophoneSharingTests {
         sharing.refresh()
         #expect(input.deviceLists == initial)
         #expect(!input.running && sharing.state == .off)
+    }
+
+    @Test func changingTheMacOutputExplainsWhySharingStopped() throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let route = try #require(sharing.connect("office", generation: 1))
+        try #require(sheprdr_media_guest_open_microphone(route.raw, 44100, 441) != 0)
+        var problems: [MicrophoneProblem] = []
+        sharing.onProblem = { problems.append($0) }
+        sharing.share(route, label: "Office", device: input.usb) { _ in true }
+        input.requests[0](true)
+        try #require(input.running)
+        input.outputChanged = true
+        sharing.refresh()
+        #expect(!input.running && sharing.state == .off)
+        #expect(problems == [.outputChanged])
+        input.outputChanged = false
+        sharing.refresh()
+        #expect(input.starts.count == 1 && sheprdr_media_status(route.raw, mic).grant == 0)
     }
 
     @Test func inputStopsOrChannelFailsReleaseOnlyTheCurrentShareAndNotifyTheUI() throws {

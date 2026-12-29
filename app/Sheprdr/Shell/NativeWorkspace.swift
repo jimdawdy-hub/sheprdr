@@ -1865,6 +1865,9 @@ extension NativeWorkspace {
             return
         case .device:
             alert.informativeText = "Reconnect the input or choose Select Microphone in the desktop menu. Check the default in Settings → Audio & Video."
+        case .outputChanged:
+            alert.messageText = "The Mac audio output changed"
+            alert.informativeText = "Sheprdr stopped the microphone so echo cancellation can use the new output. Share or test the microphone again when you’re ready."
         case .capture:
             alert.informativeText = "Check your Mac input and output devices. Try Test Microphone in Settings → Audio & Video."
         case .channel:
