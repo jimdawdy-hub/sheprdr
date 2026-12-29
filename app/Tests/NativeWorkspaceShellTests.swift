@@ -343,6 +343,36 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func microphoneWarningKeepsTheFocusedGuestAndAllowsPasteAndRetry() async throws {
+        try await withWorkspace { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let root = try #require(window.contentView as? WorkspaceContentView)
+            let grid = try #require(root.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let cards = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }
+                .filter { $0.tile.kind == .rdp })
+            try #require(cards.count >= 2)
+            let retry = try attachReady(cards[0], to: window)
+            var reconnected = false
+            shell.recoveryProbe = { _, _ in true }
+            shell.attach(retry, profile: cards[0].tile, reconnect: { reconnected = true })
+            let active = try attachReady(cards[1], to: window)
+            cards[1].focusButton.performClick(nil)
+            try #require(root.focusedGuest?() == active.target)
+            shell.pasteboard.clearContents()
+            shell.pasteboard.setString("pending", forType: .string)
+            root.paste(nil)
+            shell.microphone.onProblem(.device)
+            defer { if let sheet = window.attachedSheet { window.endSheet(sheet) } }
+            shell.workspaceEvents.post(name: NSWorkspace.didWakeNotification, object: nil)
+            for _ in 0..<80 where active.typed.isEmpty || !reconnected {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            #expect(reconnected && retry.disconnected)
+            #expect(active.typed == ["pending"])
+            #expect(window.attachedSheet == nil && root.focusedGuest?() == active.target)
+        }
+    }
+
     @Test func aConflictingSavedMicShortcutOffersKeybindingsWithoutErasingIt() async throws {
         let saved: [MicrophoneCommand: String] = [.share: "ctrl+opt+shift+z", .stop: "ctrl+cmd+m"]
         try await withWorkspace(prepare: { $0.microphone.shortcuts = saved }) { window in
