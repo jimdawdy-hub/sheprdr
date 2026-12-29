@@ -218,6 +218,7 @@ static void stop_camera_only(SheprdrMedia *media) {
 
 static const BYTE hd[] = {CAM_MEDIA_FORMAT_H264, 0,5,0,0, 0xd0,2,0,0,
     30,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0, CAM_MEDIA_TYPE_DESCRIPTION_FLAG_DecodingRequired};
+static const BYTE key[] = {0,0,0,1,0x67,1, 0,0,0,1,0x68,2, 0,0,0,1,0x65,3};
 
 static void activate_without_format_list(Guest *guest, SheprdrMediaSession *session) {
     negotiate(guest, session);
@@ -259,8 +260,67 @@ static void before_media_type_list(SheprdrMediaSession *session) {
     assert(sheprdr_media_stop(session, SHEPRDR_CAMERA, grant));
 }
 
+static void expect_duplicate_rejected(Guest *guest) {
+    PeerChannel duplicate = {0};
+    BOOL accept = TRUE;
+    IWTSListenerCallback *listener = guest->device.incoming;
+    assert(listener->OnNewChannelConnection(listener, &duplicate.channel, NULL, &accept,
+                                            &duplicate.callback) == CHANNEL_RC_OK);
+    assert(!accept && !duplicate.callback);
+}
+
+typedef enum { metadata_only, stopped_stream, released_idle } InactiveChannel;
+
+static void replace_inactive_channel(SheprdrMediaSession *session, InactiveChannel state) {
+    Guest guest = {0};
+    PeerChannel old = {0};
+    uint64_t grant = sheprdr_media_request_camera(session, 1, (SheprdrCameraFormat){1280, 720, 30});
+    assert(sheprdr_media_permission(session, SHEPRDR_CAMERA, grant, true));
+    negotiate(&guest, session);
+    peer_open(&guest.device, &old);
+    request(&old, CAM_MSG_ID_ActivateDeviceRequest, CAM_MSG_ID_SuccessResponse);
+    if (state == metadata_only) {
+        request(&old, CAM_MSG_ID_MediaTypeListRequest, CAM_MSG_ID_MediaTypeListResponse);
+    } else {
+        open_format(&old, hd);
+        uint64_t id = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
+        assert(id);
+        request(&old, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
+        if (state == stopped_stream) {
+            request(&old, CAM_MSG_ID_StopStreamsRequest, CAM_MSG_ID_SuccessResponse);
+        } else {
+            assert(sheprdr_media_submit_video(session, id, 1, true, key, sizeof(key), 1));
+            assert(rdp_camera_send(guest.owner.video, 2) == CHANNEL_RC_OK);
+            assert(old.data[1] == CAM_MSG_ID_SampleResponse);
+            assert(rdp_camera_send(guest.owner.video, GetTickCount64() + ECAM_CAPTURE_IDLE_TIMEOUT_MS) == CHANNEL_RC_OK);
+        }
+    }
+    assert(!sheprdr_media_status(session, SHEPRDR_CAMERA).capture);
+    peer_open(&guest.device, &guest.stream);
+    BYTE open[3 + sizeof(hd)] = {2, CAM_MSG_ID_StartStreamsRequest, 0};
+    memcpy(open + 3, hd, sizeof(hd));
+    assert(peer_send(&old, open, sizeof(open)) == CHANNEL_RC_OK);
+    assert(old.data[1] == CAM_MSG_ID_ErrorResponse);
+    assert(!sheprdr_media_status(session, SHEPRDR_CAMERA).capture);
+
+    request(&guest.stream, CAM_MSG_ID_ActivateDeviceRequest, CAM_MSG_ID_SuccessResponse);
+    open_format(&guest.stream, hd);
+    uint64_t capture = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
+    assert(capture);
+    request(&guest.stream, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
+    request(&old, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
+    request(&old, CAM_MSG_ID_StopStreamsRequest, CAM_MSG_ID_ErrorResponse);
+    peer_close(&old);
+    assert(sheprdr_media_status(session, SHEPRDR_CAMERA).capture == capture);
+    assert(sheprdr_media_submit_video(session, capture, 1, true, key, sizeof(key), 3));
+    assert(rdp_camera_send(guest.owner.video, 4) == CHANNEL_RC_OK);
+    assert(guest.stream.size == sizeof(key) + 3 && guest.stream.data[1] == CAM_MSG_ID_SampleResponse);
+    assert(!memcmp(guest.stream.data + 3, key, sizeof(key)));
+    close_guest(&guest);
+    assert(sheprdr_media_stop(session, SHEPRDR_CAMERA, grant));
+}
+
 static void h264_passthrough(SheprdrMediaSession *session) {
-    const BYTE key[] = {0,0,0,1,0x67,1, 0,0,0,1,0x68,2, 0,0,0,1,0x65,3};
     const BYTE delta[] = {0,0,0,1,0x41,4};
     Guest guest = {0};
     negotiate(&guest, session);
@@ -271,15 +331,11 @@ static void h264_passthrough(SheprdrMediaSession *session) {
     assert(ResetEvent(guest.owner.wake));
     assert(rdp_camera_send(guest.owner.video, 1) == CHANNEL_RC_OK);
     peer_open(&guest.device, &guest.stream);
-    PeerChannel duplicate = {0};
-    BOOL accept = TRUE;
-    IWTSListenerCallback *listener = guest.device.incoming;
-    assert(listener->OnNewChannelConnection(listener, &duplicate.channel, NULL, &accept,
-                                            &duplicate.callback) == CHANNEL_RC_OK);
-    assert(!accept && !duplicate.callback);
     request(&guest.stream, CAM_MSG_ID_ActivateDeviceRequest, CAM_MSG_ID_SuccessResponse);
     open_format(&guest.stream, hd);
     uint64_t capture = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
+    assert(capture);
+    expect_duplicate_rejected(&guest);
     assert(sheprdr_media_submit_video(session, capture, 1, true, key, sizeof(key), 2));
     assert(WaitForSingleObject(guest.owner.wake, 0) == WAIT_OBJECT_0);
     assert(rdp_camera_send(guest.owner.video, 3) == CHANNEL_RC_OK);
@@ -333,6 +389,9 @@ int main(void) {
     SheprdrMediaSession *other = sheprdr_media_connect(media, "other", 1);
     before_media_type_list(office);
     h264_passthrough(office);
+    replace_inactive_channel(office, released_idle);
+    replace_inactive_channel(office, stopped_stream);
+    replace_inactive_channel(office, metadata_only);
     const SheprdrMediaKind camera = SHEPRDR_CAMERA;
     uint64_t grant = sheprdr_media_request(office, camera, 7);
     Guest pending = {0}, selected = {0}, hidden = {0};
@@ -477,6 +536,7 @@ int main(void) {
     peer_open(&late.device, &late.stream);
     request(&late.stream, CAM_MSG_ID_ActivateDeviceRequest, CAM_MSG_ID_SuccessResponse);
     assert(sheprdr_media_stop(other, camera, grant));
+    expect_duplicate_rejected(&late);
     open_stream(&late.stream);
     request(&late.stream, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
     assert(rdp_camera_send(late.owner.video, 300) == CHANNEL_RC_OK);
