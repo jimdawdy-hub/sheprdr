@@ -153,51 +153,73 @@ Stop invalidates the ID before shutting down the audio unit.
 
 ### Test the Mac microphone
 
-Use the packaged app on an Intel Mac and a Windows 11 RDP host with audio
-recording redirection allowed. A second desktop helps check isolation.
-Record the build, OS versions, input type and results. Keep test recordings
-local and use a short, non-sensitive phrase.
+Use the packaged app on an Intel Mac. In **Settings → Audio & Video**, enable
+microphone sharing for new RDP connections. Connect or reconnect to a
+Windows 11 host or a Linux desktop running xrdp. The host must allow microphone
+redirection. Record the build, OS versions, input type and results separately
+for each host type.
+**A pass on Linux with xrdp does not cover Windows.** A second desktop helps
+check isolation.
+
+Use the **Zoom self-test** for a real-world check of call quality. Also use
+a continuous recording on the remote desktop to verify silence after Stop All
+and screen lock. Choose Windows Sound Recorder or a Linux audio recorder and
+select the redirected microphone. Keep recordings local and use short,
+non-sensitive phrases.
 
 1. **First permission prompt.** If macOS has yet to ask, run this before
    the local test. Leave **Stop sharing when I switch desktops or apps** off.
-   Enable the microphone for new connections, connect to Windows and start
-   Sound Recorder. Click Share and confirm the desktop. While macOS is
-   asking for microphone access, lock the Mac with Control–Command–Q.
-   Unlock and allow access. Expect Off, no recording indicator for Sheprdr
-   and silence on Windows until you share again. If another first-use
-   prompt is available, repeat with the focus option on and record whether
-   the prompt itself cancels sharing.
+   Start recording on the remote desktop. Click Share and confirm the
+   desktop. While macOS is asking for microphone access, lock the Mac
+   with Control–Command–Q.
+   Unlock, allow access and speak. Expect Off, no recording indicator for
+   Sheprdr and silence in the recording until you explicitly share again.
+   Close the recorder. If another first-use prompt is available, repeat
+   with the focus option on and record whether the prompt itself cancels
+   sharing.
 2. **Local test.** Open Settings → Audio & Video. Check that opening the
    page leaves the microphone idle. Click Test Microphone, grant access,
    speak and check the meter. Leave the tab and check the Mac recording
    indicator. If you deny access, confirm that the desktop still works and
    the app offers to open System Settings.
-3. **Guest request first.** Enable microphone sharing and reconnect. Start
-   Windows Sound Recorder with the redirected input selected. Expect silence
-   and no Mac capture while sharing is Off. Approve the named desktop from
-   its microphone button. Check the banner, speak, then click Stop All while
-   recording. Speak again. Listen for speech only in the approved interval.
-   Resume on the same connection. Repeat with a browser that has permission
-   to record on the guest.
-4. **Permission first.** With all guest recording apps closed, grant sharing.
+3. **Zoom self-test (recommended for call quality).** Share the microphone
+   with the remote desktop and unmute that tile’s speaker. Open Zoom on
+   the remote desktop and select the redirected microphone. Run the
+   [Zoom microphone test](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0062765)
+   in a test meeting or under **Settings → Audio**. Speak a short phrase
+   and listen to the replay. Repeat while scrolling quickly on the remote
+   desktop. Listen for missing words, gaps or distortion. Close Zoom and
+   click **Stop All** before the recorder checks.
+4. **Guest request first.** Start the remote recorder with the redirected
+   input selected. Expect silence and no Mac capture while sharing is Off.
+   Click the tile’s microphone button and approve the named desktop.
+   Check the banner and speak. Keep recording while
+   you click **Stop All**, say a different phrase, then resume sharing on
+   the same connection and speak again. Play back the recording. The first
+   and last phrases should be audible and the middle one silent. Repeat
+   with a browser that has permission to record on the guest. Stop sharing
+   and close both recording apps.
+5. **Permission first.** With all guest recording apps closed, grant sharing.
    Check for Ready and an idle device. Open a recorder and look for Capturing.
    While capturing, open Connection Doctor on that tile. Record the negotiated
    rate, frames per packet, Mac callback size and peak, dropped callbacks and
    discarded samples. Repeat during fast scrolling. Close the recorder and
    check whether the guest releases the channel.
-5. **Isolation.** Keep two desktops open. Try focus changes, zoom, a pop-out,
+6. **Isolation.** Keep two desktops open. Try focus changes, zoom, a pop-out,
    speaker mute and keyboard broadcast. Check that only the named desktop
    receives speech. Cancel a move, then approve it. Confirm the first guest
    falls silent before the second receives sound. Stop from a pop-out.
-6. **Lock and recovery.** Lock while speaking to Windows. Check that the
-   recording goes silent and stays silent after unlock. Confirm that the
-   banner disappears and sharing stays Off until you explicitly share again.
+7. **Lock and recovery.** Start recording on the remote desktop and keep
+   the recorder running throughout the check. Speak while sharing, lock
+   the Mac, then speak again while locked and after unlocking.
+   Confirm that the banner disappears and sharing stays Off. Share again
+   and speak. On playback, verify silence from lock until the new Share.
    Check that locking also stops the local meter. Try a user switch, sleep,
    disconnect, reconnect, quit and unplug separately. Check that the input
    is released and no other device takes over. Each restart requires another
-   Share action. Check that a host
-   refusing redirection leaves the ordinary desktop usable.
-7. **Quality.** Try built-in, USB, wired and Bluetooth inputs. Confirm
+   Share action. Check that a host refusing redirection leaves the ordinary
+   desktop usable.
+8. **Devices and echo.** Try built-in, USB, wired and Bluetooth inputs. Confirm
    capture uses the selected input and the picker hides temporary voice
    devices. Play sound from two desktops and compare volume before,
    during and after capture. Change the Mac output, check the explanation
@@ -205,8 +227,8 @@ local and use a short, non-sensitive phrase.
    warning open. Share again. Speak in a call with Mac speakers on and a
    remote listener checking for echo. Mute the last audible desktop while
    talking. Check for gaps, added latency and the delay between Stop and
-   hardware release. Repeat with xrdp when
-   available, especially with its larger packets.
+   hardware release. Compare results across host types, especially with
+   the larger packets used by xrdp.
 
 For the graphics comparison, repeat the same scrolling and typing workload
 with identical resolution, network and host. Start each run with a new RDP
@@ -342,7 +364,7 @@ results separate from synthetic tests.
 | 1 | Shared controller, before adding providers | Two desktops, independent owners, denied and late permission, Stop All, queued samples, and replacement connections. |
 | 2 | Microphone path | Custom AUDIN registration, negotiated audio, and stop and resume on an open channel. Verify ordinary speaker playback still works. |
 | 3 | Camera path | Selected camera only, guest open and close, bounded frames, and immediate local stop. Record what the guest still lists. |
-| 4 | Final pull requests | Claude and Spark each review the final changes together, including build results, limitations, and remaining hardware checks. Jim initiates Spark's review. |
+| 4 | Final pull requests | Claude and Spark each review the final changes together, including build results, limitations, and remaining hardware checks. The project owner initiates Spark's review. |
 
 Gates 2 and 3 can proceed independently after gate 1. A provider needs its
 own Phase 0 hardware evidence before production controls can ship.
