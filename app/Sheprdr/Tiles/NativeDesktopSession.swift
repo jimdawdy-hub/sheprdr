@@ -43,6 +43,7 @@ protocol NativeDesktopSession: AnyObject {
     var target: DesktopInputTarget { get }
     var status: NativeDesktopStatus { get }
     var microphone: MediaRoute? { get }
+    var camera: MediaRoute? { get }
     var frameRevision: UInt64 { get }
     var lastDamageTime: TimeInterval? { get }
     func requestResize(width: Int, height: Int)
@@ -71,6 +72,7 @@ extension NativeDesktopSession {
 
 extension NativeDesktopSession {
     var microphone: MediaRoute? { nil }
+    var camera: MediaRoute? { nil }
     var frameRevision: UInt64 { 0 }
     var lastDamageTime: TimeInterval? { nil }
     func requestResize(width: Int, height: Int) {}

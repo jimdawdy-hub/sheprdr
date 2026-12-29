@@ -20,19 +20,19 @@ final class RDPDesktopSession: RDPClipboardSession {
     private struct Release: @unchecked Sendable {
         let handle: OpaquePointer
         let audio: DesktopAudio
-        let microphone: MediaRoute?
+        let media: MediaRoute?
     }
 
     private final class Handle: @unchecked Sendable {
         let pointer: OpaquePointer
         let audio: DesktopAudio
-        let microphone: MediaRoute?
+        let media: MediaRoute?
 
-        init(_ pointer: OpaquePointer, audio: DesktopAudio, microphone: MediaRoute?) {
+        init(_ pointer: OpaquePointer, audio: DesktopAudio, media: MediaRoute?) {
             self.pointer = pointer
             self.audio = audio
-            self.microphone = microphone
-            microphone?.submit = { [weak self] capture, samples, recorded in
+            self.media = media
+            media?.submit = { [weak self] capture, samples, recorded in
                 guard let self else { return }
                 _ = sheprdr_rdp_submit_microphone(self.pointer, capture, samples.baseAddress, samples.count, recorded)
             }
@@ -40,7 +40,7 @@ final class RDPDesktopSession: RDPClipboardSession {
 
         deinit {
             audio.setEnabled(false)
-            let release = Release(handle: pointer, audio: audio, microphone: microphone)
+            let release = Release(handle: pointer, audio: audio, media: media)
             DispatchQueue.global(qos: .userInitiated).async {
                 withExtendedLifetime(release) { sheprdr_rdp_destroy(release.handle) }
             }
@@ -50,7 +50,8 @@ final class RDPDesktopSession: RDPClipboardSession {
     let target: DesktopInputTarget
     private(set) var loginForTrustRetry: (username: String?, password: String?, remember: Bool)?
     private var handle: Handle?
-    var microphone: MediaRoute? { handle?.microphone }
+    var microphone: MediaRoute? { handle?.media?.microphoneEnabled == true ? handle?.media : nil }
+    var camera: MediaRoute? { handle?.media?.cameraEnabled == true ? handle?.media : nil }
     private(set) var display: RDPDisplay
     private var pasteInProgress = false
     var explicitClipboardFingerprints = Set<Int>()
@@ -58,7 +59,7 @@ final class RDPDesktopSession: RDPClipboardSession {
     private var pendingDelivery: ContinuousClock.Instant?
 
     init?(tile: WorkspaceConfig.Tile, generation: UInt64, username: String?, password: String?,
-          remember: Bool = false, microphone: MediaRoute? = nil) {
+          remember: Bool = false, media: MediaRoute? = nil) {
         let dynamicResolution = tile.dynamicResolution == true
         guard tile.kind == .rdp, let host = tile.host, let port = tile.port,
               let width = tile.width, let height = tile.height,
@@ -73,7 +74,9 @@ final class RDPDesktopSession: RDPClipboardSession {
                             host: hostname, port: wirePort, width: wireWidth, height: wireHeight,
                             generation: generation, username: username, password: password,
                             certificate_sha256: fingerprint, dynamic_resolution: dynamicResolution,
-                            audio: audio.rdpReceiver, microphone: microphone?.raw, camera: nil
+                            audio: audio.rdpReceiver,
+                            microphone: media?.microphoneEnabled == true ? media?.raw : nil,
+                            camera: media?.cameraEnabled == true ? media?.raw : nil
                         )
                         return sheprdr_rdp_start(&options)
                     }
@@ -83,7 +86,7 @@ final class RDPDesktopSession: RDPClipboardSession {
         guard let pointer else { return nil }
         self.target = DesktopInputTarget(id: tile.id, generation: generation, transport: .rdp)
         self.display = RDPDisplay(generation: generation, dynamicResolution: dynamicResolution)
-        self.handle = Handle(pointer, audio: audio, microphone: microphone)
+        self.handle = Handle(pointer, audio: audio, media: media)
         if tile.certificateSHA256 == nil { loginForTrustRetry = (username, password, remember) }
     }
 

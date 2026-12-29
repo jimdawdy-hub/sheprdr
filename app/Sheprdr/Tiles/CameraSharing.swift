@@ -134,6 +134,14 @@ final class CameraSharing {
         set { defaults.set(newValue, forKey: "camera.stopWhenHidden") }
     }
 
+    func focusChanged(to tile: String?) {
+        if let owner, owner != tile, stopOnFocusLoss { stop() }
+    }
+
+    func visibilityChanged(for tile: String, visible: Bool) {
+        if !visible && owner == tile && stopWhenHidden { stop() }
+    }
+
     private func key(_ name: String, _ tile: String?) -> String {
         "camera.\(name)." + (tile.map { "tile." + $0 } ?? "default")
     }

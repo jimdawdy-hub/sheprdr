@@ -124,10 +124,10 @@ final class MicrophoneSharing {
         if !visible && owner == tile && stopWhenHidden { stop() }
     }
 
-    var shortcuts: [MicrophoneCommand: String] {
+    var shortcuts: [MediaCommand: String] {
         get {
             let saved = defaults.dictionary(forKey: "microphone.shortcuts") ?? [:]
-            return Dictionary(uniqueKeysWithValues: MicrophoneCommand.allCases.compactMap { command in
+            return Dictionary(uniqueKeysWithValues: MediaCommand.allCases.compactMap { command in
                 (saved[command.rawValue] as? String).map { (command, $0) }
             })
         }

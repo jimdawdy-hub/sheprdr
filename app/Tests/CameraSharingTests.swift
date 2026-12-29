@@ -198,6 +198,38 @@ struct CameraSharingTests {
         #expect(reopened.device(for: "office") == nil)
     }
 
+    @Test func focusAndVisibilityOnlyStopTheSelectedDesktopWhenEnabled() throws {
+        ask()
+        input.requests[0](true)
+        _ = try open(office)
+        camera.focusChanged(to: other.tile)
+        camera.visibilityChanged(for: office.tile, visible: false)
+        #expect(input.running)
+        camera.stopWhenHidden = true
+        camera.visibilityChanged(for: other.tile, visible: false)
+        #expect(input.running)
+        camera.visibilityChanged(for: office.tile, visible: false)
+        #expect(!input.running && camera.owner == nil)
+        camera.stopOnFocusLoss = true
+        ask()
+        camera.focusChanged(to: nil)
+        input.requests[1](true)
+        #expect(camera.state == .off && !input.running)
+    }
+
+    @Test func guestEventsAndDisconnectWorkWithoutDisplayUpdates() async throws {
+        ask()
+        input.requests[0](true)
+        let grant = sheprdr_media_status(office.raw, SHEPRDR_CAMERA).grant
+        try #require(sheprdr_media_guest_open_camera(office.raw, grant) != 0)
+        for _ in 0..<50 where !input.running { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(input.running)
+        sheprdr_media_disconnect(office.raw)
+        for _ in 0..<50 where input.running { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!input.running && camera.owner == nil)
+        #expect(input.starts.count == 1)
+    }
+
     @Test func encodingSkipsBusyFramesAndRequestsAKeyframeOnlyAfterLoss() {
         var cadence = CameraCadence(quality: .low)
         let first = cadence.begin(at: 0, ready: true)
