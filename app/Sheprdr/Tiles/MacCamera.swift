@@ -138,7 +138,7 @@ private final class CameraCapture: NSObject, AVCaptureVideoDataOutputSampleBuffe
             codecType: kCMVideoCodecType_H264, encoderSpecification: spec, imageBufferAttributes: nil,
             compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &created) == noErr,
               let encoder = created else { return nil }
-        let properties: [CFString: Any] = [
+        var properties: [CFString: Any] = [
             kVTCompressionPropertyKey_RealTime: true,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Baseline_AutoLevel,
@@ -146,6 +146,12 @@ private final class CameraCapture: NSObject, AVCaptureVideoDataOutputSampleBuffe
             kVTCompressionPropertyKey_MaxKeyFrameInterval: format.fps * 2,
             kVTCompressionPropertyKey_AverageBitRate: quality == .high ? 4_000_000 : quality == .balanced ? 2_000_000 : 600_000
         ]
+        // The medium fallback for Low can supply a 4:3 camera image.
+        if quality == .low {
+            properties[kVTCompressionPropertyKey_PixelTransferProperties] = [
+                kVTPixelTransferPropertyKey_ScalingMode: kVTScalingMode_Letterbox
+            ] as CFDictionary
+        }
         var hardware: CFTypeRef?
         guard VTSessionSetProperties(encoder, propertyDictionary: properties as CFDictionary) == noErr,
               VTCompressionSessionPrepareToEncodeFrames(encoder) == noErr,

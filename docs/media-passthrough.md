@@ -308,8 +308,10 @@ each check. Keep test footage and private device identifiers out of logs.
    the camera separately. Each requires a new local Share action.
 6. Try Low, Balanced and High with built-in and external cameras. A camera
    without the requested mode or a Mac without a hardware encoder should
-   report a problem. Check latency, frame loss, CPU use and hardware release
-   during the meeting test below.
+   report a problem. At Low, check a 4:3 camera for black side bars and
+   correct proportions. Compare CPU use while Off, previewing, Ready and
+   Capturing. Check how closely video follows speech on a slower connection,
+   then record frame loss and hardware release time during the meeting test below.
 
 The [Mac capture adapter](../app/Sheprdr/Tiles/MacCamera.swift) requests
 [hardware encoding](https://developer.apple.com/documentation/videotoolbox/kvtvideoencoderspecification_requirehardwareacceleratedvideoencoder)

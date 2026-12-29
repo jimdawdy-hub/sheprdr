@@ -81,6 +81,17 @@ enum MediaCommand: String, CaseIterable {
     case shareCamera = "Share Camera"
     case stopCamera = "Stop Sharing Camera"
     case selectCamera = "Select Camera"
+
+    func detail(microphone: String?, camera: String?, selected: String?) -> String {
+        switch self {
+        case .stop: return microphone ?? "Off"
+        case .stopCamera: return camera ?? "Off"
+        case .stopAll:
+            if let microphone, let camera, microphone != camera { return microphone + " · " + camera }
+            return microphone ?? camera ?? "Off"
+        default: return selected ?? "Off"
+        }
+    }
 }
 
 enum NativeInputEffect: Equatable {

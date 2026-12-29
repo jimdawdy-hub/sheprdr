@@ -876,14 +876,9 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for command in MediaCommand.allCases {
             let stop = command == .stop || command == .stopCamera || command == .stopAll
             if !stop && destination.flatMap({ card($0) })?.tile.kind != .rdp { continue }
-            let detail: String?
-            switch command {
-            case .stop: detail = microphone.destination
-            case .stopCamera: detail = camera.destination
-            case .stopAll: detail = [microphone.destination, camera.destination].compactMap { $0 }.joined(separator: " · ")
-            default: detail = destination.flatMap { card($0)?.tile.label }
-            }
-            add(command.rawValue, detail ?? "Off") { $0.performMediaCommand(command, id: destination) }
+            let detail = command.detail(microphone: microphone.destination, camera: camera.destination,
+                                        selected: destination.flatMap { card($0)?.tile.label })
+            add(command.rawValue, detail) { $0.performMediaCommand(command, id: destination) }
         }
         if let id = displayedSelection, sessions[id]?.status == .ready, let card = card(id) {
             add("Copy Screenshot", card.tile.label) { $0.copyScreenshot(id) }

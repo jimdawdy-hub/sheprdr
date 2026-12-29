@@ -22,6 +22,14 @@ private func makeRouter() -> NativeInputRouter {
     )
 }
 
+@Test func stopAllNamesTheSharedDesktopsOrShowsOff() {
+    #expect(MediaCommand.stopAll.detail(microphone: nil, camera: nil, selected: "Office") == "Off")
+    #expect(MediaCommand.stopAll.detail(microphone: "Office", camera: "Laptop", selected: nil) == "Office · Laptop")
+    #expect(MediaCommand.stopAll.detail(microphone: "Office", camera: "Office", selected: nil) == "Office")
+    #expect(MediaCommand.stopCamera.detail(microphone: "Office", camera: nil, selected: "PC") == "Off")
+    #expect(MediaCommand.shareCamera.detail(microphone: nil, camera: "Laptop", selected: "PC") == "PC")
+}
+
 @Test func cameraShortcutsStayLocalAndStopHasPriority() {
     var router = makeRouter()
     let skipped = router.restoreMediaShortcuts([.shareCamera: "ctrl+cmd+b", .stopCamera: "ctrl+cmd+b",
