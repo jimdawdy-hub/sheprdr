@@ -22,6 +22,7 @@ struct RDPCamera {
     UINT announcement_error;
     uint64_t grant, open, serial;
     CameraDevice *device;
+    CAM_MEDIA_TYPE_DESCRIPTION type;
     ICamHalSampleCapturedCallback receive;
     BYTE *frame;
 };
@@ -45,12 +46,12 @@ static BOOL deactivate(ICamHal *hal, const char *id, CAM_ERROR_CODE *error) {
 static INT16 formats(ICamHal *hal, const char *id, size_t index,
                      const CAM_MEDIA_FORMAT_INFO *pairs, size_t count,
                      CAM_MEDIA_TYPE_DESCRIPTION *types, size_t *capacity) {
-    // A format query can race Stop. This static list reveals no hardware.
+    // A late format query still belongs to the advertised grant.
     RDPCamera *camera = (RDPCamera *)hal;
     if (!*capacity || index || !camera->device || strcmp(id, camera->device->deviceId)) return -1;
     for (size_t i = 0; i < count; ++i) {
-        if (pairs[i].inputFormat == nv12.Format && pairs[i].outputFormat == nv12.Format) {
-            *types = nv12;
+        if (pairs[i].inputFormat == camera->type.Format && pairs[i].outputFormat == camera->type.Format) {
+            *types = camera->type;
             *capacity = 1;
             return (INT16)i;
         }
@@ -156,6 +157,14 @@ static UINT sync_device(RDPCamera *camera, SheprdrMediaStatus status, bool new_c
         if (!camera->device) return CHANNEL_RC_INITIALIZATION_ERROR;
         camera->device->hlistener->iface.OnNewChannelConnection = connect_device;
         camera->grant = status.grant;
+        camera->type = nv12;
+        if (status.video.width) {
+            camera->type.Format = CAM_MEDIA_FORMAT_H264;
+            camera->type.Flags = CAM_MEDIA_TYPE_DESCRIPTION_FLAG_DecodingRequired;
+            camera->type.Width = status.video.width;
+            camera->type.Height = status.video.height;
+            camera->type.FrameRateNumerator = status.video.fps;
+        }
     }
     UINT result = ecam_send_device_added_notification(plugin, camera->control, label,
                                                       camera->device->deviceId);
@@ -183,13 +192,20 @@ static UINT enumerate(ICamHal *hal, ICamHalEnumCallback add, CameraPlugin *plugi
     return camera->device != NULL;
 }
 
+static bool matches(const CAM_MEDIA_TYPE_DESCRIPTION *a, const CAM_MEDIA_TYPE_DESCRIPTION *b) {
+    return a->Format == b->Format && a->Width == b->Width && a->Height == b->Height &&
+           a->FrameRateNumerator == b->FrameRateNumerator && a->FrameRateDenominator == b->FrameRateDenominator &&
+           a->PixelAspectRatioNumerator == b->PixelAspectRatioNumerator &&
+           a->PixelAspectRatioDenominator == b->PixelAspectRatioDenominator && a->Flags == b->Flags;
+}
+
 static CAM_ERROR_CODE start(ICamHal *hal, CameraDevice *device, size_t index,
                             const CAM_MEDIA_TYPE_DESCRIPTION *type, ICamHalSampleCapturedCallback receive) {
     RDPCamera *camera = (RDPCamera *)hal;
-    if (index || camera->open || !receive || memcmp(type, &nv12, sizeof(nv12)))
+    if (index || camera->open || !receive || !matches(type, &camera->type))
         return CAM_ERROR_CODE_InvalidMediaType;
     if (device != camera->device) return CAM_ERROR_CODE_ItemNotFound;
-    camera->frame = malloc(frame_bytes);
+    camera->frame = malloc(SHEPRDR_MEDIA_MAX_VIDEO_BYTES);
     if (!camera->frame) return CAM_ERROR_CODE_OutOfMemory;
     camera->open = sheprdr_media_guest_open_camera(camera->session, camera->grant);
     if (!camera->open) {
@@ -277,7 +293,12 @@ UINT rdp_camera_send(RDPCamera *camera, uint64_t now_ms) {
         return CHANNEL_RC_OK;
     }
     size_t size = sheprdr_media_take(camera->session, SHEPRDR_CAMERA, status.capture,
-                                     camera->frame, frame_bytes, now_ms);
-    if (size != frame_bytes) return CHANNEL_RC_OK;
-    return camera->receive(device, 0, camera->frame, size);
+                                     camera->frame, SHEPRDR_MEDIA_MAX_VIDEO_BYTES, now_ms);
+    if (!size || (camera->type.Format == CAM_MEDIA_FORMAT_NV12 && size != frame_bytes))
+        return CHANNEL_RC_OK;
+    LONG pending = stream->samplesRequested;
+    result = camera->receive(device, 0, camera->frame, size);
+    // FreeRDP can report success after discarding a picture during conversion.
+    if (result == CHANNEL_RC_OK && stream->samplesRequested == pending) return ERROR_INVALID_DATA;
+    return result;
 }
