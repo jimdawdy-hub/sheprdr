@@ -168,6 +168,7 @@ static void send_on_arrival(SheprdrMedia *media) {
     open_mono(&guest);
     RDPAudin *mic = &guest.owner.mic;
     SheprdrMediaSession *session = guest.owner.microphone;
+    assert(mic->device.Open(&mic->device, mic->receive, mic->receiver) == ERROR_INVALID_DATA);
     uint64_t grant = sheprdr_media_request(session, SHEPRDR_MICROPHONE, 1);
     assert(sheprdr_media_permission(session, SHEPRDR_MICROPHONE, grant, true));
     SheprdrMediaStatus status = sheprdr_media_status(session, SHEPRDR_MICROPHONE);
@@ -177,6 +178,13 @@ static void send_on_arrival(SheprdrMedia *media) {
     assert(guest.channel.writes == before);
     int16_t input[4];
     memcpy(input, samples, sizeof(input));
+    assert(WaitForSingleObject(guest.owner.wake, 0) == WAIT_TIMEOUT);
+    atomic_store(&guest.owner.phase, SHEPRDR_RDP_CONNECTING);
+    assert(!sheprdr_rdp_submit_microphone(&guest.owner, status.capture, input, 4, 11));
+    atomic_store(&guest.owner.phase, SHEPRDR_RDP_READY);
+    atomic_store(&guest.owner.stopping, true);
+    assert(!sheprdr_rdp_submit_microphone(&guest.owner, status.capture, input, 4, 11));
+    atomic_store(&guest.owner.stopping, false);
     assert(WaitForSingleObject(guest.owner.wake, 0) == WAIT_TIMEOUT);
     assert(!sheprdr_rdp_submit_microphone(&guest.owner, status.capture, input, SIZE_MAX, 11));
     assert(sheprdr_rdp_submit_microphone(&guest.owner, status.capture, input, 4, 11));
@@ -196,6 +204,8 @@ static void send_on_arrival(SheprdrMedia *media) {
     assert(sheprdr_media_submit(session, SHEPRDR_MICROPHONE, status.capture, samples, 8, 16));
     guest.channel.channel.Write = failed_write;
     assert(rdp_audin_service(mic, 16) == INFINITE);
+    assert(!mic->open && !mic->frames && !mic->receive && !mic->receiver);
+    assert(rdp_audin_service(mic, 17) == INFINITE);
     status = sheprdr_media_status(session, SHEPRDR_MICROPHONE);
     assert(status.unavailable && status.state == SHEPRDR_MEDIA_OFF);
     assert(!sheprdr_media_request(session, SHEPRDR_MICROPHONE, 1));
