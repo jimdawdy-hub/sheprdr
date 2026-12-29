@@ -28,6 +28,8 @@
     <string>Sheprdr finds desktop services when you choose Scan and connects to the guests you select.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Sheprdr uses your microphone when you share it with a selected remote desktop or start a local microphone test.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Sheprdr uses your camera when you share it with a selected remote desktop or start a local preview. Use Stop All to end sharing.</string>
     <key>SheprdrDefaultNative</key>
     <true/>
 </dict>

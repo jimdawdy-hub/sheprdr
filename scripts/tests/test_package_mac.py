@@ -14,11 +14,21 @@ sdk = root / "vendor" / "xcframeworks"
 
 
 class ReleaseBundleTests(unittest.TestCase):
-    def test_only_microphone_access_is_declared_for_media_sharing(self):
-        for path in (root / "app/Info.plist", bundle / "Contents/Info.plist"):
-            info = plistlib.loads(path.read_bytes())
-            self.assertIn("microphone", info.get("NSMicrophoneUsageDescription", "").lower())
-            self.assertNotIn("NSCameraUsageDescription", info)
+    def test_media_permission_descriptions(self):
+        info = plistlib.loads((root / "app/Info.plist").read_bytes())
+        self.assertIn("microphone", info.get("NSMicrophoneUsageDescription", "").lower())
+        camera = info.get("NSCameraUsageDescription", "").lower()
+        self.assertIn("camera", camera)
+        self.assertIn("preview", camera)
+        self.assertIn("remote desktop", camera)
+
+    def test_packaged_media_descriptions_match(self):
+        source = plistlib.loads((root / "app/Info.plist").read_bytes())
+        packaged = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription"):
+            self.assertEqual(packaged[key], source[key])
+
+    def test_packaged_media_headers(self):
         headers = sdk / f"Sheprdr-rdp.xcframework/macos-{platform.machine()}/Headers"
         self.assertTrue((headers / "sheprdr_media.h").is_file())
 

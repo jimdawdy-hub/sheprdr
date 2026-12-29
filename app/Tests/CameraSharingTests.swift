@@ -197,5 +197,50 @@ struct CameraSharingTests {
         input.unplugged = true
         #expect(reopened.device(for: "office") == nil)
     }
+
+    @Test func encodingSkipsBusyFramesAndRequestsAKeyframeOnlyAfterLoss() {
+        var cadence = CameraCadence(quality: .low)
+        let first = cadence.begin(at: 0, ready: true)
+        #expect(first)
+        #expect(cadence.forceKeyframe && cadence.sequence == 1)
+        let busy = cadence.begin(at: 100, ready: true)
+        #expect(!busy)
+        cadence.finish(delivered: true)
+        let pending = cadence.begin(at: 100, ready: false)
+        #expect(!pending)
+        let second = cadence.begin(at: 133, ready: true)
+        #expect(second)
+        #expect(!cadence.forceKeyframe && cadence.sequence == 2)
+        cadence.finish(delivered: false)
+        let early = cadence.begin(at: 166, ready: true)
+        #expect(!early)
+        let recovery = cadence.begin(at: 200, ready: true)
+        #expect(recovery)
+        #expect(cadence.forceKeyframe && cadence.sequence == 3)
+    }
+
+    @Test(arguments: [20, 40, 60, 100])
+    func onePictureAtATimeDoesNotProduceKeyframeStorms(roundTrip: Int) throws {
+        ask()
+        input.requests[0](true)
+        let feed = try open(office)
+        let key = try #require(CameraPicture(avcc: Data([2, 0x65, 1]), lengthSize: 1,
+            parameterSets: [Data([0x67, 1]), Data([0x68, 2])]))
+        let delta = try #require(CameraPicture(avcc: Data([2, 0x41, 2]), lengthSize: 1, parameterSets: []))
+        var cadence = CameraCadence(quality: .balanced)
+        var delivered = 0
+        var keyframes = 0
+        var bytes = [UInt8](repeating: 0, count: 100)
+        for time in 0..<3000 {
+            if time % roundTrip == 0, sheprdr_media_take(office.raw, SHEPRDR_CAMERA, feed.capture, &bytes, 100, UInt64(time)) > 0 {
+                delivered += 1
+            }
+            if time * 30 % 1000 >= 30 || !cadence.begin(at: UInt64(time), ready: feed.wantsFrame) { continue }
+            if cadence.forceKeyframe { keyframes += 1 }
+            cadence.finish(delivered: feed.submit(cadence.forceKeyframe ? key : delta, sequence: cadence.sequence, recorded: UInt64(time)))
+        }
+        #expect(keyframes == 1)
+        #expect(delivered >= min(90, 3000 / roundTrip) - 1)
+    }
 }
 #endif
