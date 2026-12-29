@@ -57,6 +57,15 @@ class ReceiverTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             next(camera.pictures(self.control, self.device))
 
+    def test_removal_before_the_first_picture_does_not_wait_for_video(self):
+        self.mac.sendall(b"\x02\x06SheprdrCamera1\0")
+        self.assertIsNone(next(camera.pictures(self.control, self.device), None))
+
+    def test_disconnect_drops_partial_video(self):
+        self.stream.sendall(b"\x02\x12\0\0\0\0\x01\x65abc")
+        self.stream.shutdown(socket.SHUT_WR)
+        self.assertIsNone(next(camera.pictures(self.control, self.device), None))
+
 
 if __name__ == "__main__":
     unittest.main()
