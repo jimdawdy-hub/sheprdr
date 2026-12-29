@@ -288,7 +288,11 @@ Windows can open several channels to one redirected camera. In a
 the desktop queries formats and properties on two channels, starts the
 stream on a third, and requests pictures on a fourth. The bridge sends
 each picture back on the requesting channel. Closing a discovery channel
-leaves the stream running. Stop All revokes every channel for that share.
+leaves the stream running. A dedicated picture channel can open before
+or after the stream starts. A [guest Stop](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/b12a2490-96bd-405f-bdb9-c7c3033a3d08)
+discards queued pictures and pending requests. The same channels can
+restart with a new Start and a fresh picture request. **Stop All** on the
+Mac revokes every channel for that share.
 
 ### Receive the Mac camera on Arch Linux
 
@@ -344,10 +348,14 @@ each check. Keep test footage and private device identifiers out of logs.
 4. Choose **Sheprdr Camera** in Windows Camera, then in Chrome. Check opening,
    closing, switching apps, and opening the second app before closing the first.
    Check that one stream can use several channels and that a competing
-   stream cannot interrupt it. Open **More → Connection Doctor** and check
-   whether Windows requested pictures. Reopen it a few seconds later to
-   compare the counts of frames queued and sent. Confirm the camera
-   light goes out after the guest stops requesting pictures. Click Stop,
+   stream cannot interrupt it. Open **More → Connection Doctor**. Reopen it
+   for a new reading. **Latest capture** resets when capture starts again.
+   **Since sharing** keeps the number of starts, pictures sent, requests
+   and refusals across retries. If the camera light blinks, close the
+   Windows camera app, leave sharing on and check these counts. **Sent**
+   counts pictures written to the remote connection. Check the picture
+   in the Windows app itself to confirm playback.
+   Confirm the light goes out after the guest stops requesting pictures. Click Stop,
    record when video ends and when the device disappears, then share again
    without reconnecting.
 5. With two desktops, cancel a move and verify the first still receives
