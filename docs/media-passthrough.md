@@ -283,6 +283,13 @@ idle release. A failed camera write stops camera sharing on that connection.
 Reconnect before trying again. Recheck the private FreeRDP stream and
 listener callbacks whenever the pinned version changes.
 
+Windows can open several channels to one redirected camera. In a
+[Windows trace](https://github.com/FreeRDP/FreeRDP/issues/12689#issuecomment-4324767959),
+the desktop queries formats and properties on two channels, starts the
+stream on a third, and requests pictures on a fourth. The bridge sends
+each picture back on the requesting channel. Closing a discovery channel
+leaves the stream running. Stop All revokes every channel for that share.
+
 ### Receive the Mac camera on Arch Linux
 
 The [optional receiver](../scripts/xrdp_camera.py) connects to the current
@@ -336,9 +343,10 @@ each check. Keep test footage and private device identifiers out of logs.
    what Windows actually lists before opening an app.
 4. Choose **Sheprdr Camera** in Windows Camera, then in Chrome. Check opening,
    closing, switching apps, and opening the second app before closing the first.
-   The bridge lets a new channel replace an inactive one. A second channel
-   must leave a live capture alone. Check **More → Connection Doctor** for
-   requests and the counts of frames queued and sent. Confirm the camera
+   Check that one stream can use several channels and that a competing
+   stream cannot interrupt it. Open **More → Connection Doctor** and check
+   whether Windows requested pictures. Reopen it a few seconds later to
+   compare the counts of frames queued and sent. Confirm the camera
    light goes out after the guest stops requesting pictures. Click Stop,
    record when video ends and when the device disappears, then share again
    without reconnecting.

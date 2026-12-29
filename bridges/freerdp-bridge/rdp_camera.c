@@ -15,6 +15,12 @@ static const CAM_MEDIA_TYPE_DESCRIPTION nv12 = {
     .PixelAspectRatioNumerator = 1, .PixelAspectRatioDenominator = 1
 };
 
+typedef struct CameraChannel {
+    GENERIC_CHANNEL_CALLBACK callback;
+    struct CameraChannel *next;
+    bool may_sample;
+} CameraChannel;
+
 struct RDPCamera {
     ICamHal hal;
     RDPCamera **slot;
@@ -23,6 +29,7 @@ struct RDPCamera {
     UINT announcement_error;
     uint64_t grant, open, serial;
     CameraDevice *device;
+    CameraChannel *channels, *starter;
     CAM_MEDIA_TYPE_DESCRIPTION type;
     ICamHalSampleCapturedCallback receive;
     BYTE *frame;
@@ -60,12 +67,18 @@ static INT16 formats(ICamHal *hal, const char *id, size_t index,
 }
 
 static UINT retire_stream(CameraDevice *device) {
+    RDPCamera *camera = (RDPCamera *)device->ihal;
     CameraDeviceStream *stream = &device->streams[0];
+    GENERIC_CHANNEL_CALLBACK *recipient = stream->hSampleReqChannel;
+    LONG pending = stream->samplesRequested;
+    stream->samplesRequested = 0;
+    stream->hSampleReqChannel = NULL;
+    camera->starter = NULL;
+    for (CameraChannel *item = camera->channels; item; item = item->next)
+        item->may_sample = false;
     ecam_dev_stop_stream(device, 0);
-    while (stream->samplesRequested > 0 && stream->hSampleReqChannel) {
-        stream->samplesRequested--;
-        UINT result = ecam_dev_send_sample_error_response(device, stream->hSampleReqChannel,
-                                                          0, CAM_ERROR_CODE_NotInitialized);
+    while (recipient && pending-- > 0) {
+        UINT result = ecam_dev_send_sample_error_response(device, recipient, 0, CAM_ERROR_CODE_NotInitialized);
         if (result != CHANNEL_RC_OK) return result;
     }
     return CHANNEL_RC_OK;
@@ -90,48 +103,111 @@ static UINT close_retired(IWTSVirtualChannelCallback *callback) {
     return CHANNEL_RC_OK;
 }
 
-static void retire_channel(CameraDevice *device) {
-    GENERIC_CHANNEL_CALLBACK *channel = device->hlistener->channel_callback;
-    if (!channel) return;
-    // Idle capture can leave a protocol stream open. A guest Stop can also
-    // leave a sample request pointing at the channel being displaced.
+// The protocol stream survives idle capture release. Only a valid Start
+// may displace it while its original recipient can still resume by sampling.
+static bool valid_restart(CameraDevice *device, wStream *data) {
+    const BYTE *message = Stream_ConstPointer(data);
+    if (Stream_GetRemainingLength(data) < 3 + 26 || message[2] != 0) return false;
+    wStream copy = *data;
+    Stream_Seek(&copy, 3);
+    CAM_MEDIA_TYPE_DESCRIPTION type = {0};
+    return ecam_dev_read_media_type(&copy, &type) && media_type_valid(device, 0, &type);
+}
+
+static UINT device_request(IWTSVirtualChannelCallback *callback, wStream *data) {
+    CameraChannel *channel = (CameraChannel *)callback;
+    GENERIC_CHANNEL_CALLBACK *target = &channel->callback;
+    CameraDevice *device = (CameraDevice *)target->plugin;
+    RDPCamera *camera = (RDPCamera *)device->ihal;
     CameraDeviceStream *stream = &device->streams[0];
-    if (stream->streaming) ecam_dev_stop_stream(device, 0);
-    stream->hSampleReqChannel = NULL;
-    stream->samplesRequested = 0;
-    channel->plugin = &device->ecam->iface;
-    channel->iface.OnDataReceived = retired_request;
-    channel->iface.OnClose = close_retired;
+    if (Stream_GetRemainingLength(data) < CAM_HEADER_SIZE) return ERROR_NO_DATA;
+    const BYTE *message = Stream_ConstPointer(data);
+    const BYTE id = message[1];
+    if (id == CAM_MSG_ID_StartStreamsRequest) {
+        if (camera->starter) {
+            if (camera->open || !valid_restart(device, data))
+                return ecam_channel_send_error_response(device->ecam, target, CAM_ERROR_CODE_InvalidRequest);
+            UINT result = retire_stream(device);
+            if (result != CHANNEL_RC_OK) return result;
+        }
+        UINT result = ecam_dev_on_data_received(callback, data);
+        if (stream->streaming) {
+            camera->starter = channel;
+            channel->may_sample = true;
+        }
+        return result;
+    }
+    if (id == CAM_MSG_ID_StopStreamsRequest || id == CAM_MSG_ID_DeactivateDeviceRequest) {
+        if (camera->starter == channel) {
+            UINT result = retire_stream(device);
+            if (result != CHANNEL_RC_OK) return result;
+        } else if (id == CAM_MSG_ID_StopStreamsRequest) {
+            return ecam_channel_send_error_response(device->ecam, target, CAM_ERROR_CODE_InvalidRequest);
+        }
+        return ecam_channel_send_generic_msg(device->ecam, target, CAM_MSG_ID_SuccessResponse);
+    }
+    if (id == CAM_MSG_ID_SampleRequest) {
+        if (Stream_GetRemainingLength(data) < 3) return ERROR_INVALID_DATA;
+        // FreeRDP stores one destination for all outstanding requests.
+        if (!channel->may_sample || (stream->samplesRequested > 0 && stream->hSampleReqChannel != target))
+            return ecam_dev_send_sample_error_response(device, target, message[2], CAM_ERROR_CODE_NotInitialized);
+    }
+    return ecam_dev_on_data_received(callback, data);
 }
 
 static UINT close_device(IWTSVirtualChannelCallback *callback) {
-    CameraDevice *device = (CameraDevice *)((GENERIC_CHANNEL_CALLBACK *)callback)->plugin;
-    device->hlistener->channel_callback = NULL;
-    return ecam_dev_on_close(callback);
+    CameraChannel *channel = (CameraChannel *)callback;
+    CameraDevice *device = (CameraDevice *)channel->callback.plugin;
+    RDPCamera *camera = (RDPCamera *)device->ihal;
+    CameraChannel **link = &camera->channels;
+    while (*link != channel) link = &(*link)->next;
+    *link = channel->next;
+    CameraDeviceStream *stream = &device->streams[0];
+    if (stream->hSampleReqChannel == &channel->callback) {
+        stream->samplesRequested = 0;
+        stream->hSampleReqChannel = NULL;
+    }
+    UINT result = camera->starter == channel ? retire_stream(device) : CHANNEL_RC_OK;
+    free(channel);
+    return result;
 }
 
 static UINT connect_device(IWTSListenerCallback *listener, IWTSVirtualChannel *channel, BYTE *data,
                            BOOL *accept, IWTSVirtualChannelCallback **callback) {
+    (void)data;
     GENERIC_LISTENER_CALLBACK *incoming = (GENERIC_LISTENER_CALLBACK *)listener;
     CameraDevice *device = (CameraDevice *)incoming->plugin;
     RDPCamera *camera = (RDPCamera *)device->ihal;
     SheprdrMediaStatus status = sheprdr_media_status(camera->session, SHEPRDR_CAMERA);
-    if (camera->open || status.grant != camera->grant || status.state != SHEPRDR_MEDIA_READY) {
+    if (status.grant != camera->grant ||
+        (status.state != SHEPRDR_MEDIA_READY && status.state != SHEPRDR_MEDIA_CAPTURING)) {
         *accept = FALSE;
         return CHANNEL_RC_OK;
     }
-    UINT result = ecam_dev_on_new_channel_connection(listener, channel, data, accept, callback);
-    if (result == CHANNEL_RC_OK) {
-        retire_channel(device);
-        incoming->channel_callback = (GENERIC_CHANNEL_CALLBACK *)*callback;
-        (*callback)->OnClose = close_device;
-    }
-    return result;
+    CameraChannel *item = calloc(1, sizeof(*item));
+    if (!item) return CHANNEL_RC_NO_MEMORY;
+    item->callback = (GENERIC_CHANNEL_CALLBACK){
+        .iface = {.OnOpen = ecam_dev_on_open, .OnDataReceived = device_request, .OnClose = close_device},
+        .plugin = incoming->plugin, .channel_mgr = incoming->channel_mgr, .channel = channel};
+    // Windows opens a picture channel after Start. A single-channel peer
+    // requests pictures directly on the starter instead.
+    item->may_sample = camera->starter != NULL;
+    item->next = camera->channels;
+    camera->channels = item;
+    *callback = &item->callback.iface;
+    return CHANNEL_RC_OK;
 }
 
 static void forget_device(RDPCamera *camera) {
     CameraDevice *device = camera->device;
-    retire_channel(device);
+    camera->starter = NULL;
+    while (camera->channels) {
+        GENERIC_CHANNEL_CALLBACK *channel = &camera->channels->callback;
+        camera->channels = camera->channels->next;
+        channel->plugin = &device->ecam->iface;
+        channel->iface.OnDataReceived = retired_request;
+        channel->iface.OnClose = close_retired;
+    }
     ecam_dev_destroy(device);
     camera->device = NULL;
     camera->grant = 0;
