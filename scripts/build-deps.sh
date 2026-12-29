@@ -86,7 +86,7 @@ cmake -U '*OPENSSL*' -S "$source_dir/freerdp" -B "$build_dir/freerdp" \
     -DWITH_SAMPLE=OFF -DBUILD_TESTING=OFF -DWITH_MANPAGES=OFF \
     -DWITH_X11=OFF -DWITH_WAYLAND=OFF -DWITH_SWSCALE=OFF \
     -DCHANNEL_CLIPRDR=ON -DCHANNEL_DISP=ON -DCHANNEL_RDPGFX=ON -DCHANNEL_DRDYNVC=ON \
-    -DCHANNEL_RDPSND=ON -DCHANNEL_RDPSND_CLIENT=ON \
+    -DCHANNEL_RDPSND=ON -DCHANNEL_RDPSND_CLIENT=ON -DCHANNEL_RDPECAM_CLIENT=OFF \
     "${platform_flags[@]}" "${freerdp_codec_flags[@]}"
 cmake --build "$build_dir/freerdp" --parallel "$jobs"
 cmake --install "$build_dir/freerdp" --prefix "$build_dir/freerdp-prefix"

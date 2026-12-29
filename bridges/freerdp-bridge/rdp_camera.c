@@ -169,6 +169,7 @@ static UINT sync_device(RDPCamera *camera, SheprdrMediaStatus status, bool new_c
     }
     UINT result = ecam_send_device_added_notification(plugin, camera->control, label,
                                                       camera->device->deviceId);
+    sheprdr_media_camera_announced(camera->session, camera->grant, result == CHANNEL_RC_OK);
     if (result != CHANNEL_RC_OK) forget_device(camera);
     return result;
 }
@@ -176,7 +177,10 @@ static UINT sync_device(RDPCamera *camera, SheprdrMediaStatus status, bool new_c
 static UINT close_control(IWTSVirtualChannelCallback *callback) {
     CameraPlugin *plugin = (CameraPlugin *)((GENERIC_CHANNEL_CALLBACK *)callback)->plugin;
     RDPCamera *camera = (RDPCamera *)plugin->ihal;
-    camera->control = NULL;
+    if (camera->control == (GENERIC_CHANNEL_CALLBACK *)callback) {
+        camera->control = NULL;
+        sheprdr_media_camera_announced(camera->session, camera->grant, false);
+    }
     return ecam_on_close(callback);
 }
 

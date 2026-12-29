@@ -36,6 +36,7 @@ typedef struct {
     bool unavailable; // A microphone can reopen after failure. A camera needs a reconnect.
     uint64_t discarded_samples; // PCM expired or overwritten in this capture's transport queue.
     SheprdrCameraFormat video; // H.264 for this grant. Zero for uncompressed input.
+    bool announced; // The camera announcement was sent on the negotiated channel.
 } SheprdrMediaStatus;
 
 // One controller per workspace. Drain callbacks before destroying a session,
@@ -67,6 +68,7 @@ uint64_t sheprdr_media_guest_open_microphone(SheprdrMediaSession *session, uint3
                                               uint32_t frames);
 void sheprdr_media_microphone_failed(SheprdrMediaSession *session);
 void sheprdr_media_camera_failed(SheprdrMediaSession *session);
+void sheprdr_media_camera_announced(SheprdrMediaSession *session, uint64_t grant, bool announced);
 uint64_t sheprdr_media_guest_open_camera(SheprdrMediaSession *session, uint64_t advertised_grant);
 bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t open);
 
@@ -77,6 +79,8 @@ bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind ki
 // Early reads and short buffers leave data queued. Stop discards pending data.
 bool sheprdr_media_submit(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t capture,
                           const void *data, size_t size, uint64_t recorded_ms);
+// Skip input before encoding if the previous picture still awaits delivery.
+bool sheprdr_media_video_ready(SheprdrMediaSession *session, uint64_t capture);
 // Submit one H.264 Annex B picture in decoding order. Increment sequence for every
 // encoded picture, including drops, starting at 1. A keyframe includes SPS, PPS
 // and an IDR picture. Force a new keyframe after a rejected submission.

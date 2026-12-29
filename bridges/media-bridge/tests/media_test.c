@@ -301,14 +301,19 @@ static void compressed_camera(SheprdrMedia *media, SheprdrMediaSession *home) {
     uint8_t first = 1, delta = 2, next = 3, received = 0;
     uint64_t id = live.capture;
     assert(!sheprdr_media_submit_video(home, id, 1, true, &first, 1, 1));
+    assert(!sheprdr_media_video_ready(home, id));
+    assert(!sheprdr_media_video_ready(office, 0));
+    assert(sheprdr_media_video_ready(office, id));
     assert(!sheprdr_media_submit(office, SHEPRDR_CAMERA, id, &first, 1, 1));
     assert(!sheprdr_media_submit_video(office, id, 1, false, &delta, 1, 1));
     wakes = 0;
     assert(sheprdr_media_submit_video(office, id, 2, true, &first, 1, 2));
+    assert(!sheprdr_media_video_ready(office, id));
     assert(wakes);
     // A delta frame needs the previous picture. It cannot replace it in the one-frame queue.
     assert(!sheprdr_media_submit_video(office, id, 3, false, &delta, 1, 3));
     assert(sheprdr_media_take(office, SHEPRDR_CAMERA, id, &received, 1, 4) == 1 && received == first);
+    assert(sheprdr_media_video_ready(office, id));
     assert(!sheprdr_media_submit_video(office, id, 4, false, &delta, 1, 4));
     assert(sheprdr_media_submit_video(office, id, 5, true, &next, 1, 5));
     assert(sheprdr_media_take(office, SHEPRDR_CAMERA, id, &received, 1, 6) == 1 && received == next);
@@ -322,6 +327,8 @@ static void compressed_camera(SheprdrMedia *media, SheprdrMediaSession *home) {
     assert(sheprdr_media_guest_close(office, SHEPRDR_CAMERA, open));
     assert(sheprdr_media_guest_open_camera(office, grant));
     uint64_t fresh = sheprdr_media_status(office, SHEPRDR_CAMERA).capture;
+    assert(!sheprdr_media_video_ready(office, id));
+    assert(sheprdr_media_video_ready(office, fresh));
     assert(!sheprdr_media_submit_video(office, id, 10, true, &next, 1, 260));
     assert(!sheprdr_media_submit_video(office, fresh, 10, false, &delta, 1, 260));
     assert(sheprdr_media_submit_video(office, fresh, 1, true, &first, 1, 261));

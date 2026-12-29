@@ -96,6 +96,27 @@ static void wake_camera(SheprdrMediaSession *session) {
     if (session->camera_wake) session->camera_wake(session->camera_context);
 }
 
+void sheprdr_media_camera_announced(SheprdrMediaSession *session, uint64_t grant, bool announced) {
+    if (!session || !grant) return;
+    SheprdrMedia *media = session->media;
+    pthread_mutex_lock(&media->locks[SHEPRDR_CAMERA]);
+    Route *route = &media->routes[SHEPRDR_CAMERA];
+    if (route->owner == session && route->status.grant == grant)
+        route->status.announced = announced;
+    pthread_mutex_unlock(&media->locks[SHEPRDR_CAMERA]);
+}
+
+bool sheprdr_media_video_ready(SheprdrMediaSession *session, uint64_t capture) {
+    if (!session || !capture) return false;
+    SheprdrMedia *media = session->media;
+    if (pthread_mutex_trylock(&media->locks[SHEPRDR_CAMERA]) != 0) return false;
+    const Route *route = &media->routes[SHEPRDR_CAMERA];
+    bool ready = route->owner == session && route->status.capture == capture &&
+                 route->status.video.width && !route->size;
+    pthread_mutex_unlock(&media->locks[SHEPRDR_CAMERA]);
+    return ready;
+}
+
 static void revoke(SheprdrMedia *media, SheprdrMediaKind kind) {
     Route *route = &media->routes[kind];
     if (kind == SHEPRDR_CAMERA && route->owner) {
