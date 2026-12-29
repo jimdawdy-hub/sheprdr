@@ -33,7 +33,7 @@ typedef struct {
     uint64_t grant;   // Identifies one local request, including the permission prompt.
     uint64_t capture; // Nonzero only for the lifetime of one authorized guest open.
     uint32_t rate, frames; // Mono PCM sample rate and guest packet size for this capture.
-    bool unavailable; // The channel failed. A new guest open can restore availability.
+    bool unavailable; // A microphone can reopen after failure. A camera needs a reconnect.
     uint64_t discarded_samples; // PCM expired or overwritten in this capture's transport queue.
     SheprdrCameraFormat video; // H.264 for this grant. Zero for uncompressed input.
 } SheprdrMediaStatus;

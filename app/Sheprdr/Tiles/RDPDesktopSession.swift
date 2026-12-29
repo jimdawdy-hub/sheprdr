@@ -73,7 +73,7 @@ final class RDPDesktopSession: RDPClipboardSession {
                             host: hostname, port: wirePort, width: wireWidth, height: wireHeight,
                             generation: generation, username: username, password: password,
                             certificate_sha256: fingerprint, dynamic_resolution: dynamicResolution,
-                            audio: audio.rdpReceiver, microphone: microphone?.raw
+                            audio: audio.rdpReceiver, microphone: microphone?.raw, camera: nil
                         )
                         return sheprdr_rdp_start(&options)
                     }

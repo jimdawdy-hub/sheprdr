@@ -5,7 +5,8 @@ The first target is an Intel Mac connecting to a compatible Windows 11 host over
 native RDP. The shared design must also support a future Windows client.
 The features and performance targets below still need hardware verification.
 The Mac build now has an opt-in [microphone test path](#test-the-mac-microphone).
-Camera redirection remains a synthetic experiment.
+The RDP bridge can redirect camera frames. The Mac app still leaves the
+camera channel disabled until the capture and permission controls are ready.
 
 ## What the user can do
 
@@ -240,29 +241,39 @@ each connection generation. Measure keypress-to-display delay separately,
 for example by filming the key and screen together. Frame counters alone
 cannot measure typing delay.
 
-### Reproduce the camera experiment
+### Test the camera transport
 
-The same command runs the [camera test](../bridges/freerdp-bridge/tests/camera_test.c).
-Only that target compiles the pinned RDPECAM client and the
-[private adapter](../bridges/freerdp-bridge/rdp_camera.c). The adapter builds
-the device source directly to reuse FreeRDP's internal stop and error replies.
-Recheck those calls and the stream layout on every pin change.
+Run `make native-deps` and `make test-native-rdp`. The
+[camera test](../bridges/freerdp-bridge/tests/camera_test.c) loads the same
+RDPECAM client as the RDP bridge. It simulates the guest and uses synthetic
+frames. It checks the bytes of a raw 640 × 360 NV12 picture and compressed
+1280 × 720 H.264 pictures. Neither test opens a physical camera.
 
-The test negotiates one generic camera with the authorized guest and compares
-a 640 × 360 NV12 frame byte for byte. It advertises 15 fps without measuring
-playback speed. No encoder or physical camera participates. Use this raw format
-to check routing only. The transport must serialize sends and channel callbacks,
-wake on Stop, and check for idle streams using FreeRDP's monotonic clock.
+Set `SheprdrRDPOptions.camera` to the connection's media session before
+connecting. Leave it null to omit the channel. Microphone support is
+independent. Both inputs on one desktop use the same media session.
 
-Keep frames in the controller until the guest requests one. Otherwise FreeRDP
-can hold a frame across Stop. Revoking a camera grant also retires its guest
-open, so a replacement camera cannot inherit it. A silent microphone can keep
-its channel open across a local mute.
+After local approval the [adapter](../bridges/freerdp-bridge/rdp_camera.c)
+announces **Sheprdr Camera** on the existing connection. Stop discards queued
+frames, retires the stream, and sends a
+[device removal message](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/81646cf8-0602-4ed4-ba3b-b8bae18f29e2).
+Sharing again creates a new channel name. Late requests on the old channel
+cannot open or close its replacement. Check discovery and removal with
+Windows Camera and Chrome on a real host before relying on them.
 
-The stock enumerator sends no update when permission arrives after negotiation
-or when sharing stops. The test observes no removal message and uses fresh
-negotiation to announce another camera. Verify live removal and re-addition
-with Windows Camera and Chrome before relying on either behavior.
+Use `sheprdr_media_request_camera` to fix the H.264 dimensions and frame rate
+for one grant. Start the encoder only when the guest opens that grant.
+Submit pictures in decoding order with the capture ID saved at startup.
+Use `sheprdr_rdp_clock_ms` to timestamp each frame before encoding.
+The controller holds one picture until the guest requests it. After a drop
+or an expired reference, the next picture must be independently decodable.
+Force a keyframe with parameter sets if `sheprdr_media_submit_video` returns
+false and the capture ID is still current.
+
+The RDP worker handles camera announcements, sample requests, writes, and
+idle release. A failed camera write stops camera sharing on that connection.
+Reconnect before trying again. Recheck the private FreeRDP stream and
+listener callbacks whenever the pinned version changes.
 
 ### Audio and camera quality
 

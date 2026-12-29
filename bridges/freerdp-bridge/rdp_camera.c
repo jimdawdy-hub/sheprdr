@@ -17,6 +17,7 @@ static const CAM_MEDIA_TYPE_DESCRIPTION nv12 = {
 
 struct RDPCamera {
     ICamHal hal;
+    RDPCamera **slot;
     SheprdrMediaSession *session;
     GENERIC_CHANNEL_CALLBACK *control;
     UINT announcement_error;
@@ -46,7 +47,6 @@ static BOOL deactivate(ICamHal *hal, const char *id, CAM_ERROR_CODE *error) {
 static INT16 formats(ICamHal *hal, const char *id, size_t index,
                      const CAM_MEDIA_FORMAT_INFO *pairs, size_t count,
                      CAM_MEDIA_TYPE_DESCRIPTION *types, size_t *capacity) {
-    // A late format query still belongs to the advertised grant.
     RDPCamera *camera = (RDPCamera *)hal;
     if (!*capacity || index || !camera->device || strcmp(id, camera->device->deviceId)) return -1;
     for (size_t i = 0; i < count; ++i) {
@@ -127,14 +127,15 @@ static void forget_device(RDPCamera *camera) {
 static UINT remove_device(RDPCamera *camera, bool notify) {
     CameraDevice *device = camera->device;
     UINT result = device->streams[0].streaming ? retire_stream(device) : CHANNEL_RC_OK;
-    if (result == CHANNEL_RC_OK && notify && camera->control) {
+    if (notify && camera->control) {
         // MS-RDPECAM 2.2.2.4 uses the negotiated version and the original channel name.
         BYTE message[CAM_HEADER_SIZE + sizeof(device->deviceId)] = {
             (BYTE)device->ecam->version, CAM_MSG_ID_DeviceRemovedNotification};
         size_t n = strlen(device->deviceId) + 1;
         memcpy(message + CAM_HEADER_SIZE, device->deviceId, n);
         IWTSVirtualChannel *control = camera->control->channel;
-        result = control->Write(control, (ULONG)(CAM_HEADER_SIZE + n), message, NULL);
+        UINT sent = control->Write(control, (ULONG)(CAM_HEADER_SIZE + n), message, NULL);
+        if (result == CHANNEL_RC_OK) result = sent;
     }
     forget_device(camera);
     return result;
@@ -186,7 +187,7 @@ static UINT enumerate(ICamHal *hal, ICamHalEnumCallback add, CameraPlugin *plugi
     RDPCamera *camera = (RDPCamera *)hal;
     channel->iface.OnClose = close_control;
     camera->control = channel;
-    // FreeRDP uses the return value as a count. Report errors on the worker.
+    // FreeRDP ignores the enumeration count. Report write errors on the worker.
     SheprdrMediaStatus status = sheprdr_media_status(camera->session, SHEPRDR_CAMERA);
     camera->announcement_error = sync_device(camera, status, true);
     return camera->device != NULL;
@@ -241,6 +242,8 @@ static CAM_ERROR_CODE stop(ICamHal *hal, const char *id, size_t index) {
 
 static CAM_ERROR_CODE release(ICamHal *hal) {
     RDPCamera *camera = (RDPCamera *)hal;
+    sheprdr_media_camera_wake(camera->session, NULL, NULL);
+    if (camera->slot) *camera->slot = NULL;
     if (camera->device) forget_device(camera);
     if (camera->open) end_capture(camera);
     free(camera);
@@ -267,13 +270,26 @@ UINT VCAPITYPE rdp_camera_entry(PFREERDP_CAMERA_HAL_ENTRY_POINTS entry) {
     return result;
 }
 
-RDPCamera *rdp_camera_bind(IWTSPlugin *plugin, SheprdrMediaSession *session) {
-    CameraPlugin *ecam = (CameraPlugin *)plugin;
-    if (!session || ecam->initialized || !ecam->ihal || ecam->ihal->Enumerate != enumerate) return NULL;
+static void wake_worker(void *event) {
+    SetEvent(event);
+}
+
+UINT rdp_camera_register(IDRDYNVC_ENTRY_POINTS *entries, RDPCamera **slot,
+                         SheprdrMediaSession *session, HANDLE wake) {
+    const ADDIN_ARGV *args = entries->GetPluginData(entries);
+    if (!session || *slot || !args || args->argc != 2 || strcmp(args->argv[1], "sys:sheprdr"))
+        return CHANNEL_RC_INITIALIZATION_ERROR;
+    UINT result = rdpecam_DVCPluginEntry(entries);
+    if (result != CHANNEL_RC_OK) return result;
+    CameraPlugin *ecam = (CameraPlugin *)entries->GetPlugin(entries, RDPECAM_CHANNEL_NAME);
+    if (!ecam || !ecam->ihal || ecam->ihal->Enumerate != enumerate)
+        return CHANNEL_RC_INITIALIZATION_ERROR;
     RDPCamera *camera = (RDPCamera *)ecam->ihal;
-    if (camera->session) return NULL;
+    camera->slot = slot;
+    *slot = camera;
     camera->session = session;
-    return camera;
+    sheprdr_media_camera_wake(session, wake_worker, wake);
+    return CHANNEL_RC_OK;
 }
 
 UINT rdp_camera_send(RDPCamera *camera, uint64_t now_ms) {
@@ -301,4 +317,19 @@ UINT rdp_camera_send(RDPCamera *camera, uint64_t now_ms) {
     // FreeRDP can report success after discarding a picture during conversion.
     if (result == CHANNEL_RC_OK && stream->samplesRequested == pending) return ERROR_INVALID_DATA;
     return result;
+}
+
+DWORD rdp_camera_service(RDPCamera *camera, uint64_t now_ms) {
+    if (!camera) return INFINITE;
+    if (rdp_camera_send(camera, now_ms) != CHANNEL_RC_OK) {
+        sheprdr_media_camera_failed(camera->session);
+        if (camera->device) remove_device(camera, true);
+        camera->announcement_error = CHANNEL_RC_OK;
+        return INFINITE;
+    }
+    if (!camera->open) return INFINITE;
+    CameraDeviceStream *stream = &camera->device->streams[0];
+    if (stream->samplesRequested > 0) return INFINITE;
+    uint64_t deadline = stream->lastSampleRequestTime + ECAM_CAPTURE_IDLE_TIMEOUT_MS;
+    return deadline > now_ms ? (DWORD)(deadline - now_ms) : 0;
 }
