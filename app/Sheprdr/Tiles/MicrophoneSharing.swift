@@ -23,38 +23,6 @@ protocol MicrophoneInput: AnyObject {
     func stop()
 }
 
-// Keep the unfinished guest packet out of the 100 ms transport queue. Otherwise
-// a large Mac callback can push the beginning of that packet out of the queue.
-private final class MicrophonePackets: @unchecked Sendable {
-    private let frames: Int
-    private let batchLimit: Int
-    private var pending: [Int16] = []
-    private var firstTime: UInt64 = 0
-
-    init(rate: UInt32, frames: UInt32) {
-        self.frames = Int(frames)
-        batchLimit = Int(rate / 10 / frames) * Int(frames)
-        pending.reserveCapacity(batchLimit + self.frames)
-    }
-
-    func append(_ samples: UnsafeBufferPointer<Int16>, at time: UInt64,
-                send: (UnsafeBufferPointer<Int16>, UInt64) -> Void) {
-        if time < firstTime || time - firstTime >= 100 { pending.removeAll(keepingCapacity: true) }
-        if pending.isEmpty { firstTime = time }
-        pending.append(contentsOf: samples)
-        let end = pending.count - pending.count % frames
-        guard end > 0 else { return }
-        // Wake once, after every complete packet in this callback is queued.
-        // Otherwise the consumer can hold the lock during the next submit.
-        let start = max(0, end - batchLimit)
-        pending.withUnsafeBufferPointer {
-            send(UnsafeBufferPointer(rebasing: $0[start..<end]), start == 0 ? firstTime : time)
-        }
-        pending.removeFirst(end)
-        firstTime = time
-    }
-}
-
 private final class WorkspaceMedia {
     let raw = sheprdr_media_create()
     deinit { sheprdr_media_destroy(raw) }
@@ -296,10 +264,12 @@ final class MicrophoneSharing {
             capture = status.capture
             if capture != 0 {
                 let submit = share.route.submit
-                let packets = MicrophonePackets(rate: status.rate, frames: status.frames)
+                let limit = Int(status.rate / 10)
                 do {
                     try input.start(share.device, rate: status.rate) { [capture] samples, time in
-                        packets.append(samples, at: time) { submit?(capture, $0, $1) }
+                        // Submit once per callback. The transport assembles guest packets
+                        // without giving fresh samples the timestamp of a previous callback.
+                        submit?(capture, UnsafeBufferPointer(rebasing: samples.suffix(limit)), time)
                     }
                 } catch {
                     stop()

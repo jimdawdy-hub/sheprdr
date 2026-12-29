@@ -162,6 +162,27 @@ static void microphone_preserves_order(SheprdrMediaSession *office) {
     assert(sheprdr_media_stop(office, mic, grant));
 }
 
+static void xrdp_keeps_the_partial_packet_across_large_callbacks(SheprdrMediaSession *office) {
+    const SheprdrMediaKind mic = SHEPRDR_MICROPHONE;
+    uint64_t open = sheprdr_media_guest_open_microphone(office, 44100, 2048);
+    uint64_t grant = sheprdr_media_request(office, mic, 7);
+    assert(open && sheprdr_media_permission(office, mic, grant, true));
+    uint64_t capture = sheprdr_media_status(office, mic).capture;
+    // Two 4096-frame callbacks at 48 kHz after conversion to 44.1 kHz.
+    int16_t samples[3763 * 2], packet[2048];
+    for (int i = 0; i < 3763 * 2; ++i) samples[i] = i;
+    assert(sheprdr_media_submit(office, mic, capture, samples, sizeof(samples) / 2, 100));
+    assert(sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 101) == sizeof(packet));
+    assert(sheprdr_media_submit(office, mic, capture, samples + 3763, sizeof(samples) / 2, 185));
+    for (int n = 1; n <= 2; ++n) {
+        assert(sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 186) == sizeof(packet));
+        for (int i = 0; i < 2048; ++i) assert(packet[i] == n * 2048 + i);
+    }
+    assert(!sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 186));
+    assert(sheprdr_media_stop(office, mic, grant));
+    assert(sheprdr_media_guest_close(office, mic, open));
+}
+
 static void microphone_packetizes_and_expires(SheprdrMediaSession *office) {
     const SheprdrMediaKind mic = SHEPRDR_MICROPHONE;
     assert(!sheprdr_media_guest_open_microphone(office, 0, 400));
@@ -266,6 +287,7 @@ int main(void) {
     stop_invalidates_samples(media, office, home);
     microphone_preserves_order(office);
     microphone_packetizes_and_expires(office);
+    xrdp_keeps_the_partial_packet_across_large_callbacks(office);
     sheprdr_media_session_destroy(home);
     replacement_retires_callbacks(media, office);
     sheprdr_media_session_destroy(office);

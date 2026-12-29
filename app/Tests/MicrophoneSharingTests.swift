@@ -273,6 +273,37 @@ struct MicrophoneSharingTests {
         #expect(sharing.routeForConnection("other", generation: 3) == nil)
     }
 
+    @Test(arguments: [441, 2048])
+    func delayedWorkerExpiresOnlyTheOldFragmentOfALargeCallback(frames: Int) throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let route = try #require(sharing.connect("desktop", generation: 1))
+        route.submit = { [weak route] capture, samples, time in
+            guard let route else { return }
+            _ = sheprdr_media_submit(route.raw, SHEPRDR_MICROPHONE, capture, samples.baseAddress,
+                                     samples.count * 2, time)
+        }
+        try #require(sheprdr_media_guest_open_microphone(route.raw, 44100, UInt32(frames)) != 0)
+        sharing.share(route, label: "Desktop", device: input.usb) { _ in true }
+        defer { sharing.stop() }
+        input.requests[0](true)
+        let deliver = try #require(input.starts.first?.2)
+        let capture = sheprdr_media_status(route.raw, mic).capture
+        var packet = [Int16](repeating: 0, count: frames)
+        // 4096 hardware frames arrive every 85 ms. The worker runs 15 ms later.
+        for i in 0..<4 {
+            let time = UInt64(100 + 85 * i)
+            let chunk = [Int16](repeating: Int16(i + 1), count: 3763)
+            chunk.withUnsafeBufferPointer { deliver($0, time) }
+            var received = 0
+            while sheprdr_media_take(route.raw, mic, capture, &packet, frames * 2, time + 15) != 0 {
+                #expect(packet.allSatisfy { $0 == Int16(i + 1) })
+                received += 1
+            }
+            #expect(received == chunk.count / frames)
+        }
+    }
+
     @Test func largeMacCallbacksWakeTheWindowsReceiverOncePerBurst() throws {
         final class Bursts: @unchecked Sendable {
             var sizes: [Int] = []
@@ -295,8 +326,8 @@ struct MicrophoneSharingTests {
         for time: UInt64 in [100, 185, 270] {
             chunk.withUnsafeBufferPointer { deliver($0, time) }
         }
-        #expect(bursts.sizes == [8 * 441, 9 * 441, 8 * 441])
-        #expect(bursts.times == [100, 100, 185])
+        #expect(bursts.sizes == [3763, 3763, 3763])
+        #expect(bursts.times == [100, 185, 270])
     }
 
     @Test func largeMacCallbacksKeepTheUnfinishedXrdpPacket() throws {
