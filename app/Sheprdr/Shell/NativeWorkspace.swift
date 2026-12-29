@@ -17,6 +17,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let microphone: MicrophoneSharing
     private lazy var microphoneBanner = makeMicrophoneBanner()
     private var microphoneHeight: NSLayoutConstraint!
+    private let microphoneNotice = NSStackView()
+    private var microphoneNoticeHeight: NSLayoutConstraint!
     private var config: WorkspaceConfig
     private let grid = NativeGuestGrid()
     private lazy var offlineBar = NSButton(title: "Offline", target: self, action: #selector(toggleOffline))
@@ -148,7 +150,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         banner.font = .boldSystemFont(ofSize: 13)
         bannerHeight = banner.heightAnchor.constraint(equalToConstant: 0)
         microphoneHeight = microphoneBanner.heightAnchor.constraint(equalToConstant: 0)
-        for view in [sidebar, divider, grid, empty, offlineBar, banner, microphoneBanner] as [NSView] {
+        microphoneNotice.isHidden = true
+        microphoneNotice.alignment = .centerY
+        microphoneNoticeHeight = microphoneNotice.heightAnchor.constraint(equalToConstant: 0)
+        for view in [sidebar, divider, grid, empty, offlineBar, banner, microphoneNotice, microphoneBanner] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -157,9 +162,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             banner.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             banner.topAnchor.constraint(equalTo: content.topAnchor),
             bannerHeight,
+            microphoneNotice.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+            microphoneNotice.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            microphoneNotice.topAnchor.constraint(equalTo: banner.bottomAnchor),
+            microphoneNoticeHeight,
             microphoneBanner.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             microphoneBanner.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            microphoneBanner.topAnchor.constraint(equalTo: banner.bottomAnchor),
+            microphoneBanner.topAnchor.constraint(equalTo: microphoneNotice.bottomAnchor),
             microphoneHeight,
             sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: microphoneBanner.bottomAnchor),
@@ -1789,6 +1798,7 @@ extension NativeWorkspace {
     }
 
     private func updateMicrophone() {
+        if microphone.owner != nil || microphone.testing { dismissMicrophoneNotice() }
         let height: CGFloat = microphone.owner == nil ? 0 : 32
         let title = microphone.destination.map { "Stop All  ·  Microphone \(microphone.state.title)  ·  \($0)" } ?? ""
         func update(_ button: NSButton) {
@@ -1877,30 +1887,59 @@ extension NativeWorkspace {
     }
 
     private func microphoneProblem(_ problem: MicrophoneProblem) {
-        guard !terminating, let window else { return }
-        let alert = NSAlert()
-        alert.messageText = "Microphone unavailable"
+        guard !terminating, window != nil else { return }
+        let title = problem == .outputChanged ? "The Mac audio output changed" : "Microphone unavailable"
+        let detail: String
         switch problem {
         case .permission:
-            alert.informativeText = "Allow Sheprdr to use the microphone in Privacy & Security, then try again."
-            alert.addButton(withTitle: "Open System Settings")
-            alert.addButton(withTitle: "Cancel")
+            detail = "Allow Sheprdr to use the microphone in Privacy & Security, then try again."
         case .device:
-            alert.informativeText = "Reconnect the input or choose Select Microphone in the desktop menu. Check the default in Settings → Audio & Video."
+            detail = "Reconnect the input or choose More → Select Microphone on the desktop."
         case .outputChanged:
-            alert.messageText = "The Mac audio output changed"
-            alert.informativeText = "Sheprdr stopped the microphone so echo cancellation can use the new output. Share or test the microphone again when you’re ready."
+            detail = "Sheprdr stopped the microphone. Share or test again to use echo cancellation with the new output."
         case .capture:
-            alert.informativeText = "Check your Mac input and output devices. Try Test Microphone in Settings → Audio & Video."
+            detail = "Check your Mac input and output devices. Try Test Microphone in Settings → Audio & Video."
         case .channel:
-            alert.informativeText = "Check recording redirection on the remote computer, then reconnect this desktop."
+            detail = "Check recording redirection on the remote computer, then reconnect this desktop."
         }
-        // The capture monitor and permission replies run on the main actor.
-        // A nested modal loop there stalls unrelated paste and reconnect tasks.
-        let owner = settings.window.isVisible ? settings.window : window
-        alert.beginSheetModal(for: owner) { response in
-            guard problem == .permission, response == .alertFirstButtonReturn,
-                  let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") else { return }
+        dismissMicrophoneNotice()
+        // A nested modal loop stalls paste and reconnect tasks. A sheet is
+        // fine in Settings, but would also block keyboard input to a guest.
+        if settings.window.isVisible && router.target == nil {
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = detail
+            if problem == .permission {
+                alert.addButton(withTitle: "Open System Settings")
+                alert.addButton(withTitle: "Cancel")
+            }
+            alert.beginSheetModal(for: settings.window) { [weak self] response in
+                if problem == .permission && response == .alertFirstButtonReturn { self?.openMicrophoneSettings() }
+            }
+            return
+        }
+        let message = NSTextField(wrappingLabelWithString: "\(title). \(detail)")
+        message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        microphoneNotice.addArrangedSubview(message)
+        if problem == .permission {
+            microphoneNotice.addArrangedSubview(NSButton(title: "Open System Settings", target: self,
+                                                         action: #selector(openMicrophoneSettings)))
+        }
+        microphoneNotice.addArrangedSubview(NSButton(title: "Dismiss", target: self,
+                                                     action: #selector(dismissMicrophoneNotice)))
+        microphoneNoticeHeight.constant = 56
+        microphoneNotice.isHidden = false
+    }
+
+    @objc private func dismissMicrophoneNotice() {
+        guard !microphoneNotice.isHidden else { return }
+        microphoneNotice.isHidden = true
+        for view in microphoneNotice.arrangedSubviews { view.removeFromSuperview() }
+        microphoneNoticeHeight.constant = 0
+    }
+
+    @objc private func openMicrophoneSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
             NSWorkspace.shared.open(url)
         }
     }
