@@ -31,10 +31,9 @@ if(BUILD_TESTING)
     # test only, without linking its platform capture or movie backends.
     set(rdpecam "${CMAKE_CURRENT_SOURCE_DIR}/../../vendor/src/freerdp/channels/rdpecam")
     add_executable(sheprdr_rdp_camera_test tests/camera_test.c rdp_camera.c
-        "${rdpecam}/client/camera_device_enum_main.c"
         "${rdpecam}/client/encoding.c")
     target_include_directories(sheprdr_rdp_camera_test PRIVATE "${rdpecam}/client" "${rdpecam}/common")
-    target_link_libraries(sheprdr_rdp_camera_test PRIVATE sheprdr_media freerdp freerdp-client winpr)
+    target_link_libraries(sheprdr_rdp_camera_test PRIVATE sheprdr_media freerdp freerdp-client winpr Threads::Threads)
     add_test(NAME sheprdr_rdp_camera_test COMMAND sheprdr_rdp_camera_test)
     set_tests_properties(sheprdr_rdp_camera_test PROPERTIES TIMEOUT 10)
 
