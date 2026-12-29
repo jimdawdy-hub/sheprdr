@@ -358,22 +358,28 @@ struct MicrophoneSharingTests {
         #expect(sharing.routeForConnection("other", generation: 3) == nil)
     }
 
-    @Test(arguments: [441, 2048])
-    func delayedWorkerExpiresOnlyTheOldFragmentOfALargeCallback(frames: Int) throws {
+    private func openCapture(rate: UInt32 = 44100, frames: UInt32) throws
+        -> (MicrophoneSharing, MicrophoneRoute, UInt64, MicrophoneSink) {
         let input = TestMicrophone()
         let sharing = MicrophoneSharing(input: input)
         let route = try #require(sharing.connect("desktop", generation: 1))
         route.submit = { [weak route] capture, samples, time in
             guard let route else { return }
-            _ = sheprdr_media_submit(route.raw, SHEPRDR_MICROPHONE, capture, samples.baseAddress,
-                                     samples.count * 2, time)
+            #expect(samples.count <= Int(rate / 10))
+            #expect(sheprdr_media_submit(route.raw, SHEPRDR_MICROPHONE, capture, samples.baseAddress,
+                                          samples.count * 2, time))
         }
-        try #require(sheprdr_media_guest_open_microphone(route.raw, 44100, UInt32(frames)) != 0)
+        try #require(sheprdr_media_guest_open_microphone(route.raw, rate, frames) != 0)
         sharing.share(route, label: "Desktop", device: input.usb) { _ in true }
-        defer { sharing.stop() }
         input.requests[0](true)
         let deliver = try #require(input.starts.first?.2)
-        let capture = sheprdr_media_status(route.raw, mic).capture
+        return (sharing, route, sheprdr_media_status(route.raw, mic).capture, deliver)
+    }
+
+    @Test(arguments: [441, 2048])
+    func delayedWorkerExpiresOnlyTheOldFragmentOfALargeCallback(frames: Int) throws {
+        let (sharing, route, capture, deliver) = try openCapture(frames: UInt32(frames))
+        defer { sharing.stop() }
         var packet = [Int16](repeating: 0, count: frames)
         // 4096 hardware frames arrive every 85 ms. The worker runs 15 ms later.
         for i in 0..<4 {
@@ -390,21 +396,8 @@ struct MicrophoneSharingTests {
     }
 
     @Test func stalePartialPacketCannotDisplaceTheNewest100Milliseconds() throws {
-        let input = TestMicrophone()
-        let sharing = MicrophoneSharing(input: input)
-        let route = try #require(sharing.connect("linux", generation: 1))
-        route.submit = { [weak route] capture, samples, time in
-            guard let route else { return }
-            #expect(samples.count <= 4410)
-            _ = sheprdr_media_submit(route.raw, SHEPRDR_MICROPHONE, capture, samples.baseAddress,
-                                     samples.count * 2, time)
-        }
-        try #require(sheprdr_media_guest_open_microphone(route.raw, 44100, 2048) != 0)
-        sharing.share(route, label: "Linux", device: input.usb) { _ in true }
+        let (sharing, route, capture, deliver) = try openCapture(frames: 2048)
         defer { sharing.stop() }
-        input.requests[0](true)
-        let deliver = try #require(input.starts.first?.2)
-        let capture = sheprdr_media_status(route.raw, mic).capture
         [Int16](repeating: -1, count: 2047).withUnsafeBufferPointer { deliver($0, 100) }
         let samples = (0..<5000).map { Int16($0) }
         samples.withUnsafeBufferPointer { deliver($0, 200) }
@@ -415,6 +408,25 @@ struct MicrophoneSharingTests {
             #expect(packet.first == samples[start])
             #expect(packet.last == samples[start + 2047])
         }
+    }
+
+    @Test func maximumGuestPacketKeepsFreshOverlapAndExpiresOnlyStaleSamples() throws {
+        let (sharing, route, capture, deliver) = try openCapture(rate: 48000, frames: 4800)
+        defer { sharing.stop() }
+        var packet = [Int16](repeating: 0, count: 4800)
+        var firstSamples: [Int16] = []
+        for i in 0..<29 {
+            let time = UInt64(i * 512 / 48)
+            let samples = (0..<512).map { Int16(truncatingIfNeeded: i * 512 + $0) }
+            samples.withUnsafeBufferPointer { deliver($0, time) }
+            if sheprdr_media_take(route.raw, mic, capture, &packet, 9600, time) != 0 {
+                firstSamples.append(packet[0])
+            }
+        }
+        // The second packet starts inside the first burst's final callback.
+        // The next 128 samples arrived at 192 ms and are stale at 298 ms.
+        #expect(firstSamples == [0, 4800, 9728])
+        #expect(sheprdr_media_status(route.raw, mic).discarded_samples == 128)
     }
 
     @Test func largeMacCallbacksWakeTheWindowsReceiverOncePerBurst() throws {
@@ -444,20 +456,8 @@ struct MicrophoneSharingTests {
     }
 
     @Test func largeMacCallbacksKeepTheUnfinishedXrdpPacket() throws {
-        let input = TestMicrophone()
-        let sharing = MicrophoneSharing(input: input)
-        let route = try #require(sharing.connect("xrdp", generation: 1))
-        route.submit = { [weak route] capture, samples, time in
-            guard let route else { return }
-            _ = sheprdr_media_submit(route.raw, SHEPRDR_MICROPHONE, capture, samples.baseAddress,
-                                     samples.count * 2, time)
-        }
-        #expect(sheprdr_media_guest_open_microphone(route.raw, 44100, 2048) != 0)
-        sharing.share(route, label: "Linux", device: input.builtIn) { _ in true }
-        input.requests[0](true)
+        let (sharing, route, capture, deliver) = try openCapture(frames: 2048)
         defer { sharing.stop() }
-        let deliver = try #require(input.starts.first?.2)
-        let capture = sheprdr_media_status(route.raw, mic).capture
         var sent: [Int16] = [], received: [Int16] = []
         var packet = [Int16](repeating: 0, count: 2048)
         // A 4096-frame callback at 48 kHz becomes about 3763 samples at 44.1 kHz.
