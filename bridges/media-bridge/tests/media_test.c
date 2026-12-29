@@ -337,8 +337,14 @@ static void compressed_camera(SheprdrMedia *media, SheprdrMediaSession *home) {
     assert(wakes && !sheprdr_media_take(office, SHEPRDR_CAMERA, fresh, &received, 1, 262));
     sheprdr_media_camera_wake(office, NULL, NULL);
     wakes = 0;
+    uint64_t old = grant;
     grant = sheprdr_media_request_camera(office, 7, hd);
     assert(sheprdr_media_permission(office, SHEPRDR_CAMERA, grant, true));
+    sheprdr_media_camera_announced(office, old, true);
+    assert(!sheprdr_media_status(office, SHEPRDR_CAMERA).announced);
+    sheprdr_media_camera_announced(office, grant, true);
+    sheprdr_media_camera_announced(office, old, false);
+    assert(sheprdr_media_status(office, SHEPRDR_CAMERA).announced);
     sheprdr_media_camera_failed(office);
     assert(!wakes && !sheprdr_media_request_camera(office, 7, hd));
     assert(sheprdr_media_status(office, SHEPRDR_CAMERA).unavailable);

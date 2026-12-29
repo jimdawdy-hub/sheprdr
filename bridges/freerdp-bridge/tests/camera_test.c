@@ -337,8 +337,17 @@ int main(void) {
     assert(!strncmp(selected.name, "SheprdrCamera", strlen("SheprdrCamera")));
     assert(!strcmp((const char *)selected.control.data + 2 + 2 * sizeof(label), selected.name));
     assert(sheprdr_media_status(office, camera).state == SHEPRDR_MEDIA_READY);
+    // The pinned client won't let two control channels coexist.
+    IWTSListenerCallback *listener = selected.listener.incoming;
+    PeerChannel duplicate = {0};
+    BOOL accept = TRUE;
+    assert(listener->OnNewChannelConnection(listener, &duplicate.channel, NULL, &accept,
+                                            &duplicate.callback) == ERROR_DEVICE_ALREADY_ATTACHED);
+    assert(!duplicate.callback && sheprdr_media_status(office, camera).announced);
     peer_close(&selected.control);
+    assert(!sheprdr_media_status(office, camera).announced);
     open_control(&selected);
+    assert(sheprdr_media_status(office, camera).announced);
     assert(selected.control.writes == 2 && selected.control.data[1] == CAM_MSG_ID_DeviceAddedNotification);
     peer_open(&selected.device, &selected.stream);
     start(&selected);

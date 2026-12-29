@@ -159,6 +159,20 @@ struct CameraSharingTests {
         #expect(!input.running && camera.owner == nil)
     }
 
+    @Test func revokedPreviewPermissionStopsCaptureAndCannotRestartIt() {
+        var problems: [CameraProblem] = []
+        camera.onProblem = { problems.append($0) }
+        camera.startPreview(input.usb)
+        input.requests[0](true)
+        #expect(input.running)
+        input.authorized = false
+        camera.refresh()
+        #expect(!camera.previewing && !input.running && problems == [.permission])
+        input.authorized = true
+        camera.refresh()
+        #expect(!input.running && input.starts.count == 1)
+    }
+
     @Test func previewStaysLocalAndNeverTakesAnActiveShare() throws {
         camera.startPreview(input.usb)
         camera.stopPreview()
