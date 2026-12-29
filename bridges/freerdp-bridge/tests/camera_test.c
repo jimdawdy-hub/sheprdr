@@ -289,7 +289,7 @@ static void send_requested_keyframe(Guest *guest, PeerChannel *pictures, Sheprdr
     assert(pictures->data[1] == CAM_MSG_ID_SampleResponse && !memcmp(pictures->data + 3, key, sizeof(key)));
 }
 
-static void windows_channels(SheprdrMediaSession *session) {
+static void windows_channels(SheprdrMediaSession *session, bool open_before_start) {
     Guest guest = {0};
     PeerChannel discovery = {0}, properties = {0}, pictures = {0};
     uint64_t grant = sheprdr_media_request_camera(session, 1, (SheprdrCameraFormat){1280, 720, 30});
@@ -307,12 +307,18 @@ static void windows_channels(SheprdrMediaSession *session) {
     request(&guest.stream, CAM_MSG_ID_ActivateDeviceRequest, CAM_MSG_ID_SuccessResponse);
     request(&guest.stream, CAM_MSG_ID_StreamListRequest, CAM_MSG_ID_StreamListResponse);
     request(&guest.stream, CAM_MSG_ID_PropertyListRequest, CAM_MSG_ID_PropertyListResponse);
+    if (open_before_start) peer_open(&guest.device, &pictures);
+    request(&properties, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
+    assert(!sheprdr_media_status(session, SHEPRDR_CAMERA).capture);
     open_format(&guest.stream, hd);
     uint64_t capture = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
     assert(capture);
 
-    // Windows opens a fourth channel after Start, solely for pictures.
-    peer_open(&guest.device, &pictures);
+    // The fourth channel can open either side of Start. Discovery and
+    // property queries on the other channels do not make them recipients.
+    if (!open_before_start) peer_open(&guest.device, &pictures);
+    request(&discovery, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
+    request(&properties, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
     request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
     request(&guest.stream, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
     expect_start_rejected(&discovery);
@@ -346,15 +352,16 @@ static void windows_channels(SheprdrMediaSession *session) {
     request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
     peer_open(&guest.device, &while_stopped);
 
-    // Windows can restart on the same two channels. Only a fresh request
-    // from the original picture channel can receive a new picture.
+    // The previous stream's unused channel stays retired. A new channel
+    // opened during Stop can request pictures once this stream starts.
     open_format(&guest.stream, hd);
     uint64_t retry = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
     assert(retry && retry != resumed);
     assert(rdp_camera_send(guest.owner.video, 2) == CHANNEL_RC_OK);
     assert(!sheprdr_media_status(session, SHEPRDR_CAMERA).video_requested);
     request(&unused, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
-    request(&while_stopped, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
+    request(&while_stopped, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
+    request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
     peer_close(&unused);
     peer_close(&while_stopped);
     request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
@@ -536,7 +543,8 @@ int main(void) {
     SheprdrMediaSession *office = sheprdr_media_connect(media, "office", 1);
     SheprdrMediaSession *other = sheprdr_media_connect(media, "other", 1);
     before_media_type_list(office);
-    windows_channels(office);
+    windows_channels(office, false);
+    windows_channels(office, true);
     h264_passthrough(office);
     replace_inactive_channel(office, released_idle);
     replace_inactive_channel(office, stopped_stream);
