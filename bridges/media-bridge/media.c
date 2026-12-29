@@ -29,6 +29,8 @@ typedef struct {
     size_t size;
     uint64_t recorded_ms;
     uint64_t video_sequence;
+    uint64_t last_video_take_ms;
+    bool wait_for_request;
 } Route;
 
 struct SheprdrMedia {
@@ -122,7 +124,7 @@ bool sheprdr_media_video_ready(SheprdrMediaSession *session, uint64_t capture) {
     if (pthread_mutex_trylock(&media->locks[SHEPRDR_CAMERA]) != 0) return false;
     const Route *route = &media->routes[SHEPRDR_CAMERA];
     bool ready = route->owner == session && route->status.capture == capture &&
-                 route->status.video.width && !route->size;
+                 route->status.video.width && !route->size && !route->wait_for_request;
     pthread_mutex_unlock(&media->locks[SHEPRDR_CAMERA]);
     return ready;
 }
@@ -242,6 +244,8 @@ static void update_capture(Route *route, SheprdrMediaKind kind) {
     route->size = 0;
     route->recorded_ms = 0;
     route->video_sequence = 0;
+    route->last_video_take_ms = 0;
+    route->wait_for_request = false;
     route->status.state = owner->open[kind] ? SHEPRDR_MEDIA_CAPTURING : SHEPRDR_MEDIA_READY;
     route->status.capture = owner->open[kind] ? ++owner->media->serial : 0;
     if (kind == SHEPRDR_MICROPHONE) {
@@ -461,7 +465,10 @@ size_t sheprdr_media_take(SheprdrMediaSession *session, SheprdrMediaKind kind, u
         return 0;
     }
     // The camera worker takes a picture only to answer a guest sample request.
-    if (kind == SHEPRDR_CAMERA) route->status.video_requested = true;
+    if (kind == SHEPRDR_CAMERA) {
+        route->status.video_requested = true;
+        route->wait_for_request = false;
+    }
     if (kind == SHEPRDR_MICROPHONE) {
         size = take_audio(route, data, capacity, now_ms);
     } else if (route->size && now_ms >= route->recorded_ms) {
@@ -469,6 +476,11 @@ size_t sheprdr_media_take(SheprdrMediaSession *session, SheprdrMediaKind kind, u
             route->size = 0;
             route->video_sequence = 0;
         } else if (route->size <= capacity) {
+            // A picture can wait one request interval in the encoder and
+            // another in the queue. On slow links, wait for actual demand.
+            route->wait_for_request = route->last_video_take_ms &&
+                now_ms >= route->last_video_take_ms + max_age_ms[kind] / 2;
+            route->last_video_take_ms = now_ms;
             size = route->size;
             memcpy(data, route->packet, size);
             route->size = 0;

@@ -279,10 +279,12 @@ struct CameraSharingTests {
         #expect(!cadence.forceKeyframe && cadence.sequence == 2)
         let busy = cadence.begin(at: 133, ready: true)
         #expect(!busy)
-        cadence.finish(delivered: true)
+        #expect(cadence.pending == [1, 2])
+        cadence.finish(1, delivered: true)
+        #expect(cadence.pending == [2])
         let pending = cadence.begin(at: 133, ready: false)
         #expect(!pending)
-        cadence.finish(delivered: false)
+        cadence.finish(2, delivered: false)
         let recovery = cadence.begin(at: 200, ready: true)
         #expect(recovery)
         #expect(cadence.forceKeyframe && cadence.sequence == 3)
@@ -312,7 +314,7 @@ struct CameraSharingTests {
             // The Intel encoder delivers the previous picture only after seeing this input.
             if let previous {
                 let sent = feed.submit(previous.picture, sequence: previous.sequence, recorded: previous.recorded)
-                cadence.finish(delivered: sent)
+                cadence.finish(previous.sequence, delivered: sent)
             }
         }
         #expect(delivered >= min(180, 6000 / roundTrip) * 8 / 10)
@@ -337,7 +339,8 @@ struct CameraSharingTests {
             }
             if time * 30 % 1000 >= 30 || !cadence.begin(at: UInt64(time), ready: feed.wantsFrame) { continue }
             if cadence.forceKeyframe { keyframes += 1 }
-            cadence.finish(delivered: feed.submit(cadence.forceKeyframe ? key : delta, sequence: cadence.sequence, recorded: UInt64(time)))
+            let sent = feed.submit(cadence.forceKeyframe ? key : delta, sequence: cadence.sequence, recorded: UInt64(time))
+            cadence.finish(cadence.sequence, delivered: sent)
         }
         #expect(keyframes == 1)
         #expect(delivered >= min(90, 3000 / roundTrip) - 1)

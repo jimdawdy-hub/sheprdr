@@ -264,11 +264,17 @@ Windows Camera and Chrome on a real host before relying on them.
 Use `sheprdr_media_request_camera` to fix the H.264 dimensions and frame rate
 for one grant. Start the encoder only when the guest opens that grant.
 Submit pictures in decoding order with the capture ID saved at startup.
-Use `sheprdr_rdp_clock_ms` to timestamp each frame before encoding.
-The controller holds one picture until the guest requests it. Check
-`sheprdr_media_video_ready` before encoding to skip raw frames while a previous
-picture is queued. After a drop
-or an expired reference, the next picture must be independently decodable.
+Use `sheprdr_rdp_clock_ms` to timestamp each frame before encoding. Keep
+the sequence number with that frame until its callback runs. VideoToolbox
+on Intel can hold one picture until the next input arrives. The Mac allows
+two pictures in the encoder and asks it to finish any still pending at 200 ms.
+Forcing it to finish after every picture made each one a full keyframe.
+
+The controller holds one encoded picture and discards it at 250 ms. Check
+`sheprdr_media_video_ready` before encoding. If the guest takes 125 ms or
+more between pictures, wait for its next request so the encoder and queue
+don't each add another interval of delay. After a drop or an expired reference,
+the next picture must be independently decodable.
 Force a keyframe with parameter sets if `sheprdr_media_submit_video` returns
 false and the capture ID is still current.
 

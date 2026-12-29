@@ -23,29 +23,32 @@ enum CameraQuality: String, CaseIterable {
 
 enum CameraProblem: Error { case permission, device, capture, channel, encoder, format }
 
-// Keep one encode in flight. Skipping raw input preserves the reference
-// chain, while losing an encoded frame requires a fresh keyframe.
+// Some hardware encoders hold a picture until the next input arrives.
+// Only the two pictures being encoded may be outstanding.
 struct CameraCadence {
     private let fps: UInt64
     private var next: UInt64 = 0
-    private var busy = false
-    private(set) var forceKeyframe = true
+    private var forceNext = true
+    private(set) var pending = Set<UInt64>()
+    private(set) var forceKeyframe = false
     private(set) var sequence: UInt64 = 0
 
     init(quality: CameraQuality) { fps = UInt64(quality.format.fps) }
 
     mutating func begin(at time: UInt64, ready: Bool) -> Bool {
         let now = time * fps
-        guard ready, !busy, now + 2 * fps >= next else { return false }
+        guard ready, pending.count < 2, now + 2 * fps >= next else { return false }
         next = max(next + 1000, now + 1000 - 2 * fps)
         sequence += 1
-        busy = true
+        pending.insert(sequence)
+        forceKeyframe = forceNext
+        forceNext = false
         return true
     }
 
-    mutating func finish(delivered: Bool) {
-        busy = false
-        forceKeyframe = !delivered
+    mutating func finish(_ sequence: UInt64, delivered: Bool) {
+        pending.remove(sequence)
+        if !delivered { forceNext = true }
     }
 }
 

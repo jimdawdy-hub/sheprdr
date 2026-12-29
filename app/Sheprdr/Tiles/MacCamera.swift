@@ -168,6 +168,7 @@ private final class CameraCapture: NSObject, AVCaptureVideoDataOutputSampleBuffe
         guard !stopped, let feed, let encoder, let image = CMSampleBufferGetImageBuffer(sample) else { return }
         let recorded = sheprdr_rdp_clock_ms()
         guard cadence.begin(at: recorded, ready: feed.wantsFrame) else { return }
+        let sequence = cadence.sequence
         let properties = cadence.forceKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
         let timestamp = CMSampleBufferGetPresentationTimeStamp(sample)
         let result = VTCompressionSessionEncodeFrame(encoder, imageBuffer: image,
@@ -176,15 +177,21 @@ private final class CameraCapture: NSObject, AVCaptureVideoDataOutputSampleBuffe
             self?.queue.async { [weak self] in
                 guard let self, !self.stopped else { return }
                 guard status == noErr else { return self.fail(.encoder) }
-                if flags.contains(.frameDropped) { return self.cadence.finish(delivered: false) }
+                if flags.contains(.frameDropped) { return self.cadence.finish(sequence, delivered: false) }
                 guard let compressed, let picture = CameraPicture(sample: compressed) else { return self.fail(.encoder) }
-                let sent = feed.submit(picture, sequence: self.cadence.sequence, recorded: recorded)
-                self.cadence.finish(delivered: sent)
+                let sent = feed.submit(picture, sequence: sequence, recorded: recorded)
+                self.cadence.finish(sequence, delivered: sent)
             }
         }
-        // With one picture in flight, a buffered encoder cannot wait for the next input.
-        guard result == noErr, VTCompressionSessionCompleteFrames(encoder, untilPresentationTimeStamp: timestamp) == noErr
-        else { return fail(.encoder) }
+        guard result == noErr else { return fail(.encoder) }
+        // Draining every frame forces all keyframes on Intel. Drain only stalled
+        // output, before the bridge discards pictures at 250 ms.
+        queue.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
+            guard let self, !self.stopped, self.cadence.pending.contains(sequence), let encoder = self.encoder else { return }
+            if VTCompressionSessionCompleteFrames(encoder, untilPresentationTimeStamp: timestamp) != noErr {
+                self.fail(.encoder)
+            }
+        }
     }
 }
 

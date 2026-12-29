@@ -83,7 +83,7 @@ bool sheprdr_media_guest_close(SheprdrMediaSession *session, SheprdrMediaKind ki
 // Early reads and short buffers leave data queued. Stop discards pending data.
 bool sheprdr_media_submit(SheprdrMediaSession *session, SheprdrMediaKind kind, uint64_t capture,
                           const void *data, size_t size, uint64_t recorded_ms);
-// Skip input before encoding if the previous picture still awaits delivery.
+// Skip input while a picture awaits delivery or a slow guest has no outstanding request.
 bool sheprdr_media_video_ready(SheprdrMediaSession *session, uint64_t capture);
 // Submit one H.264 Annex B picture in decoding order. Increment sequence for every
 // encoded picture, including drops, starting at 1. A keyframe includes SPS, PPS
