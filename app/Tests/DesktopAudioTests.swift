@@ -1,8 +1,21 @@
 #if canImport(CSheprdrRDP)
+import AudioToolbox
 import AVFAudio
 import Foundation
 import Testing
 @testable import SheprdrCompanion
+
+@Test func voiceProcessingUsesMinimumDuckingBeforeStartingTheMicrophone() throws {
+    let unit = try MacMicrophone.makeVoiceUnit()
+    defer { AudioComponentInstanceDispose(unit) }
+    var config = AUVoiceIOOtherAudioDuckingConfiguration(mEnableAdvancedDucking: true, mDuckingLevel: .max)
+    var size = UInt32(MemoryLayout.size(ofValue: config))
+    let result = AudioUnitGetProperty(unit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration,
+                                      kAudioUnitScope_Global, 0, &config, &size)
+    try #require(result == noErr)
+    #expect(!config.mEnableAdvancedDucking.boolValue)
+    #expect(config.mDuckingLevel == .min)
+}
 
 @Test @MainActor func missingMacMicrophoneCannotStartOrChooseAnotherDevice() {
     let input = MacMicrophone()
