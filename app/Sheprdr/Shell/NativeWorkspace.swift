@@ -44,6 +44,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return controller
     }()
     private var router: NativeInputRouter
+    private var skippedMicrophoneShortcuts: [MicrophoneCommand] = []
     private var broadcast: [DesktopInputTarget] = []
     private lazy var banner = NSButton(title: "", target: self, action: #selector(clearInput))
     private var bannerHeight: NSLayoutConstraint!
@@ -106,7 +107,6 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.config = config
         self.router = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: config.window.numberShortcuts)
         super.init()
-        try? router.setMicrophoneShortcuts(microphone.shortcuts)
         microphone.onChange = { [weak self] in self?.updateMicrophone() }
         microphone.onProblem = { [weak self] problem in self?.microphoneProblem(problem) }
     }
@@ -230,6 +230,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        restoreMicrophoneShortcuts()
         if WorkspaceFirstUse.shouldOpenSetup(at: store.url, hasGuests: !cards.isEmpty, defaults: defaults) {
             showSettings()
         }
@@ -380,7 +381,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let zoom = NativeKeyboard.shortcut(from: updated.window.zoomHotkey),
            let mac = NativeKeyboard.shortcut(from: updated.window.macHotkey) {
             router = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: updated.window.numberShortcuts)
-            try? router.setMicrophoneShortcuts(microphone.shortcuts)
+            restoreMicrophoneShortcuts()
         }
         mesh.configure(updated.cotal)
         installMenus()
@@ -1751,6 +1752,22 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 
 extension NativeWorkspace {
+    private func restoreMicrophoneShortcuts() {
+        let skipped = router.restoreMicrophoneShortcuts(microphone.shortcuts)
+        guard skipped != skippedMicrophoneShortcuts else { return }
+        skippedMicrophoneShortcuts = skipped
+        guard !skipped.isEmpty, let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Some microphone shortcuts are unavailable"
+        alert.informativeText = "Check these shortcuts in Settings → Keybindings.\n" +
+            skipped.map(\.rawValue).joined(separator: "\n")
+        alert.addButton(withTitle: "Edit Keybindings…")
+        alert.addButton(withTitle: "Later")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.settings.showKeybindings() }
+        }
+    }
+
     private func makeMicrophoneBanner() -> NSButton {
         let button = NSButton(title: "", target: self, action: #selector(stopAllMedia))
         button.isHidden = true
