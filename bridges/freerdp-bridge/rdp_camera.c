@@ -66,16 +66,18 @@ static INT16 formats(ICamHal *hal, const char *id, size_t index,
     return -1;
 }
 
-static UINT retire_stream(CameraDevice *device) {
+static UINT retire_stream(CameraDevice *device, bool keep_pair) {
     RDPCamera *camera = (RDPCamera *)device->ihal;
     CameraDeviceStream *stream = &device->streams[0];
     GENERIC_CHANNEL_CALLBACK *recipient = stream->hSampleReqChannel;
     LONG pending = stream->samplesRequested;
     stream->samplesRequested = 0;
     stream->hSampleReqChannel = NULL;
-    camera->starter = NULL;
+    // Guest Stop can be followed by Start on the same live channels. Keep
+    // only that pairing, never outstanding requests or a captured picture.
+    if (!keep_pair || !recipient) camera->starter = NULL;
     for (CameraChannel *item = camera->channels; item; item = item->next)
-        item->may_sample = false;
+        item->may_sample = keep_pair && item->may_sample && &item->callback == recipient;
     ecam_dev_stop_stream(device, 0);
     while (recipient && pending-- > 0) {
         UINT result = ecam_dev_send_sample_error_response(device, recipient, 0, CAM_ERROR_CODE_NotInitialized);
@@ -124,10 +126,10 @@ static UINT device_request(IWTSVirtualChannelCallback *callback, wStream *data) 
     const BYTE *message = Stream_ConstPointer(data);
     const BYTE id = message[1];
     if (id == CAM_MSG_ID_StartStreamsRequest) {
-        if (camera->starter) {
+        if (camera->starter && (stream->streaming || camera->starter != channel)) {
             if (camera->open || !valid_restart(device, data))
                 return ecam_channel_send_error_response(device->ecam, target, CAM_ERROR_CODE_InvalidRequest);
-            UINT result = retire_stream(device);
+            UINT result = retire_stream(device, false);
             if (result != CHANNEL_RC_OK) return result;
         }
         UINT result = ecam_dev_on_data_received(callback, data);
@@ -139,17 +141,20 @@ static UINT device_request(IWTSVirtualChannelCallback *callback, wStream *data) 
     }
     if (id == CAM_MSG_ID_StopStreamsRequest || id == CAM_MSG_ID_DeactivateDeviceRequest) {
         if (camera->starter == channel) {
-            UINT result = retire_stream(device);
+            UINT result = retire_stream(device, id == CAM_MSG_ID_StopStreamsRequest);
             if (result != CHANNEL_RC_OK) return result;
         } else if (id == CAM_MSG_ID_StopStreamsRequest) {
             return ecam_channel_send_error_response(device->ecam, target, CAM_ERROR_CODE_InvalidRequest);
+        } else {
+            channel->may_sample = false;
         }
         return ecam_channel_send_generic_msg(device->ecam, target, CAM_MSG_ID_SuccessResponse);
     }
     if (id == CAM_MSG_ID_SampleRequest) {
         if (Stream_GetRemainingLength(data) < 3) return ERROR_INVALID_DATA;
         // FreeRDP stores one destination for all outstanding requests.
-        if (!channel->may_sample || (stream->samplesRequested > 0 && stream->hSampleReqChannel != target))
+        if (!stream->streaming || !channel->may_sample ||
+            (stream->samplesRequested > 0 && stream->hSampleReqChannel != target))
             return ecam_dev_send_sample_error_response(device, target, message[2], CAM_ERROR_CODE_NotInitialized);
     }
     return ecam_dev_on_data_received(callback, data);
@@ -167,7 +172,7 @@ static UINT close_device(IWTSVirtualChannelCallback *callback) {
         stream->samplesRequested = 0;
         stream->hSampleReqChannel = NULL;
     }
-    UINT result = camera->starter == channel ? retire_stream(device) : CHANNEL_RC_OK;
+    UINT result = camera->starter == channel ? retire_stream(device, false) : CHANNEL_RC_OK;
     free(channel);
     return result;
 }
@@ -191,7 +196,7 @@ static UINT connect_device(IWTSListenerCallback *listener, IWTSVirtualChannel *c
         .plugin = incoming->plugin, .channel_mgr = incoming->channel_mgr, .channel = channel};
     // Windows opens a picture channel after Start. A single-channel peer
     // requests pictures directly on the starter instead.
-    item->may_sample = camera->starter != NULL;
+    item->may_sample = device->streams[0].streaming;
     item->next = camera->channels;
     camera->channels = item;
     *callback = &item->callback.iface;
@@ -215,7 +220,7 @@ static void forget_device(RDPCamera *camera) {
 
 static UINT remove_device(RDPCamera *camera, bool notify) {
     CameraDevice *device = camera->device;
-    UINT result = device->streams[0].streaming ? retire_stream(device) : CHANNEL_RC_OK;
+    UINT result = device->streams[0].streaming ? retire_stream(device, false) : CHANNEL_RC_OK;
     if (notify && camera->control) {
         // MS-RDPECAM 2.2.2.4 uses the negotiated version and the original channel name.
         BYTE message[CAM_HEADER_SIZE + sizeof(device->deviceId)] = {
@@ -315,7 +320,7 @@ static CAM_ERROR_CODE start(ICamHal *hal, CameraDevice *device, size_t index,
         // now. A first start must return before FreeRDP sets streaming, so
         // retire it on the next transport tick. Neither case opens a source.
         if (device->streams[0].streaming)
-            return retire_stream(device) == CHANNEL_RC_OK ? CAM_ERROR_CODE_None : CAM_ERROR_CODE_UnexpectedError;
+            return retire_stream(device, false) == CHANNEL_RC_OK ? CAM_ERROR_CODE_None : CAM_ERROR_CODE_UnexpectedError;
         return CAM_ERROR_CODE_None;
     }
     camera->receive = receive;
