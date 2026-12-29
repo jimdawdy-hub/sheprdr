@@ -267,25 +267,56 @@ struct CameraSharingTests {
         #expect(input.starts.count == 1)
     }
 
-    @Test func encodingSkipsBusyFramesAndRequestsAKeyframeOnlyAfterLoss() {
+    @Test func encoderCanHoldOnePictureUntilTheNextInputWithoutForcingBoth() {
         var cadence = CameraCadence(quality: .low)
         let first = cadence.begin(at: 0, ready: true)
         #expect(first)
         #expect(cadence.forceKeyframe && cadence.sequence == 1)
-        let busy = cadence.begin(at: 100, ready: true)
-        #expect(!busy)
-        cadence.finish(delivered: true)
-        let pending = cadence.begin(at: 100, ready: false)
-        #expect(!pending)
-        let second = cadence.begin(at: 133, ready: true)
+        let early = cadence.begin(at: 33, ready: true)
+        #expect(!early)
+        let second = cadence.begin(at: 67, ready: true)
         #expect(second)
         #expect(!cadence.forceKeyframe && cadence.sequence == 2)
+        let busy = cadence.begin(at: 133, ready: true)
+        #expect(!busy)
+        cadence.finish(delivered: true)
+        let pending = cadence.begin(at: 133, ready: false)
+        #expect(!pending)
         cadence.finish(delivered: false)
-        let early = cadence.begin(at: 166, ready: true)
-        #expect(!early)
         let recovery = cadence.begin(at: 200, ready: true)
         #expect(recovery)
         #expect(cadence.forceKeyframe && cadence.sequence == 3)
+    }
+
+    @Test(arguments: [20, 60, 100, 150])
+    func bufferedEncoderKeepsSendingWhenGuestRequestsOnePictureAtATime(roundTrip: Int) throws {
+        ask()
+        input.requests[0](true)
+        let feed = try open(office)
+        let key = try #require(CameraPicture(avcc: Data([2, 0x65, 1]), lengthSize: 1,
+            parameterSets: [Data([0x67, 1]), Data([0x68, 2])]))
+        let delta = try #require(CameraPicture(avcc: Data([2, 0x41, 2]), lengthSize: 1, parameterSets: []))
+        var cadence = CameraCadence(quality: .balanced)
+        var held: (picture: CameraPicture, sequence: UInt64, recorded: UInt64)?
+        var delivered = 0, keyframes = 0, request = 0
+        var bytes = [UInt8](repeating: 0, count: 100)
+        for time in 0..<6000 {
+            if time >= request, sheprdr_media_take(office.raw, SHEPRDR_CAMERA, feed.capture, &bytes, 100, UInt64(time)) > 0 {
+                delivered += 1
+                request = time + roundTrip
+            }
+            guard time * 30 % 1000 < 30, cadence.begin(at: UInt64(time), ready: feed.wantsFrame) else { continue }
+            let previous = held
+            if cadence.forceKeyframe { keyframes += 1 }
+            held = (cadence.forceKeyframe ? key : delta, cadence.sequence, UInt64(time))
+            // The Intel encoder delivers the previous picture only after seeing this input.
+            if let previous {
+                let sent = feed.submit(previous.picture, sequence: previous.sequence, recorded: previous.recorded)
+                cadence.finish(delivered: sent)
+            }
+        }
+        #expect(delivered >= min(180, 6000 / roundTrip) * 8 / 10)
+        #expect(keyframes <= 3)
     }
 
     @Test(arguments: [20, 40, 60, 100])
