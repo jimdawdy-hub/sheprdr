@@ -284,7 +284,7 @@ struct NativeWorkspaceShellTests {
         }
     }
 
-    @Test(arguments: [MicrophoneProblem.permission, .device, .capture, .channel])
+    @Test(arguments: [MicrophoneProblem.permission, .device, .outputChanged, .capture, .channel])
     func microphoneWarningsLetMainActorWorkContinue(problem: MicrophoneProblem) async throws {
         try await withWorkspace(prepare: { shell in
             shell.presentAlert = { _ in

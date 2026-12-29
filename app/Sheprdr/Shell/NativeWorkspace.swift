@@ -1851,6 +1851,7 @@ extension NativeWorkspace {
     }
 
     private func microphoneProblem(_ problem: MicrophoneProblem) {
+        guard !terminating, let window else { return }
         let alert = NSAlert()
         alert.messageText = "Microphone unavailable"
         switch problem {
@@ -1858,11 +1859,6 @@ extension NativeWorkspace {
             alert.informativeText = "Allow Sheprdr to use the microphone in Privacy & Security, then try again."
             alert.addButton(withTitle: "Open System Settings")
             alert.addButton(withTitle: "Cancel")
-            if presentAlert(alert) == .alertFirstButtonReturn,
-               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                NSWorkspace.shared.open(url)
-            }
-            return
         case .device:
             alert.informativeText = "Reconnect the input or choose Select Microphone in the desktop menu. Check the default in Settings → Audio & Video."
         case .outputChanged:
@@ -1873,7 +1869,14 @@ extension NativeWorkspace {
         case .channel:
             alert.informativeText = "Check recording redirection on the remote computer, then reconnect this desktop."
         }
-        _ = presentAlert(alert)
+        // The capture monitor and permission replies run on the main actor.
+        // A nested modal loop there stalls unrelated paste and reconnect tasks.
+        let owner = settings.window.isVisible ? settings.window : window
+        alert.beginSheetModal(for: owner) { response in
+            guard problem == .permission, response == .alertFirstButtonReturn,
+                  let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") else { return }
+            NSWorkspace.shared.open(url)
+        }
     }
 }
 
