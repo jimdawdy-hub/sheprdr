@@ -2,6 +2,14 @@
 import AppKit
 import Security
 
+protocol ScreenLockNotifications: AnyObject {
+    func addObserver(_ observer: Any, selector: Selector, name: Notification.Name?, object: String?,
+                     suspensionBehavior: DistributedNotificationCenter.SuspensionBehavior)
+    func removeObserver(_ observer: Any)
+}
+
+extension DistributedNotificationCenter: ScreenLockNotifications {}
+
 @MainActor
 final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store: WorkspaceSettingsStore
@@ -78,7 +86,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var keyboardMonitor: Any?
     private var workspaceObservers: [NSObjectProtocol] = []
     var workspaceEvents = NSWorkspace.shared.notificationCenter
-    var screenEvents: NotificationCenter = DistributedNotificationCenter.default()
+    var screenEvents: any ScreenLockNotifications = DistributedNotificationCenter.default()
     var network = WorkspaceNetwork()
     var recoveryProbe: (String, UInt16) async -> Bool = { host, port in
         await ConnectionProbe.tcp(host: host, port: port) == .open
@@ -968,10 +976,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return handled ? nil : event
         }
-        // A screen lock need not change the active login session. Unlock never
-        // restores a grant, even if the permission prompt outlives the lock.
+        // Lock can leave the login session active. Request delivery even when
+        // AppKit suspends notifications while another app has focus.
         screenEvents.addObserver(self, selector: #selector(screenLocked(_:)),
-                                 name: .init("com.apple.screenIsLocked"), object: nil)
+                                 name: .init("com.apple.screenIsLocked"), object: nil,
+                                 suspensionBehavior: .deliverImmediately)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, NSWorkspace.sessionDidResignActiveNotification] {
             let observer = workspaceEvents.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {

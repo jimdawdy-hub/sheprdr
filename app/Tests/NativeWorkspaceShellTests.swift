@@ -21,7 +21,7 @@ final class PresentationTestWindow: NSWindow {
 }
 
 // Keep simulated lock events inside the test process.
-private final class TestScreenEvents: NotificationCenter, @unchecked Sendable {
+private final class TestScreenEvents: NotificationCenter, ScreenLockNotifications, @unchecked Sendable {
     private(set) var delivery: DistributedNotificationCenter.SuspensionBehavior?
 
     func addObserver(_ observer: Any, selector: Selector, name: Notification.Name?,
