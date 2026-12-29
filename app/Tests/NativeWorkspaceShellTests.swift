@@ -305,6 +305,17 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func aConflictingSavedMicShortcutOffersKeybindingsWithoutErasingIt() async throws {
+        let saved: [MicrophoneCommand: String] = [.share: "ctrl+opt+shift+z", .stop: "ctrl+cmd+m"]
+        try await withWorkspace(prepare: { $0.microphone.shortcuts = saved }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let sheet = try #require(window.attachedSheet)
+            defer { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            #expect(!buttons("Edit Keybindings…", in: sheet).isEmpty)
+            #expect(shell.microphone.shortcuts == saved)
+        }
+    }
+
     @Test func editMenuPastesOnlyWhenTheWorkspaceHasAGuestTarget() async throws {
         try await withWorkspace { window in
             let content = try #require(window.contentView as? WorkspaceContentView)
