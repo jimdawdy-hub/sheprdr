@@ -59,6 +59,19 @@ private func makeRouter() -> NativeInputRouter {
     #expect(router.microphoneShortcuts.isEmpty)
 }
 
+@Test func restoringMicrophoneShortcutsKeepsStopAndReportsOnlyConflicts() {
+    var router = makeRouter()
+    let skipped = router.restoreMicrophoneShortcuts([
+        .share: "ctrl+opt+shift+z", .select: "nonsense",
+        .stop: "ctrl+cmd+m", .stopAll: "ctrl+cmd+shift+m"
+    ])
+    #expect(Set(skipped) == [.share, .select])
+    #expect(Set(router.microphoneShortcuts.keys) == [.stop, .stopAll])
+    let duplicate = router.restoreMicrophoneShortcuts([.share: "ctrl+cmd+m", .stop: "cmd+ctrl+m"])
+    #expect(duplicate == [.share])
+    #expect(Set(router.microphoneShortcuts.keys) == [.stop])
+}
+
 @Test func paletteChordNeverLeaksKeysOrModifiersToACapturedGuest() {
     let keyK: UInt16 = 0x28
     for target in [desktop, moonlight, nil] {

@@ -117,23 +117,39 @@ struct NativeInputRouter {
     }
 
     mutating func setMicrophoneShortcuts(_ values: [MicrophoneCommand: String]) throws {
+        var updated = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: numberShortcuts)
+        for command in MicrophoneCommand.allCases {
+            try updated.bindMicrophone(command, to: values[command])
+        }
+        microphoneShortcuts = updated.microphoneShortcuts
+    }
+
+    // A configuration edited outside Settings can conflict with saved local
+    // shortcuts. Preserve the usable ones, giving Stop priority over Share.
+    mutating func restoreMicrophoneShortcuts(_ values: [MicrophoneCommand: String]) -> [MicrophoneCommand] {
+        microphoneShortcuts.removeAll()
+        var skipped: [MicrophoneCommand] = []
+        for command in [MicrophoneCommand.stopAll, .stop, .share, .select] {
+            do { try bindMicrophone(command, to: values[command]) }
+            catch { skipped.append(command) }
+        }
+        return skipped
+    }
+
+    private mutating func bindMicrophone(_ command: MicrophoneCommand, to value: String?) throws {
         struct Conflict: LocalizedError {
             let shortcut: String
             var errorDescription: String? { "\(shortcut) is already assigned. Choose a different shortcut." }
         }
-        var updated = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: numberShortcuts)
-        for command in MicrophoneCommand.allCases {
-            guard let value = values[command], !value.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-            let key = try WorkspaceConfig.Hotkey(value, field: command.rawValue)
-            guard let shortcut = NativeKeyboard.shortcut(from: key),
-                  shortcut != Self.moonlightDisconnect,
-                  !["cmd+q", "cmd+v", "shift+cmd+v", "ctrl+cmd+f"].contains(key.displayString),
-                  updated.hostAction(shortcut, pasteKey: false) == nil else {
-                throw Conflict(shortcut: key.displayString)
-            }
-            updated.microphoneShortcuts[command] = shortcut
+        guard let value, !value.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let key = try WorkspaceConfig.Hotkey(value, field: command.rawValue)
+        guard let shortcut = NativeKeyboard.shortcut(from: key),
+              shortcut != Self.moonlightDisconnect,
+              !["cmd+q", "cmd+v", "shift+cmd+v", "ctrl+cmd+f"].contains(key.displayString),
+              hostAction(shortcut, pasteKey: false) == nil else {
+            throw Conflict(shortcut: key.displayString)
         }
-        microphoneShortcuts = updated.microphoneShortcuts
+        microphoneShortcuts[command] = shortcut
     }
 
     mutating func focus(_ target: DesktopInputTarget?) -> [NativeInputEffect] {
