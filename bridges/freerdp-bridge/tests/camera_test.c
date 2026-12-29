@@ -390,6 +390,18 @@ static void windows_channels(SheprdrMediaSession *session, bool open_before_star
     assert(rdp_camera_send(guest.owner.video, 6) == CHANNEL_RC_OK && pictures.writes == writes);
     send_requested_keyframe(&guest, &pictures, session, capture);
 
+    // After idle release, Windows can repeat Start without sending Stop first.
+    peer_open(&guest.device, &unused);
+    assert(rdp_camera_send(guest.owner.video, GetTickCount64() + ECAM_CAPTURE_IDLE_TIMEOUT_MS) == CHANNEL_RC_OK);
+    assert(!sheprdr_media_status(session, SHEPRDR_CAMERA).capture);
+    open_format(&guest.stream, hd);
+    uint64_t restarted = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
+    assert(restarted && restarted != capture);
+    request(&unused, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_SampleErrorResponse);
+    peer_close(&unused);
+    request(&pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
+    send_requested_keyframe(&guest, &pictures, session, restarted);
+
     // Deactivating either side breaks the pairing even if both remain open.
     request(&guest.stream, CAM_MSG_ID_StopStreamsRequest, CAM_MSG_ID_SuccessResponse);
     request(&pictures, CAM_MSG_ID_DeactivateDeviceRequest, CAM_MSG_ID_SuccessResponse);
@@ -445,16 +457,12 @@ static void replace_inactive_channel(SheprdrMediaSession *session, InactiveChann
         open_format(&old, hd);
         uint64_t id = sheprdr_media_status(session, SHEPRDR_CAMERA).capture;
         assert(id);
+        peer_open(&guest.device, &old_pictures);
+        request(&old_pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
+        send_requested_keyframe(&guest, &old_pictures, session, id);
         if (state == stopped_stream) {
-            peer_open(&guest.device, &old_pictures);
-            request(&old_pictures, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
-            send_requested_keyframe(&guest, &old_pictures, session, id);
             request(&old, CAM_MSG_ID_StopStreamsRequest, CAM_MSG_ID_SuccessResponse);
         } else {
-            request(&old, CAM_MSG_ID_SampleRequest, CAM_MSG_ID_Invalid);
-            assert(sheprdr_media_submit_video(session, id, 1, true, key, sizeof(key), 1));
-            assert(rdp_camera_send(guest.owner.video, 2) == CHANNEL_RC_OK);
-            assert(old.data[1] == CAM_MSG_ID_SampleResponse);
             assert(rdp_camera_send(guest.owner.video, GetTickCount64() + ECAM_CAPTURE_IDLE_TIMEOUT_MS) == CHANNEL_RC_OK);
         }
     }
