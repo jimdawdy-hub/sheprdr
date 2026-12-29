@@ -366,6 +366,7 @@ struct MicrophoneSharingTests {
         [Int16](repeating: -1, count: 2047).withUnsafeBufferPointer { deliver($0, 100) }
         let samples = (0..<5000).map { Int16($0) }
         samples.withUnsafeBufferPointer { deliver($0, 200) }
+        #expect(sharing.diagnostics(for: route).contains("2047 samples discarded"))
         var packet = [Int16](repeating: 0, count: 2048)
         for start in [590, 590 + 2048] {
             try #require(sheprdr_media_take(route.raw, mic, capture, &packet, 4096, 201) == 4096)

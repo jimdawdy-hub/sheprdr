@@ -30,6 +30,7 @@ typedef struct {
     uint64_t capture; // Nonzero only for the lifetime of one authorized guest open.
     uint32_t rate, frames; // Mono PCM sample rate and guest packet size for this capture.
     bool unavailable; // The channel failed. A new guest open can restore availability.
+    uint64_t discarded_samples; // PCM expired or overwritten in this capture's transport queue.
 } SheprdrMediaStatus;
 
 // One controller per workspace. Drain callbacks before destroying a session,

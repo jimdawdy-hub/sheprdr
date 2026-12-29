@@ -207,12 +207,14 @@ static void microphone_packetizes_and_expires(SheprdrMediaSession *office) {
     // At 8 kHz the 100 ms queue can hold only the newest 800 samples.
     assert(sheprdr_media_submit(office, mic, capture, audio, 800, 130));
     assert(sheprdr_media_submit(office, mic, capture, audio + 800, 800, 140));
+    assert(sheprdr_media_status(office, mic).discarded_samples == 400);
     assert(sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 150) == sizeof(packet));
     for (int i = 0; i < 400; ++i) assert(packet[i] == i);
     assert(sheprdr_media_submit(office, mic, capture, audio, 800, 210));
     assert(sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 240) == sizeof(packet));
     for (int i = 0; i < 400; ++i) assert(packet[i] == i);
     assert(!sheprdr_media_take(office, mic, capture, packet, sizeof(packet), 241));
+    assert(sheprdr_media_status(office, mic).discarded_samples == 800);
     assert(sheprdr_media_submit(office, mic, capture, audio, 200, 250));
     assert(sheprdr_media_guest_close(office, mic, open));
     status = sheprdr_media_status(office, mic);
@@ -220,6 +222,7 @@ static void microphone_packetizes_and_expires(SheprdrMediaSession *office) {
     open = sheprdr_media_guest_open_microphone(office, 44100, 441);
     status = sheprdr_media_status(office, mic);
     assert(status.capture != capture && status.rate == 44100 && status.frames == 441);
+    assert(status.discarded_samples == 0);
     assert(sheprdr_media_submit(office, mic, status.capture, audio, 800, 260));
     assert(!sheprdr_media_take(office, mic, status.capture, audio, sizeof(audio), 261));
     assert(sheprdr_media_stop(office, mic, grant));

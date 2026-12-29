@@ -155,6 +155,7 @@ final class MicrophoneSharing {
         if status.unavailable { return summary + "\nAUDIN unavailable" }
         if status.capture != 0 {
             var detail = summary + "\nAUDIN · \(status.rate) Hz · \(status.frames) frames per packet"
+            detail += "\nRDP queue · \(status.discarded_samples) samples discarded"
             if status.capture == capture, let stats = input.statistics {
                 detail += "\nMac input · \(stats.frames) frames per callback (peak \(stats.largest)) · \(stats.dropped) callbacks dropped"
             }
