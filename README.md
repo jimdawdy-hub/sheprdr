@@ -207,9 +207,9 @@ Microphone sharing is experimental and starts off. In **Settings → Audio & Vid
 1. Enable microphone sharing for new RDP connections. Connect or reconnect the Windows desktop. The server must allow audio recording redirection.
 2. Click the microphone beside that desktop’s speaker. Check the named input and destination before approving. Allow microphone access on the Mac if prompted.
 3. Choose the redirected input in the remote recording app. **Ready** means you have granted access. **Capturing** means the guest has opened the microphone.
-4. Click **Stop All** in the banner or click the same microphone again to revoke access. Reconnecting always starts with sharing off.
+4. Click **Stop All** in the banner or click the same microphone again to revoke access. Locking the Mac, switching users or sleeping also stops sharing. Unlocking, waking, reconnecting or answering an old permission prompt never starts it again.
 
-Switching desktops and muting speakers keep the original destination by default. To use a different input for one desktop, choose **More → Select Microphone** on its tile. See the [Mac microphone test checklist](docs/media-passthrough.md#test-the-mac-microphone) for hardware checks and troubleshooting.
+Switching desktops and muting speakers keep the original destination by default. To use a different input for one desktop, choose **More → Select Microphone** on its tile. If the Mac's output changes, share again to use the new output for echo cancellation. During capture, **Connection Doctor** shows callback sizes and audio drops. See the [Mac microphone test checklist](docs/media-passthrough.md#test-the-mac-microphone) for hardware checks and troubleshooting.
 
 ### Broadcast to selected desktops
 

@@ -44,7 +44,7 @@ request a device, but only the local user can authorize sharing.
 | Start keyboard broadcast | Never include media in broadcast. |
 | Share a device already in use by another desktop | Ask to move it, naming both desktops. Cancel leaves the original session untouched. Stop the old stream before attaching the new one. |
 | Remote app releases a device | Close physical capture and return to Ready while the local grant remains valid. |
-| Local stop, sleep, disconnect, connection replacement or quit | Revoke the affected grants, discard queued samples and release devices. A reconnect starts Off, including automatic recovery. |
+| Local stop, screen lock, user switch, sleep, disconnect, connection replacement or quit | Revoke affected grants, discard queued samples and release devices. Unlock, wake and reconnect leave sharing Off. A late permission reply cannot restart capture. |
 | Unplug, revoke permission or lose a device | Stop the affected stream, notify the user and require explicit reselection. Never switch silently to another source. |
 
 A physical device has at most one remote owner. Microphone and camera can go
@@ -65,9 +65,10 @@ UI must confirm the move, revoke the old grant, and release the old source
 before it requests the new one. A guest open and permission together issue a
 capture ID. Save it with the source. Never fetch a fresh ID for an old callback.
 
-The controller keeps up to 100 ms of mono PCM in arrival order and only the
-latest video frame. It drops input on lock contention. Audio expires at 100 ms
-and video at 250 ms. Measure end-to-end latency separately.
+The controller keeps up to 100 ms of complete mono PCM packets, room for
+one unfinished packet and only the latest video frame. It drops input on lock
+contention. Every audio sample expires at 100 ms, including the unfinished
+packet. Video expires at 250 ms. Measure end-to-end latency separately.
 
 | Client | Capture | Echo control to evaluate | Hardware H.264 candidate | Local preferences |
 | --- | --- | --- | --- | --- |
@@ -137,11 +138,13 @@ on that connection, including graphics. Existing connections retain their
 original channel settings until reconnect.
 
 The [Mac input](../app/Sheprdr/Tiles/MacMicrophone.swift) uses the selected
-input and the current Mac output for Apple's voice processing. A separate
-worker resamples mono audio to the guest rate. It carries an unfinished packet
-across callbacks and submits the complete packets together. This keeps the
-receiver from waking in the middle of a burst and competing for the same lock.
-Each batch holds at most 100 ms and expires using its oldest input timestamp.
+input and the current Mac output for Apple's voice processing. Changing the
+output stops the microphone. Share or test again to use the new output.
+A separate worker resamples mono audio to the guest rate, then submits up to
+100 ms once per callback. The transport assembles guest packets and preserves
+each callback's timestamp. A delayed read can discard an old fragment without
+discarding the fresh audio that followed it. A guest requesting a full 100 ms
+per packet leaves little time for scheduling delays before samples expire.
 Each new capture gets a fresh converter, rate, packet size and capture ID.
 Stop invalidates the ID before shutting down the audio unit.
 
@@ -152,33 +155,53 @@ recording redirection allowed. A second desktop helps check isolation.
 Record the build, OS versions, input type and results. Keep test recordings
 local and use a short, non-sensitive phrase.
 
-1. **Local test.** Open Settings → Audio & Video. Check that opening the
+1. **First permission prompt.** If macOS has yet to ask, run this before
+   the local test. Leave **Stop sharing when I switch desktops or apps** off.
+   Enable the microphone for new connections, connect to Windows and start
+   Sound Recorder. Click Share and confirm the desktop. While macOS is
+   asking for microphone access, lock the Mac with Control–Command–Q.
+   Unlock and allow access. Expect Off, no recording indicator for Sheprdr
+   and silence on Windows until you share again. If another first-use
+   prompt is available, repeat with the focus option on and record whether
+   the prompt itself cancels sharing.
+2. **Local test.** Open Settings → Audio & Video. Check that opening the
    page leaves the microphone idle. Click Test Microphone, grant access,
    speak and check the meter. Leave the tab and check the Mac recording
    indicator. If you deny access, confirm that the desktop still works and
    the app offers to open System Settings.
-2. **Guest request first.** Enable microphone sharing and reconnect. Start
+3. **Guest request first.** Enable microphone sharing and reconnect. Start
    Windows Sound Recorder with the redirected input selected. Expect silence
    and no Mac capture while sharing is Off. Approve the named desktop from
    its microphone button. Check the banner, speak, then click Stop All while
    recording. Speak again. Listen for speech only in the approved interval.
    Resume on the same connection. Repeat with a browser that has permission
    to record on the guest.
-3. **Permission first.** With all guest recording apps closed, grant sharing.
+4. **Permission first.** With all guest recording apps closed, grant sharing.
    Check for Ready and an idle device. Open a recorder and look for Capturing.
-   Close it and check whether the guest releases the channel. In the tile’s
-   Connection Doctor, record the negotiated rate and frames per packet.
-4. **Isolation.** Keep two desktops open. Try focus changes, zoom, a pop-out,
+   While capturing, open Connection Doctor on that tile. Record the negotiated
+   rate, frames per packet, Mac callback size and peak, dropped callbacks and
+   discarded samples. Repeat during fast scrolling. Close the recorder and
+   check whether the guest releases the channel.
+5. **Isolation.** Keep two desktops open. Try focus changes, zoom, a pop-out,
    speaker mute and keyboard broadcast. Check that only the named desktop
    receives speech. Cancel a move, then approve it. Confirm the first guest
    falls silent before the second receives sound. Stop from a pop-out.
-5. **Recovery.** While sharing, test sleep, disconnect, reconnect, quit and
-   unplug separately. Check that the input is released and no other device
+6. **Lock and recovery.** Lock while speaking to Windows. Check that the
+   recording goes silent and stays silent after unlock. Confirm that the
+   banner disappears and sharing stays Off until you explicitly share again.
+   Check that locking also stops the local meter. Try a user switch, sleep,
+   disconnect, reconnect, quit and unplug separately. Check that the input
+   is released and no other device
    takes over. Each restart requires another Share action. Check that a host
    refusing redirection leaves the ordinary desktop usable.
-6. **Quality.** Try built-in, USB, wired and Bluetooth inputs. Speak in a
-   call with Mac speakers on and a remote listener checking for echo. Mute
-   the last audible desktop while talking. Check for gaps, added latency
+7. **Quality.** Try built-in, USB, wired and Bluetooth inputs. Confirm
+   capture uses the selected input and the picker hides temporary voice
+   devices. Play sound from two desktops and compare volume before,
+   during and after capture. Change the Mac output, check the explanation
+   and verify automatic retries and pending pastes can finish with the
+   warning open. Share again. Speak in a call with Mac speakers on and a
+   remote listener checking for echo. Mute the last audible desktop while
+   talking. Check for gaps, added latency
    and the delay between Stop and hardware release. Repeat with xrdp when
    available, especially with its larger packets.
 
@@ -346,7 +369,8 @@ own Phase 0 hardware evidence before production controls can ship.
 
 Use small PRs. Write focused failing tests first with synthetic devices and
 disposable servers. Cover permission denial, stale permission replies, unplug,
-Stop All, sleep, quit, reconnect, focus changes, broadcast and two concurrent
-desktops. Verify that only the intended guest receives each device. Retest
+Stop All, screen lock, user switch, sleep, quit, reconnect, focus changes,
+broadcast and two concurrent desktops. Verify that only the intended guest
+receives each device. Retest
 speaker playback, clipboard, display and keyboard routing, plus existing Mac
 and Linux builds. Record real hardware results separately from simulated tests.
