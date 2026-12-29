@@ -8,7 +8,13 @@ import Testing
 final class TestMicrophone: MicrophoneInput {
     let builtIn = MicrophoneDevice(id: 7, uid: "internal", name: "Built-in")
     let usb = MicrophoneDevice(id: 8, uid: "external", name: "USB")
-    var devices: [MicrophoneDevice] { unplugged ? [usb] : [builtIn, usb] }
+    private var attached: [MicrophoneDevice] { unplugged ? [usb] : [builtIn, usb] }
+    var deviceLists = 0
+    var devices: [MicrophoneDevice] {
+        deviceLists += 1
+        return attached
+    }
+    func isConnected(_ device: MicrophoneDevice) -> Bool { attached.contains(device) }
     var defaultInputID: UInt32 = 7
     var unplugged = false
     var authorized = true
@@ -253,6 +259,22 @@ struct MicrophoneSharingTests {
         #expect(sheprdr_media_guest_close(remote.raw, mic, open))
         for _ in 0..<100 where input.running { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!input.running && sharing.state == .ready && input.stops == 1)
+    }
+
+    @Test func refreshChecksOnlyTheChosenInputAndStillDetectsUnplugging() throws {
+        let input = TestMicrophone()
+        let sharing = MicrophoneSharing(input: input)
+        let route = try #require(sharing.connect("office", generation: 1))
+        try #require(sheprdr_media_guest_open_microphone(route.raw, 44100, 441) != 0)
+        sharing.share(route, label: "Office", device: input.builtIn) { _ in true }
+        input.requests[0](true)
+        try #require(input.running)
+        let initial = input.deviceLists
+        for _ in 0..<20 { sharing.refresh() }
+        input.unplugged = true
+        sharing.refresh()
+        #expect(input.deviceLists == initial)
+        #expect(!input.running && sharing.state == .off)
     }
 
     @Test func inputStopsOrChannelFailsReleaseOnlyTheCurrentShareAndNotifyTheUI() throws {

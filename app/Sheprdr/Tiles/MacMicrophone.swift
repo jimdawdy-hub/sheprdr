@@ -12,11 +12,15 @@ private enum MacAudioDevices {
         AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     }
 
-    static func defaultDevice(_ selector: AudioObjectPropertySelector) -> AudioDeviceID {
+    static func number(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32 {
         var address = property(selector)
-        var id: AudioDeviceID = 0
-        var size = UInt32(MemoryLayout.size(ofValue: id))
-        return AudioObjectGetPropertyData(system, &address, 0, nil, &size, &id) == noErr ? id : 0
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout.size(ofValue: value))
+        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr ? value : 0
+    }
+
+    static func defaultDevice(_ selector: AudioObjectPropertySelector) -> AudioDeviceID {
+        number(system, selector)
     }
 
     static func text(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> String? {
@@ -58,6 +62,11 @@ final class MacMicrophone: MicrophoneInput {
     var authorized: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
     var running: Bool { capture?.running == true }
     var statistics: MicrophoneCaptureStats? { capture?.statistics }
+
+    func isConnected(_ device: MicrophoneDevice) -> Bool {
+        MacAudioDevices.number(device.id, kAudioDevicePropertyDeviceIsAlive) != 0 &&
+            MacAudioDevices.text(device.id, kAudioDevicePropertyDeviceUID) == device.uid
+    }
 
     func requestPermission(_ reply: @escaping @MainActor (Bool) -> Void) {
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {

@@ -14,6 +14,7 @@ typealias MicrophoneSink = @Sendable (UnsafeBufferPointer<Int16>, UInt64) -> Voi
 @MainActor
 protocol MicrophoneInput: AnyObject {
     var devices: [MicrophoneDevice] { get }
+    func isConnected(_ device: MicrophoneDevice) -> Bool
     var defaultInputID: UInt32 { get }
     var authorized: Bool { get }
     var running: Bool { get }
@@ -217,7 +218,7 @@ final class MicrophoneSharing {
                 self.stopTest()
                 return self.onProblem(.permission)
             }
-            guard self.input.devices.contains(device) else {
+            guard self.input.isConnected(device) else {
                 self.stopTest()
                 return self.onProblem(.device)
             }
@@ -236,7 +237,7 @@ final class MicrophoneSharing {
                 while self?.testID == id {
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
                     guard let self, self.testID == id else { return }
-                    if !self.input.authorized || !self.input.running || !self.input.devices.contains(device) {
+                    if !self.input.authorized || !self.input.running || !self.input.isConnected(device) {
                         self.stopTest()
                         return self.onProblem(self.input.authorized ? .device : .permission)
                     }
@@ -265,7 +266,7 @@ final class MicrophoneSharing {
             stop()
             return onProblem(.permission)
         }
-        guard input.devices.contains(share.device) else {
+        guard input.isConnected(share.device) else {
             stop()
             return onProblem(.device)
         }
