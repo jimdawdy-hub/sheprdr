@@ -284,6 +284,28 @@ struct NativeWorkspaceShellTests {
         }
     }
 
+    @Test func screenLockAlsoStopsTheLocalMeterUntilAnotherExplicitTest() async throws {
+        let input = TestMicrophone()
+        let screen = NotificationCenter()
+        try await withWorkspace(prepare: { workspace in
+            workspace.microphone.input = input
+            workspace.screenEvents = screen
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let mic = shell.microphone
+            mic.startTest(input.builtIn) { _ in }
+            input.requests[0](true)
+            try #require(input.running && mic.testing)
+            screen.post(name: .init("com.apple.screenIsLocked"), object: nil)
+            #expect(!input.running && !mic.testing)
+            screen.post(name: .init("com.apple.screenIsUnlocked"), object: nil)
+            #expect(input.starts.count == 1 && !mic.testing)
+            mic.startTest(input.builtIn) { _ in }
+            input.requests[1](true)
+            #expect(input.running && mic.testing)
+        }
+    }
+
     @Test(arguments: [MicrophoneProblem.permission, .device, .outputChanged, .capture, .channel])
     func microphoneWarningsLetMainActorWorkContinue(problem: MicrophoneProblem) async throws {
         try await withWorkspace(prepare: { shell in
