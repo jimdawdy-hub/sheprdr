@@ -91,6 +91,25 @@ final class MacMicrophone: MicrophoneInput {
         }
     }
 
+    nonisolated static func makeVoiceUnit() throws -> AudioUnit {
+        var description = AudioComponentDescription(componentType: kAudioUnitType_Output,
+            componentSubType: kAudioUnitSubType_VoiceProcessingIO, componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0, componentFlagsMask: 0)
+        var instance: AudioUnit?
+        guard let component = AudioComponentFindNext(nil, &description),
+              AudioComponentInstanceNew(component, &instance) == noErr, let instance else { throw MicrophoneProblem.capture }
+        // DesktopAudio plays through a separate engine. Use the least attenuation
+        // available and keep the level steady as speech starts and stops.
+        var ducking = AUVoiceIOOtherAudioDuckingConfiguration(mEnableAdvancedDucking: false, mDuckingLevel: .min)
+        let size = UInt32(MemoryLayout.size(ofValue: ducking))
+        guard AudioUnitSetProperty(instance, kAUVoiceIOProperty_OtherAudioDuckingConfiguration,
+                                   kAudioUnitScope_Global, 0, &ducking, size) == noErr else {
+            AudioComponentInstanceDispose(instance)
+            throw MicrophoneProblem.capture
+        }
+        return instance
+    }
+
     func start(_ device: MicrophoneDevice, rate: UInt32, sink: @escaping MicrophoneSink) throws {
         guard capture == nil, device.id != 0, devices.contains(device) else { throw MicrophoneProblem.device }
         guard authorized else { throw MicrophoneProblem.permission }
@@ -123,12 +142,7 @@ private final class VoiceCapture: @unchecked Sendable {
     private let wake: DispatchSourceUserDataAdd
 
     init(device: MicrophoneDevice, output: AudioDeviceID, rate: UInt32, sink: @escaping MicrophoneSink) throws {
-        var description = AudioComponentDescription(componentType: kAudioUnitType_Output,
-            componentSubType: kAudioUnitSubType_VoiceProcessingIO, componentManufacturer: kAudioUnitManufacturer_Apple,
-            componentFlags: 0, componentFlagsMask: 0)
-        var instance: AudioUnit?
-        guard let component = AudioComponentFindNext(nil, &description),
-              AudioComponentInstanceNew(component, &instance) == noErr, let instance else { throw MicrophoneProblem.capture }
+        let instance = try MacMicrophone.makeVoiceUnit()
         do {
             var inputID = device.id
             var outputID = output
