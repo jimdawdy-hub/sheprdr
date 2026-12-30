@@ -51,9 +51,11 @@ CTest, packages the app with makepkg and checks the extracted result in
 
 Build from the repository root. Use Go 1.25+, CMake 3.22+, a C++20 compiler,
 [Qt 6.5+](https://doc.qt.io/qt-6/qnativeinterface-qwaylandapplication.html)
-with Widgets, Network, Test and the Wayland plugin, libsecret, libpulse, pkg-config,
-OpenSSL 3, Opus, FFmpeg with libavcodec, libavutil and libswscale, and the
-native bridge build dependencies. The guest test fixture also needs X11 and XFixes development files. The Wayland adapter needs wayland-client,
+with Widgets, Network, D-Bus, Test and the Wayland plugin, libsecret, libpulse, pkg-config,
+OpenSSL 3, Opus, FFmpeg with libavcodec, libavutil, libswscale and libx264,
+and the native bridge build dependencies. Tests use `dbus-daemon` to simulate
+desktop locks in isolation. The guest test fixture also needs X11 and XFixes
+development files. The Wayland adapter needs wayland-client,
 wayland-protocols, wayland-scanner and matching Qt GUI private headers to get
 the window surface. Rebuild after upgrading Qt.
 
@@ -289,6 +291,52 @@ then **Sound** to mute it again. Several tiles can play at once. Hiding a
 tile pauses playback and disconnecting clears the setting. This requires
 a PulseAudio server or PipeWire with PulseAudio compatibility. The RDP
 server must allow sound redirection. Linux uses manual speaker controls.
+
+### Share a Linux microphone or camera
+
+This experimental feature is in development after v0.3.4. It sends devices
+on the computer running Sheprdr to an RDP desktop. Both inputs start off.
+
+1. In **Mic & Camera**, enable the inputs you want for new RDP connections.
+   Connect or reconnect the desktop. These choices last for this workspace
+   session. Enabling a connection leaves both devices closed.
+2. At the bottom of the tile, click **Mic · Off** or **Camera · Off**.
+   Check the destination, choose a device and click **Share Microphone** or
+   **Share Camera**. **Cancel** leaves any existing share in place.
+3. Select the redirected device in the remote app. Windows must allow
+   that kind of redirection. An xrdp desktop needs audio input redirection
+   for the microphone and the [camera receiver](../docs/media-passthrough.md#receive-the-mac-camera-on-arch-linux)
+   for video. Wait for **Sending** before opening Zoom there.
+4. Click the active input to stop it or **Stop All** to stop both.
+   Locking, switching users, sleeping, disconnecting, closing the workspace
+   or choosing **View Only** stops affected shares. Share again explicitly
+   after unlocking or reconnecting.
+
+**Ready** means sharing is approved. **Waiting for desktop** means the
+guest has yet to accept camera redirection. **Capturing** means an app on
+the guest requested input. **Sending** means Sheprdr wrote a picture to
+the connection. Any app on that desktop can request the shared input.
+Focus, speaker mute and keyboard broadcast leave the destination unchanged.
+Each input can go to one desktop at a time. To move it, click the input on
+the other tile and confirm both names.
+
+Microphones use PulseAudio or PipeWire with PulseAudio compatibility. Cameras
+use V4L2 (the Linux video device interface) with MJPEG, JPEG or YUYV capture.
+Virtual loopback cameras are excluded. Video encoding uses the CPU. Choose
+**Low** for 360p at 15 fps, **Balanced** for 720p at 30 fps or **High** for
+1080p at 30 fps. Headphones can help prevent echo.
+
+If Sheprdr cannot verify the active graphical login and screen lock,
+sharing stays off. Check systemd-logind (the Linux login service) and the
+desktop's lock service, then reopen the workspace. Plasma and GNOME use
+their screen saver services. On Omarchy, run Sheprdr under native Wayland
+with [hypridle enabled](https://github.com/basecamp/omarchy/blob/master/default/hypr/autostart.conf).
+[Hypridle](https://github.com/hyprwm/hypridle/blob/v0.1.8/src/core/Hypridle.cpp)
+reports the [Hyprland lock events](https://github.com/hyprwm/hyprland-protocols/blob/main/protocols/hyprland-lock-notify-v1.xml).
+Running hyprlock alone is insufficient.
+
+Checks so far used simulated lock events, generated video and a private
+audio server. See the [Linux hardware checklist](../docs/media-passthrough.md#test-the-linux-sender).
 
 ### Certificate changes
 

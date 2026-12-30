@@ -295,6 +295,28 @@ discards queued pictures and pending requests. The same channels can
 restart with a new Start and a fresh picture request. **Stop All** on the
 Mac revokes every channel for that share.
 
+### Test the Linux sender
+
+Use an unreleased Linux build with the [sharing controls](../desktop/README.md#share-a-linux-microphone-or-camera).
+These checks need a physical webcam and microphone on the Linux computer,
+a compatible RDP guest and a local user at the keyboard.
+
+1. On Plasma or GNOME, test an X11 and a Wayland login separately. On
+   Omarchy, check both manual lock and the [idle lock](https://github.com/basecamp/omarchy/blob/master/config/hypr/hypridle.conf).
+   Start with both inputs off. Enable the channels, reconnect and cancel
+   the sharing prompt. Check that the remote app gets no sound or video.
+2. Share with Windows, then with an xrdp desktop configured for both
+   inputs. Check speech, echo and video in a call and try each quality.
+   Confirm each device opens only with approval and guest demand. Stop
+   and share again. Check the camera light and listen for silence after Stop.
+3. With two desktops connected, switch focus, mute speakers and test a
+   canceled move and a confirmed move. Confirm the old desktop loses
+   access before the new one receives samples.
+4. Test lock, user switch and sleep during confirmation and during capture.
+   Check both devices stop and stay off on return. Repeat for disconnection,
+   reconnect, quit and unplug. Check that losing one input never selects a
+   different device. Record results separately for each desktop environment.
+
 ### Receive the Mac camera on Arch Linux
 
 The [Arch package](../README.md#install-on-arch-linux-or-omarchy) includes
@@ -531,8 +553,8 @@ own Phase 0 hardware evidence before production controls can ship.
    [xrdp microphone redirection](https://github.com/neutrinolabs/xrdp/wiki/How-to-set-up-audio-redirection)
    with the required audio modules. Verify the optional xrdp camera receiver
    separately from built-in Windows camera redirection.
-4. **Linux client.** Implement native capture and permissions, test X11 and
-   Wayland, and reuse the same device ownership and RDP tests.
+4. **Linux client.** [Check the Linux sender](#test-the-linux-sender) on
+   physical hardware, including X11 and Wayland lock behavior.
 5. **Windows client.** Implement the Windows adapters independently of the
    frontend framework. Test Windows-to-Windows RDP and microphone redirection
    to a compatible xrdp guest.
