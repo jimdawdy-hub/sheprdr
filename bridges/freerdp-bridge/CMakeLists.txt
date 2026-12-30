@@ -42,7 +42,8 @@ if(BUILD_TESTING)
     find_program(OPENSSL_TOOL openssl REQUIRED)
     add_test(NAME sheprdr_rdp_certificate_test COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/certificate_peer.py" $<TARGET_FILE:sheprdr_rdp_test> "${OPENSSL_TOOL}")
-    set_tests_properties(sheprdr_rdp_certificate_test PROPERTIES TIMEOUT 20)
+    # Seven sequential connections, including fresh client processes on busy runners.
+    set_tests_properties(sheprdr_rdp_certificate_test PROPERTIES TIMEOUT 180)
 
     foreach(suite IN ITEMS resize connection audio audin camera)
         set(target sheprdr_rdp_${suite}_test)

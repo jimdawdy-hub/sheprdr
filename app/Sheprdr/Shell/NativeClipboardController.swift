@@ -94,12 +94,12 @@ final class NativeClipboardController {
     }
 
     /// Returns once the guest confirms that its clipboard holds this Mac copy.
-    func push(to id: String, revision: Int) async throws {
+    func push(to id: String, revision: Int, timeout: Duration = .seconds(5)) async throws {
         guard let started = child?.id else { throw GuestPasteError.notDelivered }
         let push = Push(target: id, revision: revision)
         results[push] = nil
         sendCurrent(to: id, revision: revision)
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + timeout
         while results[push] == nil {
             guard child?.id == started else { throw GuestPasteError.notDelivered }
             guard ContinuousClock.now < deadline else { throw GuestPasteError.timeout }
