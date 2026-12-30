@@ -74,11 +74,55 @@ import Testing
     #expect(output[0][1] == 0 && output[1][1] == 0)
 }
 
+// Each tick is 10 ms. Simulate late packets and two consecutive 120 ms bursts.
+@Test(arguments: [[1, 1, 0, 0, 0, 4, 1, 0, 0, 3, 1, 1], [12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12]])
+func rdpVideoAudioPlaysDelayedAndBatchedPacketsOnceInOrder(arrivals: [Int]) throws {
+    let engine = AVAudioEngine()
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+    try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 480)
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+    let audio = DesktopAudio(engine: engine)
+    defer { audio.setEnabled(false) }
+    let receiver = audio.rdpReceiver
+    let receive = try #require(receiver.receive)
+    audio.setEnabled(true)
+    // Give every frame a unique value so even a one-frame skip or repeat is visible.
+    let total = arrivals.reduce(0, +) * 480
+    var sent = 0
+    var played = 0
+    var leadingSilence = 0
+    for packets in arrivals + Array(repeating: 0, count: 20) {
+        for _ in 0..<packets {
+            let packet = (1...480).flatMap { [Int16(sent + $0), -Int16(sent + $0)] }
+            packet.withUnsafeBufferPointer {
+                receive(receiver.context, $0.baseAddress, $0.count, 48_000, 2)
+            }
+            sent += 480
+        }
+        try #require(try engine.renderOffline(480, to: buffer) == .success)
+        let output = try #require(buffer.floatChannelData)
+        for frame in 0..<480 {
+            if played == 0 && output[0][frame] == 0 && output[1][frame] == 0 {
+                leadingSilence += 1
+                continue
+            }
+            let expected = played < total ? Float(played + 1) / 32_768 : 0
+            if output[0][frame] != expected || output[1][frame] != -expected {
+                Issue.record("Gap, repeat or skipped audio at frame \(played)")
+                return
+            }
+            if played < total { played += 1 }
+        }
+    }
+    #expect(leadingSilence <= 6 * 480)
+    #expect(played == total)
+}
+
 @Test func desktopAudioRDPReceiverCopiesBorrowedSamplesAndStopsOnTransportExit() throws {
     let engine = AVAudioEngine()
     let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
-    try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 256)
-    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256))
+    try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 441)
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 441))
     let audio = DesktopAudio(engine: engine)
     defer { audio.setEnabled(false) }
     let receiver = audio.rdpReceiver
@@ -92,6 +136,12 @@ import Testing
     audio.setEnabled(true)
     feed()
     packet[0] = 0
+    // The two-frame sound must play after the 60 ms reserve even with no further input.
+    for _ in 0..<6 {
+        try #require(try engine.renderOffline(441, to: buffer) == .success)
+        let output = try #require(buffer.floatChannelData)
+        #expect(output[0][0] == 0 && output[1][0] == 0)
+    }
     try #require(try engine.renderOffline(1, to: buffer) == .success)
     let output = try #require(buffer.floatChannelData)
     #expect(output[0][0] == -0.25 && output[1][0] == 0.5)
