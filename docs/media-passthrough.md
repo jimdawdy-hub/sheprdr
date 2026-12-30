@@ -302,7 +302,10 @@ These checks need a physical webcam and microphone on the Linux computer,
 a compatible RDP guest and a local user at the keyboard.
 
 1. On Plasma or GNOME, test an X11 and a Wayland login separately. On
-   Omarchy, check both manual lock and the [idle lock](https://github.com/basecamp/omarchy/blob/master/config/hypr/hypridle.conf).
+   Omarchy, run Sheprdr on native Wayland and check both the
+   [manual lock](https://github.com/omacom/omarchy/blob/v4.6.3/bin/omarchy-system-lock#L8)
+   and the [idle lock](https://github.com/omacom/omarchy/blob/v4.6.3/shell/plugins/services/idle/Service.qml#L91-L99).
+   Confirm an XWayland launch on Hyprland keeps both inputs off.
    Start with both inputs off. Enable the channels, reconnect and cancel
    the sharing prompt. Check that the remote app gets no sound or video.
 2. Share with Windows, then with an xrdp desktop configured for both

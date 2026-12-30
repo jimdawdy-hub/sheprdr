@@ -4,7 +4,10 @@
 #include <QVariantMap>
 
 class QDBusObjectPath;
+struct wl_display;
 struct wl_registry;
+struct wl_callback;
+struct hyprland_lock_notification_v1;
 
 class MediaPrivacy : public QObject {
     Q_OBJECT
@@ -27,17 +30,21 @@ private slots:
 
 private:
     friend class MediaPrivacyTest;
-    void notifierChanged(uint32_t name);
+    void watchHyprland();
+    void subscribe(uint32_t name);
     void observe(const QString &path);
     void verify();
     void revoke();
 
     QString sessionPath, saver, saverPath;
+    wl_display *display = nullptr;
     wl_registry *registry = nullptr;
+    hyprland_lock_notification_v1 *notification = nullptr;
+    wl_callback *initial = nullptr;
     bool needsNotifier = false;
     uint32_t notifier = 0;
     bool ready = false, failed = false;
-    bool lockRequested = false, asleep = false, screenLocked = false;
+    bool lockRequested = false, asleep = false, screenLocked = false, hintLocked = false;
     unsigned generation = 0;
     int confirmed = 0;
 };

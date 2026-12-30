@@ -19,6 +19,12 @@ add_custom_command(OUTPUT shortcuts-inhibit.c shortcuts-inhibit.h
     COMMAND "${WAYLAND_SCANNER}" client-header "${inhibit_xml}" shortcuts-inhibit.h
     COMMAND "${WAYLAND_SCANNER}" private-code "${inhibit_xml}" shortcuts-inhibit.c
     DEPENDS "${inhibit_xml}" VERBATIM)
+# Unmodified hyprwm/hyprland-protocols at 825b71324c8b1b49ef138d2e059e60c87bbe758c.
+set(lock_xml "${CMAKE_CURRENT_SOURCE_DIR}/protocols/hyprland-lock-notify-v1.xml")
+add_custom_command(OUTPUT lock-notify.c lock-notify.h
+    COMMAND "${WAYLAND_SCANNER}" client-header "${lock_xml}" lock-notify.h
+    COMMAND "${WAYLAND_SCANNER}" private-code "${lock_xml}" lock-notify.c
+    DEPENDS "${lock_xml}" VERBATIM)
 
 set(prefix "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/build/freerdp-prefix")
 if(NOT EXISTS "${prefix}/include/freerdp3/freerdp/version.h")
@@ -54,7 +60,8 @@ target_link_libraries(tiles PRIVATE Qt6::DBus)
 target_include_directories(tiles PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/deps" "${CMAKE_CURRENT_BINARY_DIR}")
 target_sources(tiles PRIVATE src/views.cpp src/palette.cpp)
 target_compile_options(tiles PRIVATE -Wall -Wextra -Wpedantic)
-target_sources(tiles PRIVATE src/audio.cpp src/linux/microphone.cpp src/linux/camera.cpp src/linux/media_privacy.cpp)
+target_sources(tiles PRIVATE src/audio.cpp src/linux/microphone.cpp src/linux/camera.cpp
+    src/linux/media_privacy.cpp lock-notify.c lock-notify.h)
 target_link_libraries(tiles PRIVATE PkgConfig::PULSE PkgConfig::AV)
 target_link_libraries(tiles PUBLIC Qt6::Widgets Qt6::Network sheprdr_media PRIVATE sheprdr_rdp freerdp winpr
     sheprdr_moonlight video Qt6::GuiPrivate PkgConfig::WAYLAND)
@@ -117,7 +124,13 @@ if(BUILD_TESTING)
     desktop_test(camera_test)
     target_link_libraries(camera_test PRIVATE PkgConfig::AV)
     desktop_test(media_privacy_test)
-    target_link_libraries(media_privacy_test PRIVATE Qt6::DBus)
+    pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
+    add_custom_command(OUTPUT lock-notify-server.h
+        COMMAND "${WAYLAND_SCANNER}" server-header "${lock_xml}" lock-notify-server.h
+        DEPENDS "${lock_xml}" VERBATIM)
+    target_sources(media_privacy_test PRIVATE lock-notify-server.h)
+    target_include_directories(media_privacy_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(media_privacy_test PRIVATE Qt6::DBus PkgConfig::WAYLAND PkgConfig::WAYLAND_SERVER)
     desktop_test(sharing_test)
     target_sources(sharing_test PRIVATE tests/rdp_peer.cpp)
     target_link_libraries(sharing_test PRIVATE sheprdr_rdp freerdp winpr)

@@ -1,4 +1,5 @@
 #include "linux/media_privacy.h"
+#include "lock-notify-server.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -11,7 +12,11 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <memory>
+#include <poll.h>
+#include <sys/socket.h>
 #include <unistd.h>
+#include <wayland-client.h>
+#include <wayland-server.h>
 
 namespace {
 const QString login = "org.freedesktop.login1";
@@ -43,6 +48,50 @@ public:
         if (state() == Running) {
             terminate();
             waitForFinished();
+        }
+    }
+};
+
+// Exercise the generated Wayland client against a private socket pair. The
+// server implements only the lock protocol and has no access to a desktop.
+struct Compositor {
+    wl_display *server = wl_display_create(), *client = nullptr;
+    wl_global *global = nullptr;
+    wl_resource *events = nullptr;
+    bool locked = false;
+
+    static void destroy(wl_client *, wl_resource *resource) { wl_resource_destroy(resource); }
+    static void subscribe(wl_client *client, wl_resource *resource, uint32_t id) {
+        auto *self = static_cast<Compositor *>(wl_resource_get_user_data(resource));
+        static const struct hyprland_lock_notification_v1_interface impl{destroy};
+        self->events = wl_resource_create(client, &hyprland_lock_notification_v1_interface, 1, id);
+        wl_resource_set_implementation(self->events, &impl, nullptr, nullptr);
+        if (self->locked) hyprland_lock_notification_v1_send_locked(self->events);
+    }
+    static void bind(wl_client *client, void *data, uint32_t, uint32_t id) {
+        static const struct hyprland_lock_notifier_v1_interface impl{destroy, subscribe};
+        auto *resource = wl_resource_create(client, &hyprland_lock_notifier_v1_interface, 1, id);
+        wl_resource_set_implementation(resource, &impl, data, nullptr);
+    }
+    bool start() {
+        int fds[2];
+        if (!server || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) < 0) return false;
+        global = wl_global_create(server, &hyprland_lock_notifier_v1_interface, 1, this, bind);
+        client = wl_display_connect_to_fd(fds[1]);
+        return wl_client_create(server, fds[0]) && client && global;
+    }
+    bool dispatch() {
+        if (wl_display_flush(client) < 0 ||
+            wl_event_loop_dispatch(wl_display_get_event_loop(server), 0) < 0) return false;
+        wl_display_flush_clients(server);
+        pollfd fd{wl_display_get_fd(client), POLLIN, 0};
+        return poll(&fd, 1, 1000) == 1 && wl_display_dispatch(client) >= 0;
+    }
+    ~Compositor() {
+        if (client) wl_display_disconnect(client);
+        if (server) {
+            wl_display_destroy_clients(server);
+            wl_display_destroy(server);
         }
     }
 };
@@ -221,31 +270,110 @@ private slots:
         QVERIFY(!privacy.canShare());
     }
 
-    void hypridleRequiresCompositorNotifications() {
+    void hyprlandWithoutNativeDisplayCannotShare() {
         qputenv("XDG_CURRENT_DESKTOP", "Hyprland");
         service->noPid = true;
         MediaPrivacy privacy;
-        QSignalSpy stops(&privacy, &MediaPrivacy::interrupted);
         QTRY_VERIFY(service->idQueries > 0);
-        // A ScreenSaver service can answer GetActive even if Hyprland
-        // cannot tell it about a lock. A false reply alone cannot authorize.
         QTRY_VERIFY(privacy.needsNotifier);
         QVERIFY(!privacy.canShare());
-        privacy.notifierChanged(7);
+    }
+
+    void unrelatedScreenSaverCannotAuthorizeWayland_data() {
+        QTest::addColumn<QByteArray>("name");
+        for (const char *name : {"sway", "niri", "sway:GNOME", "unknown"})
+            QTest::newRow(name) << QByteArray(name);
+    }
+
+    void unrelatedScreenSaverCannotAuthorizeWayland() {
+        QFETCH(QByteArray, name);
+        qputenv("XDG_CURRENT_DESKTOP", name);
+        if (name == "sway:GNOME") {
+            QVERIFY(saverBus.unregisterService(plasma));
+            service->saver = gnome;
+            service->path = "/org/gnome/ScreenSaver";
+            QVERIFY(saverBus.registerService(gnome));
+        }
+        MediaPrivacy privacy;
+        QTRY_VERIFY_WITH_TIMEOUT(privacy.failed || privacy.canShare(), 1500);
+        QVERIFY(!privacy.canShare());
+        QCOMPARE(service->saverQueries, 0);
+    }
+
+    void omarchyLock_data() {
+        QTest::addColumn<bool>("initiallyLocked");
+        QTest::newRow("unlocked") << false;
+        QTest::newRow("already locked") << true;
+    }
+
+    void omarchyLock() {
+        QFETCH(bool, initiallyLocked);
+        Compositor compositor;
+        QVERIFY(compositor.start());
+        compositor.locked = initiallyLocked;
+        qputenv("XDG_CURRENT_DESKTOP", "Hyprland");
+        service->path.clear(); // Omarchy 4 exposes only Inhibit and UnInhibit.
+        MediaPrivacy privacy;
+        privacy.display = compositor.client;
+        QSignalSpy stops(&privacy, &MediaPrivacy::interrupted);
+        QTRY_VERIFY(privacy.registry);
+        QVERIFY(compositor.dispatch()); // registry only, no initial lock state yet
+        QVERIFY(privacy.initial);
+        change("Active", true);
+        QTest::qWait(100);
+        QVERIFY(!privacy.canShare());
+        QVERIFY(compositor.dispatch());
+        QVERIFY(compositor.events && !privacy.initial);
+        if (initiallyLocked) {
+            QTest::qWait(100);
+            QVERIFY(!privacy.canShare());
+            hyprland_lock_notification_v1_send_unlocked(compositor.events);
+            QVERIFY(compositor.dispatch());
+        }
         QTRY_VERIFY(privacy.canShare());
-        // hypridle answers GetActive at /ScreenSaver and broadcasts through
-        // /org/freedesktop/ScreenSaver. LockedHint stays false throughout.
-        QCOMPARE(service->path, "/ScreenSaver");
-        service->locked = true;
-        send("/org/freedesktop/ScreenSaver", plasma, "ActiveChanged", {true});
+        QVERIFY(saverBus.unregisterService(plasma));
+        hyprland_lock_notification_v1_send_locked(compositor.events);
+        QVERIFY(compositor.dispatch());
+        QCOMPARE(stops.count(), 1);
+        QVERIFY(!privacy.canShare());
+        hyprland_lock_notification_v1_send_unlocked(compositor.events);
+        QVERIFY(compositor.dispatch());
+        QTRY_VERIFY(privacy.canShare());
+
+        send(current, session, "Lock");
+        QTRY_COMPARE(stops.count(), 2);
+        hyprland_lock_notification_v1_send_locked(compositor.events);
+        QVERIFY(compositor.dispatch());
+        QVERIFY(!privacy.canShare());
+        hyprland_lock_notification_v1_send_unlocked(compositor.events);
+        QVERIFY(compositor.dispatch());
+        QTRY_VERIFY(privacy.canShare());
+        change("Active", false);
+        QTRY_COMPARE(stops.count(), 3);
+        QVERIFY(!privacy.canShare());
+        change("Active", true);
+        QTRY_VERIFY(privacy.canShare());
+        wl_global_destroy(compositor.global);
+        QVERIFY(compositor.dispatch());
+        QCOMPARE(stops.count(), 4);
+        QVERIFY(!privacy.canShare());
+        QCOMPARE(service->saverQueries, 0);
+    }
+
+    void lockRequestNeedsRealUnlock() {
+        MediaPrivacy privacy;
+        QSignalSpy stops(&privacy, &MediaPrivacy::interrupted);
+        QTRY_VERIFY(privacy.canShare());
+        send(current, session, "Lock");
         QTRY_COMPARE(stops.count(), 1);
+        send(service->path, plasma, "ActiveChanged", {false});
+        change("LockedHint", false);
+        QTest::qWait(100);
         QVERIFY(!privacy.canShare());
-        service->locked = false;
-        send("/org/freedesktop/ScreenSaver", plasma, "ActiveChanged", {false});
-        QTRY_VERIFY(privacy.canShare());
-        privacy.notifierChanged(0);
-        QCOMPARE(stops.count(), 2);
-        QVERIFY(!privacy.canShare());
+        send(service->path, plasma, "ActiveChanged", {true});
+        send(service->path, plasma, "ActiveChanged", {false});
+        QTRY_VERIFY_WITH_TIMEOUT(privacy.canShare(), 1000);
+        QCOMPARE(stops.count(), 1);
     }
 
     void activeCannotClearOtherInterruptions_data() {

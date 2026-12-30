@@ -1,4 +1,5 @@
 #include "media_privacy.h"
+#include "lock-notify.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -51,7 +52,11 @@ bool unlocked(const QVariantMap &state) {
 
 MediaPrivacy::MediaPrivacy(QObject *parent) : QObject(parent) {
     const auto system = QDBusConnection::systemBus();
-    if (!system.isConnected() || !QDBusConnection::sessionBus().isConnected()) return;
+    if (!system.isConnected()) return;
+    if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        if (auto *wayland = app->nativeInterface<QNativeInterface::QWaylandApplication>())
+            display = wayland->display();
+    }
     query(this, system, login, root, manager, "GetSessionByPID",
           {uint(QCoreApplication::applicationPid())}, [this, system](QDBusPendingReply<QDBusObjectPath> reply) {
         if (reply.isValid()) {
@@ -70,71 +75,100 @@ MediaPrivacy::MediaPrivacy(QObject *parent) : QObject(parent) {
 }
 
 MediaPrivacy::~MediaPrivacy() {
+    if (initial) wl_callback_destroy(initial);
+    if (notification) hyprland_lock_notification_v1_destroy(notification);
     if (registry) wl_registry_destroy(registry);
 }
 
-void MediaPrivacy::notifierChanged(uint32_t name) {
+void MediaPrivacy::watchHyprland() {
+    if (!display) return;
+    static const wl_registry_listener listener = {
+        [](void *data, wl_registry *, uint32_t name, const char *interface, uint32_t) {
+            if (!qstrcmp(interface, hyprland_lock_notifier_v1_interface.name))
+                static_cast<MediaPrivacy *>(data)->subscribe(name);
+        },
+        [](void *data, wl_registry *, uint32_t name) {
+            auto *self = static_cast<MediaPrivacy *>(data);
+            if (name == self->notifier) self->lost();
+        }
+    };
+    registry = wl_display_get_registry(display);
+    if (!registry || wl_registry_add_listener(registry, &listener, this) < 0) lost();
+}
+
+void MediaPrivacy::subscribe(uint32_t name) {
+    if (failed || notifier) return;
     notifier = name;
-    if (name) verify();
-    else lost();
+    auto *provider = static_cast<hyprland_lock_notifier_v1 *>(
+        wl_registry_bind(registry, name, &hyprland_lock_notifier_v1_interface, 1));
+    if (!provider) return lost();
+    notification = hyprland_lock_notifier_v1_get_lock_notification(provider);
+    hyprland_lock_notifier_v1_destroy(provider);
+    static const hyprland_lock_notification_v1_listener events = {
+        [](void *data, auto *) { static_cast<MediaPrivacy *>(data)->screen(true); },
+        [](void *data, auto *) { static_cast<MediaPrivacy *>(data)->screen(false); }
+    };
+    if (!notification || hyprland_lock_notification_v1_add_listener(notification, &events, this) < 0)
+        return lost();
+
+    // A locked compositor sends "locked" immediately. Wait for all events up
+    // to this request before treating silence as unlocked, without blocking Qt.
+    static const wl_callback_listener synced = {
+        [](void *data, wl_callback *callback, uint32_t) {
+            auto *self = static_cast<MediaPrivacy *>(data);
+            wl_callback_destroy(callback);
+            self->initial = nullptr;
+            self->verify();
+        }
+    };
+    initial = wl_display_sync(display);
+    if (!initial || wl_callback_add_listener(initial, &synced, this) < 0) lost();
 }
 
 void MediaPrivacy::observe(const QString &path) {
     sessionPath = path;
-    const auto environment = qEnvironmentVariable("XDG_CURRENT_DESKTOP");
-    const auto gnome = environment.contains("GNOME", Qt::CaseInsensitive);
-    needsNotifier = environment.contains("Hyprland", Qt::CaseInsensitive) ||
+    const auto environment = qEnvironmentVariable("XDG_CURRENT_DESKTOP").toUpper();
+    const auto primary = environment.section(':', 0, 0);
+    needsNotifier = primary == "HYPRLAND" ||
                     !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE");
-    if (needsNotifier) {
-        // hypridle exports GetActive even without the compositor events that
-        // update it. Require the underlying protocol on the app's own display.
-        static const wl_registry_listener listener = {
-            [](void *data, wl_registry *, uint32_t name, const char *interface, uint32_t) {
-                if (!qstrcmp(interface, "hyprland_lock_notifier_v1"))
-                    static_cast<MediaPrivacy *>(data)->notifierChanged(name);
-            },
-            [](void *data, wl_registry *, uint32_t name) {
-                auto self = static_cast<MediaPrivacy *>(data);
-                if (name == self->notifier) self->notifierChanged(0);
-            }
-        };
-        auto app = qobject_cast<QGuiApplication *>(QCoreApplication::instance());
-        auto wayland = app ? app->nativeInterface<QNativeInterface::QWaylandApplication>() : nullptr;
-        if (wayland) registry = wl_display_get_registry(wayland->display());
-        if (registry) wl_registry_add_listener(registry, &listener, this);
-    }
-    saver = gnome ? "org.gnome.ScreenSaver" : "org.freedesktop.ScreenSaver";
-    saverPath = gnome ? "/org/gnome/ScreenSaver" : "/ScreenSaver";
     auto system = QDBusConnection::systemBus();
-    auto desktop = QDBusConnection::sessionBus();
     auto watch = [this](QDBusConnection &bus, const QString &service) {
         auto *watcher = new QDBusServiceWatcher(service, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
         connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, &MediaPrivacy::lost);
         return bus.connect({}, "/org/freedesktop/DBus/Local", "org.freedesktop.DBus.Local",
                            "Disconnected", this, SLOT(lost()));
     };
-    if (!watch(system, login) || !watch(desktop, saver) ||
+    if (!watch(system, login) ||
         !system.connect(login, root, manager, "PrepareForSleep", this, SLOT(sleep(bool))) ||
         !system.connect(login, root, manager, "PrepareForShutdown", this, SLOT(sleep(bool))) ||
         !system.connect(login, root, manager, "SessionRemoved", this, SLOT(removed(QString,QDBusObjectPath))) ||
         !system.connect(login, path, session, "Lock", this, SLOT(lock())) ||
         !system.connect(login, path, session, "Unlock", this, SLOT(unlock())) ||
         !system.connect(login, path, properties, "PropertiesChanged", this,
-                        SLOT(changed(QString,QVariantMap,QStringList))) ||
-        !desktop.connect(saver, {}, saver, "ActiveChanged", this, SLOT(screen(bool)))) {
-        lost();
-        return;
-    }
+                        SLOT(changed(QString,QVariantMap,QStringList)))) return lost();
+    if (needsNotifier) return watchHyprland();
+
+    // Standalone idle daemons can answer GetActive=false even when they
+    // have no way to observe the screen lock. Only use desktop lock services.
+    const bool gnome = primary == "GNOME" || environment == "UBUNTU:GNOME" ||
+                       environment == "GNOME-CLASSIC:GNOME";
+    if (!gnome && primary != "KDE") return lost();
+    saver = gnome ? "org.gnome.ScreenSaver" : "org.freedesktop.ScreenSaver";
+    saverPath = gnome ? "/org/gnome/ScreenSaver" : "/ScreenSaver";
+    auto desktop = QDBusConnection::sessionBus();
+    if (!desktop.isConnected() || !watch(desktop, saver) ||
+        !desktop.connect(saver, {}, saver, "ActiveChanged", this, SLOT(screen(bool)))) return lost();
     verify();
 }
 
 void MediaPrivacy::verify() {
-    if (failed || lockRequested || asleep || screenLocked || ready || (needsNotifier && !notifier)) return;
+    if (failed || lockRequested || asleep || screenLocked || ready) return;
+    if (needsNotifier && (!notification || initial)) return;
     const auto system = QDBusConnection::systemBus();
     confirmed = 0;
     const auto attempt = ++generation;
     auto confirm = [this, attempt](bool valid) {
-        if (generation == attempt && valid && ++confirmed == 3) ready = true;
+        if (generation == attempt && valid && ++confirmed == (needsNotifier ? 2 : 3)) ready = true;
     };
     query(this, system, login, sessionPath, properties, "GetAll", {session},
           [confirm](QDBusPendingReply<QVariantMap> reply) {
@@ -144,6 +178,7 @@ void MediaPrivacy::verify() {
           [confirm](QDBusPendingReply<QVariant> reply) {
         confirm(reply.isValid() && isBool(reply.value(), false));
     });
+    if (needsNotifier) return;
     query(this, QDBusConnection::sessionBus(), saver, saverPath, saver, "GetActive", {},
           [this, attempt, confirm](QDBusPendingReply<bool> reply) {
         if (attempt != generation) return;
@@ -154,7 +189,8 @@ void MediaPrivacy::verify() {
             verify();
             return;
         }
-        confirm(reply.isValid() && !reply.value());
+        if (reply.isValid() && reply.value()) return screen(true);
+        confirm(reply.isValid());
     });
 }
 
@@ -185,8 +221,9 @@ void MediaPrivacy::sleep(bool starting) {
 }
 
 void MediaPrivacy::screen(bool active) {
-    screenLocked = active;
+    const bool wasLocked = std::exchange(screenLocked, active);
     if (active) revoke();
+    else if (wasLocked) unlock();
     else verify();
 }
 
@@ -196,7 +233,11 @@ void MediaPrivacy::removed(const QString &, const QDBusObjectPath &path) {
 
 void MediaPrivacy::changed(const QString &interface, const QVariantMap &values, const QStringList &invalidated) {
     if (interface != session) return;
-    if (isBool(values.value("LockedHint"), false)) lockRequested = false;
+    const auto hint = values.value("LockedHint");
+    if (hint.typeId() == QMetaType::Bool) {
+        if (hintLocked && !hint.toBool()) lockRequested = false;
+        hintLocked = hint.toBool();
+    }
     bool recheck = false;
     for (const auto &key : watched) {
         if (invalidated.contains(key)) {

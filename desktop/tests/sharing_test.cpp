@@ -114,6 +114,7 @@ private slots:
         mic->click();
         QVERIFY(!sharing->prompt);
         QVERIFY(sharing->status->text().contains("screen lock"));
+        QVERIFY(sharing->status->text().contains("Hyprland"));
         allowed = true;
         mic->click();
         QVERIFY(sharing->prompt);

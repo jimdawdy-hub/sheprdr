@@ -1,6 +1,7 @@
 # Sheprdr for Linux
 
-This is the Qt 6 version of Sheprdr for Linux. Files in this directory use GPL-3.0-only.
+This is the Qt 6 version of Sheprdr for Linux. Sheprdr code in this directory uses GPL-3.0-only.
+The [Hyprland lock protocol](protocols/hyprland-lock-notify-v1.xml) includes its own license.
 The existing Sheprdr bridges and Mac app retain their original licenses.
 
 ## Install on Arch Linux
@@ -53,8 +54,8 @@ Build from the repository root. Use Go 1.25+, CMake 3.22+, a C++20 compiler,
 [Qt 6.5+](https://doc.qt.io/qt-6/qnativeinterface-qwaylandapplication.html)
 with Widgets, Network, D-Bus, Test and the Wayland plugin, libsecret, libpulse, pkg-config,
 OpenSSL 3, Opus, FFmpeg with libavcodec, libavutil, libswscale and libx264,
-and the native bridge build dependencies. Tests use `dbus-daemon` to simulate
-desktop locks in isolation. The guest test fixture also needs X11 and XFixes
+and the native bridge build dependencies. Tests use `dbus-daemon` and
+wayland-server to simulate desktop locks in isolation. The guest test fixture also needs X11 and XFixes
 development files. The Wayland adapter needs wayland-client,
 wayland-protocols, wayland-scanner and matching Qt GUI private headers to get
 the window surface. Rebuild after upgrading Qt.
@@ -326,14 +327,20 @@ Virtual loopback cameras are excluded. Video encoding uses the CPU. Choose
 **Low** for 360p at 15 fps, **Balanced** for 720p at 30 fps or **High** for
 1080p at 30 fps. Headphones can help prevent echo.
 
-If Sheprdr cannot verify the active graphical login and screen lock,
-sharing stays off. Check systemd-logind (the Linux login service) and the
-desktop's lock service, then reopen the workspace. Plasma and GNOME use
-their screen saver services. On Omarchy, run Sheprdr under native Wayland
-with [hypridle enabled](https://github.com/basecamp/omarchy/blob/master/default/hypr/autostart.conf).
-[Hypridle](https://github.com/hyprwm/hypridle/blob/v0.1.8/src/core/Hypridle.cpp)
-reports the [Hyprland lock events](https://github.com/hyprwm/hyprland-protocols/blob/main/protocols/hyprland-lock-notify-v1.xml).
-Running hyprlock alone is insufficient.
+Sharing stays off unless Sheprdr can verify an active, unlocked desktop with
+systemd-logind (the Linux login service) and observe the screen lock.
+
+- **Plasma and GNOME** use their desktop screen saver services.
+- **Omarchy and other Hyprland desktops** need native Wayland. On
+  [Omarchy 4.6.3](https://github.com/omacom/omarchy/blob/v4.6.3/bin/omarchy-system-lock#L8),
+  the shell locks the screen. Sheprdr listens directly to
+  [Hyprland's lock events](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/protocols/LockNotify.cpp).
+  You do not need to install hypridle. An XWayland launch cannot use these events.
+- **Other desktops**, including Sway and niri, keep sharing off. A standalone
+  screen saver can report “unlocked” without detecting a screen lock.
+
+If a lock service disappears, restore it and reopen the workspace. After a
+normal unlock, you can share again from the tile. Sharing never resumes on its own.
 
 Checks so far used simulated lock events, generated video and a private
 audio server. See the [Linux hardware checklist](../docs/media-passthrough.md#test-the-linux-sender).

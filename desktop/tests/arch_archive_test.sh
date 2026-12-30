@@ -37,7 +37,7 @@ bsdtar -tf "$sources" >"$work/sources"
 for source in desktop/src/main.cpp desktop/arch/PKGBUILD desktop/arch/build.sh scripts/build-deps.sh \
               scripts/xrdp_camera.py scripts/sheprdr-camera.service \
               vendor/src/freerdp/LICENSE vendor/src/moonlight-common-c/{LICENSE.txt,enet/LICENSE,nanors/LICENSE} \
-              desktop/build/deps/toml.hpp; do
+              desktop/build/deps/toml.hpp desktop/protocols/hyprland-lock-notify-v1.xml; do
     grep -Fxq "sheprdr-$version/$source" "$work/sources" || { echo "Missing $source" >&2; exit 1; }
 done
 if grep -Eq '/(config\.toml|\.git/|[^/]*\.local\.toml)$' "$work/sources"; then exit 1; fi
