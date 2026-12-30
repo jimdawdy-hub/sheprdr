@@ -310,20 +310,35 @@ network port or save pictures. It supports the three Sheprdr H.264 presets.
    For this boot, run `sudo chown "$USER" /dev/video42` and
    `sudo chmod 600 /dev/video42`. Check that `v4l2-ctl -d /dev/video42 -D`
    reports **Sheprdr Camera**. The receiver refuses a shared device.
-3. Enable camera sharing on the Mac and reconnect. Before opening Zoom,
-   start **Sheprdr Camera** from the Linux applications menu if the launcher
-   is installed. Otherwise run `python3 scripts/xrdp_camera.py` from this
-   checkout inside the xrdp desktop. Leave the terminal open.
-4. Within two minutes, click the camera icon on the Linux tile on the Mac
-   and choose **Share Camera**. Wait for **Camera ready** in the Linux
-   terminal. Then open Zoom and choose
-   **Sheprdr Camera**. If Zoom was already running and the camera is missing,
-   quit Zoom completely and reopen it. Try one camera app at a time. Other
-   processes running as this Linux user can read the same virtual camera during a share.
-5. Click **Stop All** on the Mac to end sharing. Closing Zoom leaves the
-   receiver running. Pressing Ctrl+C in the terminal ends the receiver,
-   but the Mac's permission remains until you stop sharing there.
-   Start the receiver again for the next share.
+3. For a desktop such as KDE Plasma that passes `DISPLAY` and `XRDP_SESSION`
+   to the systemd user manager, install the receiver once. Run these commands
+   from this checkout inside the xrdp desktop as the user who owns the camera.
+   Close any old manual receiver first.
+
+   ```sh
+   install -Dm755 scripts/xrdp_camera.py ~/.local/bin/sheprdr-camera
+   install -Dm644 scripts/sheprdr-camera.service ~/.config/systemd/user/sheprdr-camera.service
+   systemctl --user daemon-reload
+   systemctl --user enable --now sheprdr-camera.service
+   systemctl --user is-active sheprdr-camera.service
+   ```
+
+   The service starts with the graphical session and waits in the background
+   across stops and reconnects. It opens the virtual device only for an
+   approved Mac share. Use one xrdp desktop per Linux user with this setup.
+   Check `journalctl --user -u sheprdr-camera.service` if the camera is missing.
+   To return to manual use, run `systemctl --user disable --now sheprdr-camera.service`.
+   For a single share without the service, run `python3 scripts/xrdp_camera.py`
+   inside xrdp and share within two minutes. Leave the terminal open.
+4. Enable camera sharing on the Mac and reconnect once. On the Linux tile,
+   choose **Share Camera**. Wait for **Sending** and give the virtual camera
+   a moment to become available before launching Zoom. Select **Sheprdr Camera**.
+   If Zoom opened first and the camera is missing, quit Zoom completely and
+   reopen it. Try one camera app at a time. Other processes running as this
+   Linux user can read the same virtual camera during a share.
+5. Click **Stop All** on the Mac to release the camera. Closing Zoom alone
+   leaves the camera on. To share again with the service, just choose
+   **Share Camera** on the Mac. No Linux app launch is needed.
 
 The xrdp API delivers a byte stream. The receiver uses the next picture's
 header to identify the end of the current picture. It discards the last

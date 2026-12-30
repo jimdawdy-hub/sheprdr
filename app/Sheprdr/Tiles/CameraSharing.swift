@@ -290,7 +290,7 @@ final class CameraSharing {
         if state == .waiting { return summary + "\n\(state.rawValue)" }
         let device = summary + "\n\(share.device.name) · \(share.quality.title) · \(state.rawValue)"
         if state == .waitingForDesktop {
-            return device + "\nCheck Windows camera redirection or start the Sheprdr Camera receiver on Linux xrdp."
+            return device + "\nCheck Windows camera redirection or check that the Sheprdr Camera receiver is running on Linux xrdp."
         }
         return device
             + "\nLatest capture · Frames queued \(status.video_queued) · Sent \(status.video_sent)"

@@ -218,8 +218,8 @@ Switching desktops and muting speakers keep the original destination by default.
 Camera sharing is experimental and starts off. Windows requires RDP camera redirection. An Arch Linux desktop running xrdp needs the [optional camera receiver](docs/media-passthrough.md#receive-the-mac-camera-on-arch-linux).
 
 1. In **Settings → Audio & Video**, select a camera and quality. **Preview Camera** shows local video only. Leave the tab to stop previewing.
-2. Enable camera sharing for new RDP connections. Connect or reconnect the desktop. On Linux, start the receiver inside that desktop.
-3. Click the camera button on the desktop tile. Check the device and destination and approve access. Select **Sheprdr Camera** in the remote app. On Windows, the name may end in **(redirected)**.
+2. Enable camera sharing for new RDP connections. Connect or reconnect the desktop. On Linux, set up the receiver once so it starts with the remote desktop.
+3. Click the camera button on the desktop tile. Check the device and destination and approve access. On Linux, wait for **Sending** before opening Zoom. Select **Sheprdr Camera** in the remote app. On Windows, the name may end in **(redirected)**.
 4. Click the camera again to stop video or **Stop All** to stop both camera and microphone. Closing Zoom alone leaves the Linux receiver streaming.
 
 **Waiting for desktop support** means the remote desktop hasn't negotiated the camera channel. **Ready** means Sheprdr announced the camera. **Capturing** means the desktop opened a stream. **Sending** means Sheprdr wrote at least one picture to that stream. If Zoom shows no picture, open **More → Connection Doctor** for the latest request status and frame counts.
