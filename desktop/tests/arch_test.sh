@@ -9,6 +9,15 @@ menu=$prefix/share/applications/sheprdr.desktop
 require() { test -s "$prefix/$1" || { echo "Missing $1" >&2; exit 1; }; }
 require bin/sheprdr
 test -x "$prefix/bin/sheprdr"
+require lib/sheprdr/sheprdr-camera
+test -x "$app/sheprdr-camera"
+cmp "$repo/scripts/xrdp_camera.py" "$app/sheprdr-camera"
+require lib/systemd/user/sheprdr-camera.service
+grep -Fxq 'ExecStart=/usr/lib/sheprdr/sheprdr-camera --background' "$prefix/lib/systemd/user/sheprdr-camera.service"
+if find "$root" -type l -name sheprdr-camera.service -print -quit | grep -q .; then
+    echo "Camera receiver must be enabled by the user" >&2
+    exit 1
+fi
 require share/applications/sheprdr.desktop
 desktop-file-validate "$menu"
 grep -Fxq 'Exec=/usr/bin/sheprdr %f' "$menu"

@@ -15,19 +15,23 @@ The computers you connect to must share their screens in one of these ways:
 
 | Your computer | Download | Then follow |
 | --- | --- | --- |
-| **Mac** with an Apple chip (M1 or later) | [`Sheprdr-v0.3.0-macOS-arm64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/Sheprdr-v0.3.0-macOS-arm64.zip) | [Mac steps](#install-on-the-mac) |
-| **Mac** with an Intel processor | [`Sheprdr-v0.3.0-macOS-x86_64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/Sheprdr-v0.3.0-macOS-x86_64.zip) | [Mac steps](#install-on-the-mac) |
-| **Omarchy** or **Arch Linux** | [`sheprdr-0.3.0-1-x86_64.pkg.tar.zst`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/sheprdr-0.3.0-1-x86_64.pkg.tar.zst) | [Linux steps](#install-on-arch-linux-or-omarchy) |
+| **Mac** with an Apple chip (M1 or later) | [`Sheprdr-v0.3.4-macOS-arm64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.4/Sheprdr-v0.3.4-macOS-arm64.zip) | [Mac steps](#install-on-the-mac) |
+| **Mac** with an Intel processor | [`Sheprdr-v0.3.4-macOS-x86_64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.4/Sheprdr-v0.3.4-macOS-x86_64.zip) | [Mac steps](#install-on-the-mac) |
+| **Omarchy** or **Arch Linux** | [`sheprdr-0.3.4-1-x86_64.pkg.tar.zst`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.4/sheprdr-0.3.4-1-x86_64.pkg.tar.zst) | [Linux steps](#install-on-arch-linux-or-omarchy) |
 | Another kind of Linux | No ready-made download | [Build it yourself](desktop/README.md#build-and-run) |
 
 **Which Mac do I have?** Open the Apple menu and choose **About This Mac**. If you see **Chip**, get the Apple version. If you see **Processor**, get the Intel version. Both need macOS 14 or later.
 
 There is no Windows version, but you can connect to Windows computers. The [changelog](CHANGELOG.md) lists what's new.
 
+**New in v0.3.4.** Share your Mac's [microphone](#try-the-microphone-on-a-mac) and [camera](#try-the-camera-on-a-mac) with an RDP desktop for a Zoom call. Both features are experimental and start off.
+
+The Arch Linux package now includes an optional [camera receiver](docs/media-passthrough.md#receive-the-mac-camera-on-arch-linux). Enable it on the remote Linux desktop to use your Mac's camera there. The Linux app can't share the Linux computer's own camera or microphone yet.
+
 ## Install on the Mac
 
 1. **Download** the ZIP file for your Mac from the table above.
-2. **Check the download.** This makes sure your file is the same one published here. Download [`SHA256SUMS`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/SHA256SUMS) to the same folder. Then open the Terminal app and paste this:
+2. **Check the download.** This makes sure your file is the same one published here. Download [`SHA256SUMS`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.4/SHA256SUMS) to the same folder. Then open the Terminal app and paste this:
 
    ```sh
    cd ~/Downloads
@@ -63,8 +67,8 @@ A Mac managed by a company or school can block both methods. Ask its administrat
 
    ```sh
    cd ~/Downloads
-   curl -LO https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/sheprdr-0.3.0-1-x86_64.pkg.tar.zst
-   curl -LO https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.0/SHA256SUMS
+   curl -LO https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.4/sheprdr-0.3.4-1-x86_64.pkg.tar.zst
+   curl -LO https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.4/SHA256SUMS
    sha256sum --ignore-missing -c SHA256SUMS
    ```
 
@@ -72,7 +76,7 @@ A Mac managed by a company or school can block both methods. Ask its administrat
 2. **Install it.** Quit Sheprdr if it's already open, then run:
 
    ```sh
-   sudo pacman -U ./sheprdr-0.3.0-1-x86_64.pkg.tar.zst
+   sudo pacman -U ./sheprdr-0.3.4-1-x86_64.pkg.tar.zst
    ```
 
 3. **Open it.** Choose **Sheprdr** from your app launcher.
@@ -220,11 +224,13 @@ Camera sharing is experimental and starts off. Windows requires RDP camera redir
 1. In **Settings → Audio & Video**, select a camera and quality. **Preview Camera** shows local video only. Leave the tab to stop previewing.
 2. Enable camera sharing for new RDP connections. Connect or reconnect the desktop. On Linux, set up the receiver once so it starts with the remote desktop.
 3. Click the camera button on the desktop tile. Check the device and destination and approve access. On Linux, wait for **Sending** before opening Zoom. Select **Sheprdr Camera** in the remote app. On Windows, the name may end in **(redirected)**.
-4. Click the camera again to stop video or **Stop All** to stop both camera and microphone. Closing Zoom alone leaves the Linux receiver streaming.
+4. Click the camera again to stop video or **Stop All** to stop both camera and microphone. Locking the Mac, switching users or sleeping stops both too. Closing Zoom alone leaves the Linux receiver streaming.
 
 **Waiting for desktop support** means the remote desktop hasn't negotiated the camera channel. **Ready** means Sheprdr announced the camera. **Capturing** means the desktop opened a stream. **Sending** means Sheprdr wrote at least one picture to that stream. If Zoom shows no picture, open **More → Connection Doctor** for the latest request status and frame counts.
 
-Use **More → Select Camera** for a desktop-specific camera or quality. Remote video requires hardware H.264 encoding on the Mac. See the [camera test checklist](docs/media-passthrough.md#test-the-mac-camera) for the remaining hardware checks.
+Use **More → Select Camera** for a desktop-specific camera or quality. Remote video requires hardware H.264 encoding on the Mac.
+
+Sharing has shown live video from an Intel Mac in Windows Camera and Zoom on Windows 11, and in Zoom on Arch Linux over xrdp. Nobody has tried it from an Apple Silicon Mac yet. See the [camera test checklist](docs/media-passthrough.md#test-the-mac-camera) for the remaining hardware checks.
 
 ### Broadcast to selected desktops
 
@@ -329,6 +335,9 @@ For Linux, see [the Linux guide](desktop/README.md) for [clipboard sharing](desk
 
 - v0.2.0 was used on an Intel Mac and an M1 MacBook Air, both with macOS 14. Automated tests run on macOS 15 on both types of Mac. Sound, reconnecting after sleep and saved passwords have not been checked on Apple Silicon. Recovery tests use simulated sleep and route changes. Hardware sleep, roaming and server compatibility still need live validation.
 - macOS may ask for your Mac login password before Sheprdr reads a saved RDP password or Sunshine identity. **Allow** covers one read. **Always Allow** covers that entry for the installed build. Builds are ad-hoc signed, so macOS asks again after you install a new one. If a Sunshine stream times out while the prompt is open, approve it in the foreground and reconnect.
+- Camera sharing has been used by hand from one Intel Mac only. On another Mac, the Windows Camera app may show no picture even if Zoom works, because its fix recognizes only the video headers from that Intel encoder. If that happens, check the frame counts in **Connection Doctor** and [open an issue](https://github.com/jimdawdy-hub/sheprdr/issues).
+- Microphone sharing passed hands-on checks from one Intel Mac to an Arch Linux desktop, including a Zoom self test. No check with a Windows desktop or from an Apple Silicon Mac is recorded yet.
+- Once enabled, the Linux camera receiver should start when you log in to the remote desktop. Startup after a fresh login is still untested.
 - Sunshine clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
 - Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
 - The optional Thincast companion can miss the first keystroke after an xrdp desktop reconnects. Click inside the guest terminal first when using that companion. The native xrdp route passed the reconnect check. [Companion findings](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7254012154)
@@ -350,4 +359,4 @@ The new Linux client in `desktop/` uses [GPLv3](desktop/LICENSE).
 
 Sheprdr's original source is available under the [MIT License](LICENSE). Third-party dependencies and generated Wayland protocol files retain their own licenses and notices. The Mac bundle ships the application and dependency notices in `Contents/Resources/Licenses`, including the [GPLv3 license for the pinned Moonlight common library](https://github.com/moonlight-stream/moonlight-common-c/blob/f900dd4767759c7b9d0e93bcea666b55c69ea62f/LICENSE.txt).
 
-The [release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.0) includes `Sheprdr-0.3.0-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.
+The [release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.4) includes `Sheprdr-0.3.4-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.

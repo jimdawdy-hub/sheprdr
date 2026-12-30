@@ -1,5 +1,32 @@
 # Sheprdr changelog
 
+## [v.0.3.4](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.4) (2026-12-29)
+
+### Upgrading
+
+- The Arch package now includes the Mac camera receiver. It stays off until you enable it. The Linux app can't share the Linux computer's own camera or microphone yet.
+- macOS asks you to allow the new version and to approve each saved password again.
+- To use the microphone or camera, turn it on for new RDP connections in **Settings → Audio & Video**, then reconnect the desktop.
+
+### Mac
+
+- **Share your Mac's camera with an RDP desktop** (experimental). Choose the camera and quality in **Settings → Audio & Video**, then click the camera on the desktop's tile. The desktop sees it as **Sheprdr Camera**.
+- **Share your Mac's microphone with an RDP desktop** (experimental), with echo cancellation, a local level test and optional shortcuts.
+- Both start off and ask before sharing. **Stop All** in the banner ends both, and so does locking the Mac, switching users or sleeping.
+- **Connection Doctor** shows microphone and camera activity, including pictures requested, sent and refused.
+- **About Sheprdr** now shows a different version for each build.
+
+### Arch Linux desktops you connect to
+
+- [Set up the receiver](docs/media-passthrough.md#receive-the-mac-camera-on-arch-linux) once to use your Mac's camera in Zoom over xrdp. You can stop sharing and share again from the Mac without reopening anything on Linux.
+
+### Not checked yet
+
+- Camera sharing has been used by hand from one Intel Mac, in Windows Camera and Zoom on Windows 11 and in Zoom on Arch Linux. Nobody has tried it from an Apple Silicon Mac.
+- On other Macs, the Windows Camera app may show no picture even if Zoom works.
+- The Linux receiver has not been checked after a fresh login.
+- Microphone sharing passed hands-on checks from one Intel Mac to an Arch Linux desktop, including a Zoom self test. No check with a Windows desktop or from an Apple Silicon Mac is recorded yet.
+
 ## [v.0.3.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.0) (2026-12-27)
 
 ### Upgrading
