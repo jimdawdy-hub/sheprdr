@@ -73,11 +73,25 @@ enum GuestPointerEvent: Equatable {
     case wheel(vertical: Int, horizontal: Int, at: GuestPixel)
 }
 
-enum MicrophoneCommand: String, CaseIterable {
+enum MediaCommand: String, CaseIterable {
     case share = "Share Microphone"
     case stop = "Stop Sharing Microphone"
     case stopAll = "Stop All Media Sharing"
     case select = "Select Microphone"
+    case shareCamera = "Share Camera"
+    case stopCamera = "Stop Sharing Camera"
+    case selectCamera = "Select Camera"
+
+    func detail(microphone: String?, camera: String?, selected: String?) -> String {
+        switch self {
+        case .stop: return microphone ?? "Off"
+        case .stopCamera: return camera ?? "Off"
+        case .stopAll:
+            if let microphone, let camera, microphone != camera { return microphone + " · " + camera }
+            return microphone ?? camera ?? "Off"
+        default: return selected ?? "Off"
+        }
+    }
 }
 
 enum NativeInputEffect: Equatable {
@@ -89,7 +103,7 @@ enum NativeInputEffect: Equatable {
     case zoom
     case mac
     case disconnect(DesktopInputTarget)
-    case microphone(MicrophoneCommand)
+    case media(MediaCommand)
     case key(DesktopInputTarget, UInt16, down: Bool, repeat: Bool)
     case pointer(DesktopInputTarget, GuestPointerEvent)
 }
@@ -98,7 +112,7 @@ struct NativeInputRouter {
     let zoom: NativeShortcut
     let mac: NativeShortcut
     let numberShortcuts: Bool
-    var microphoneShortcuts: [MicrophoneCommand: NativeShortcut] = [:]
+    var mediaShortcuts: [MediaCommand: NativeShortcut] = [:]
 
     static let moonlightDisconnect = NativeShortcut(modifiers: [.shift, .control, .option], key: 0x0c)
 
@@ -116,27 +130,27 @@ struct NativeInputRouter {
         self.numberShortcuts = numberShortcuts
     }
 
-    mutating func setMicrophoneShortcuts(_ values: [MicrophoneCommand: String]) throws {
+    mutating func setMediaShortcuts(_ values: [MediaCommand: String]) throws {
         var updated = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: numberShortcuts)
-        for command in MicrophoneCommand.allCases {
-            try updated.bindMicrophone(command, to: values[command])
+        for command in MediaCommand.allCases {
+            try updated.bindMedia(command, to: values[command])
         }
-        microphoneShortcuts = updated.microphoneShortcuts
+        mediaShortcuts = updated.mediaShortcuts
     }
 
     // A configuration edited outside Settings can conflict with saved local
     // shortcuts. Preserve the usable ones, giving Stop priority over Share.
-    mutating func restoreMicrophoneShortcuts(_ values: [MicrophoneCommand: String]) -> [MicrophoneCommand] {
-        microphoneShortcuts.removeAll()
-        var skipped: [MicrophoneCommand] = []
-        for command in [MicrophoneCommand.stopAll, .stop, .share, .select] {
-            do { try bindMicrophone(command, to: values[command]) }
+    mutating func restoreMediaShortcuts(_ values: [MediaCommand: String]) -> [MediaCommand] {
+        mediaShortcuts.removeAll()
+        var skipped: [MediaCommand] = []
+        for command in [MediaCommand.stopAll, .stop, .stopCamera, .share, .shareCamera, .select, .selectCamera] {
+            do { try bindMedia(command, to: values[command]) }
             catch { skipped.append(command) }
         }
         return skipped
     }
 
-    private mutating func bindMicrophone(_ command: MicrophoneCommand, to value: String?) throws {
+    private mutating func bindMedia(_ command: MediaCommand, to value: String?) throws {
         struct Conflict: LocalizedError {
             let shortcut: String
             var errorDescription: String? { "\(shortcut) is already assigned. Choose a different shortcut." }
@@ -149,7 +163,7 @@ struct NativeInputRouter {
               hostAction(shortcut, pasteKey: false) == nil else {
             throw Conflict(shortcut: key.displayString)
         }
-        microphoneShortcuts[command] = shortcut
+        mediaShortcuts[command] = shortcut
     }
 
     mutating func focus(_ target: DesktopInputTarget?) -> [NativeInputEffect] {
@@ -282,8 +296,8 @@ struct NativeInputRouter {
             default: break
             }
         }
-        if let command = microphoneShortcuts.first(where: { $0.value == shortcut })?.key {
-            return .microphone(command)
+        if let command = mediaShortcuts.first(where: { $0.value == shortcut })?.key {
+            return .media(command)
         }
         return nil
     }

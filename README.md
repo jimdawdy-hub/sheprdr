@@ -112,6 +112,8 @@ codesign --verify --deep --strict app/.build/Sheprdr.app
 
 `make native-deps` builds the pinned FreeRDP and Moonlight dependencies. Rerun it when upgrading to pick up self-contained Windows sign-in support and the audio and display channels. `make package-mac` produces an ad-hoc-signed bundle at `app/.build/Sheprdr.app` for the type of Mac that builds it, with the Mac clipboard helper, a signed Moonlight helper and the runtime libraries.
 
+**About Sheprdr** shows the version and build number. For downloads from the [Mac workflow](https://github.com/jimdawdy-hub/sheprdr/actions/workflows/mac.yml), the number in parentheses identifies the run. Run 117 is 0.3.1 (117), run 118 is 0.3.2 (118), and so on. Intel and Apple Silicon share a number. Retrying a run keeps it. Local builds count separately from the previous app in the same output directory. Removing that app resets the local count.
+
 ## Configure and launch
 
 On first launch, **VM Setup** opens with an empty workspace. Enter a hostname or IP address, or select a local network or Tailscale network and click **Scan**. Select a scan result to fill in the address and service. Sheprdr suggests a MagicDNS or local mDNS name when available and keeps the detected address for the connection.
@@ -210,6 +212,19 @@ Microphone sharing is experimental and starts off. In **Settings → Audio & Vid
 4. Click **Stop All** in the banner or click the same microphone again to revoke access. Locking the Mac, switching users or sleeping also stops sharing. Unlocking, waking, reconnecting or answering an old permission prompt never starts it again.
 
 Switching desktops and muting speakers keep the original destination by default. To use a different input for one desktop, choose **More → Select Microphone** on its tile. If the Mac's output changes, share again to use the new output for echo cancellation. During capture, **Connection Doctor** shows callback sizes and audio drops. See the [Mac microphone test checklist](docs/media-passthrough.md#test-the-mac-microphone) for hardware checks and troubleshooting.
+
+### Try the camera on a Mac
+
+Camera sharing is experimental and starts off. Windows requires RDP camera redirection. An Arch Linux desktop running xrdp needs the [optional camera receiver](docs/media-passthrough.md#receive-the-mac-camera-on-arch-linux).
+
+1. In **Settings → Audio & Video**, select a camera and quality. **Preview Camera** shows local video only. Leave the tab to stop previewing.
+2. Enable camera sharing for new RDP connections. Connect or reconnect the desktop. On Linux, set up the receiver once so it starts with the remote desktop.
+3. Click the camera button on the desktop tile. Check the device and destination and approve access. On Linux, wait for **Sending** before opening Zoom. Select **Sheprdr Camera** in the remote app. On Windows, the name may end in **(redirected)**.
+4. Click the camera again to stop video or **Stop All** to stop both camera and microphone. Closing Zoom alone leaves the Linux receiver streaming.
+
+**Waiting for desktop support** means the remote desktop hasn't negotiated the camera channel. **Ready** means Sheprdr announced the camera. **Capturing** means the desktop opened a stream. **Sending** means Sheprdr wrote at least one picture to that stream. If Zoom shows no picture, open **More → Connection Doctor** for the latest request status and frame counts.
+
+Use **More → Select Camera** for a desktop-specific camera or quality. Remote video requires hardware H.264 encoding on the Mac. See the [camera test checklist](docs/media-passthrough.md#test-the-mac-camera) for the remaining hardware checks.
 
 ### Broadcast to selected desktops
 

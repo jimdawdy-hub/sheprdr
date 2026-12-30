@@ -22,19 +22,35 @@ private func makeRouter() -> NativeInputRouter {
     )
 }
 
-@Test func microphoneShortcutsStayLocalEvenDuringGuestInputAndNeverReplaceExistingShortcuts() {
-    for command in MicrophoneCommand.allCases {
+@Test func stopAllNamesTheSharedDesktopsOrShowsOff() {
+    #expect(MediaCommand.stopAll.detail(microphone: nil, camera: nil, selected: "Office") == "Off")
+    #expect(MediaCommand.stopAll.detail(microphone: "Office", camera: "Laptop", selected: nil) == "Office · Laptop")
+    #expect(MediaCommand.stopAll.detail(microphone: "Office", camera: "Office", selected: nil) == "Office")
+    #expect(MediaCommand.stopCamera.detail(microphone: "Office", camera: nil, selected: "PC") == "Off")
+    #expect(MediaCommand.shareCamera.detail(microphone: nil, camera: "Laptop", selected: "PC") == "PC")
+}
+
+@Test func cameraShortcutsStayLocalAndStopHasPriority() {
+    var router = makeRouter()
+    let skipped = router.restoreMediaShortcuts([.shareCamera: "ctrl+cmd+b", .stopCamera: "ctrl+cmd+b",
+                                                .selectCamera: "ctrl+cmd+e"])
+    #expect(skipped == [.shareCamera])
+    #expect(Set(router.mediaShortcuts.keys) == [.stopCamera, .selectCamera])
+}
+
+@Test func mediaShortcutsStayLocalEvenDuringGuestInputAndNeverReplaceExistingShortcuts() {
+    for command in MediaCommand.allCases {
         var router = makeRouter()
-        router.microphoneShortcuts = [command: NativeShortcut(modifiers: [.control, .command], key: keyM)]
+        router.mediaShortcuts = [command: NativeShortcut(modifiers: [.control, .command], key: keyM)]
         _ = router.focus(desktop)
         _ = router.modifier(code: leftControl, down: true)
         _ = router.modifier(code: leftCommand, down: true)
-        #expect(router.key(code: keyM, down: true) == [.microphone(command)])
+        #expect(router.key(code: keyM, down: true) == [.media(command)])
         #expect(router.key(code: keyM, down: true, repeat: true).isEmpty)
         #expect(router.key(code: keyM, down: false).isEmpty)
         #expect(router.modifier(code: leftControl, down: false).isEmpty)
         #expect(router.modifier(code: leftCommand, down: false).isEmpty)
-        router.microphoneShortcuts = [command: router.zoom]
+        router.mediaShortcuts = [command: router.zoom]
         _ = router.modifier(code: leftShift, down: true)
         _ = router.modifier(code: leftControl, down: true)
         _ = router.modifier(code: leftOption, down: true)
@@ -44,32 +60,32 @@ private func makeRouter() -> NativeInputRouter {
 
 @Test func microphoneKeybindingEditorRejectsCollisionsAndAllowsUnassignedKeys() throws {
     var router = makeRouter()
-    try router.setMicrophoneShortcuts([.share: "ctrl+cmd+m", .stop: "", .stopAll: "ctrl+cmd+shift+m"])
-    let previous = router.microphoneShortcuts
+    try router.setMediaShortcuts([.share: "ctrl+cmd+m", .stop: "", .stopAll: "ctrl+cmd+shift+m"])
+    let previous = router.mediaShortcuts
     #expect(previous.count == 2 && previous[.share]?.key == keyM)
     for reserved in ["ctrl+opt+shift+q", "ctrl+opt+shift+z", "cmd+1", "ctrl+cmd+p",
                      "cmd+v", "cmd+shift+v", "cmd+q", "ctrl+cmd+f", "nonsense"] {
-        #expect(throws: (any Error).self) { try router.setMicrophoneShortcuts([.select: reserved]) }
+        #expect(throws: (any Error).self) { try router.setMediaShortcuts([.select: reserved]) }
     }
     #expect(throws: (any Error).self) {
-        try router.setMicrophoneShortcuts([.share: "cmd+ctrl+m", .stop: "ctrl+cmd+m"])
+        try router.setMediaShortcuts([.share: "cmd+ctrl+m", .stop: "ctrl+cmd+m"])
     }
-    #expect(router.microphoneShortcuts == previous)
-    try router.setMicrophoneShortcuts([:])
-    #expect(router.microphoneShortcuts.isEmpty)
+    #expect(router.mediaShortcuts == previous)
+    try router.setMediaShortcuts([:])
+    #expect(router.mediaShortcuts.isEmpty)
 }
 
-@Test func restoringMicrophoneShortcutsKeepsStopAndReportsOnlyConflicts() {
+@Test func restoringMediaShortcutsKeepsStopAndReportsOnlyConflicts() {
     var router = makeRouter()
-    let skipped = router.restoreMicrophoneShortcuts([
+    let skipped = router.restoreMediaShortcuts([
         .share: "ctrl+opt+shift+z", .select: "nonsense",
         .stop: "ctrl+cmd+m", .stopAll: "ctrl+cmd+shift+m"
     ])
     #expect(Set(skipped) == [.share, .select])
-    #expect(Set(router.microphoneShortcuts.keys) == [.stop, .stopAll])
-    let duplicate = router.restoreMicrophoneShortcuts([.share: "ctrl+cmd+m", .stop: "cmd+ctrl+m"])
+    #expect(Set(router.mediaShortcuts.keys) == [.stop, .stopAll])
+    let duplicate = router.restoreMediaShortcuts([.share: "ctrl+cmd+m", .stop: "cmd+ctrl+m"])
     #expect(duplicate == [.share])
-    #expect(Set(router.microphoneShortcuts.keys) == [.stop])
+    #expect(Set(router.mediaShortcuts.keys) == [.stop])
 }
 
 @Test func paletteChordNeverLeaksKeysOrModifiersToACapturedGuest() {

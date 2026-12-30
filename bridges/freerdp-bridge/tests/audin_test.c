@@ -1,10 +1,12 @@
 #include "media_peer.h"
 #include "../rdp_audin.h"
+#include <freerdp/channels/rdpecam.h>
 
-// A build with no system microphone providers would otherwise return NULL
+// A build with no system input providers would otherwise return NULL
 // even if the application accidentally asked FreeRDP to load one.
 static PVIRTUALCHANNELENTRY checked_addin(LPCSTR name, LPCSTR subsystem, LPCSTR type, DWORD flags) {
     assert(!subsystem || strcmp(name, AUDIN_CHANNEL_NAME));
+    assert(!subsystem || strcmp(name, RDPECAM_CHANNEL_NAME));
     return freerdp_channels_load_static_addin_entry(name, subsystem, type, flags);
 }
 
@@ -37,6 +39,7 @@ static void connect_guest(Guest *guest, SheprdrMedia *media, const char *tile) {
     rdpSettings *settings = guest->peer.context->settings;
     assert(freerdp_client_load_addins(guest->peer.context->channels, settings));
     assert(freerdp_settings_get_bool(settings, FreeRDP_AudioCapture));
+    assert(!freerdp_dynamic_channel_collection_find(settings, RDPECAM_CHANNEL_NAME));
     assert(freerdp_settings_get_bool(settings, FreeRDP_SynchronousDynamicChannels));
     const ADDIN_ARGV *args = freerdp_dynamic_channel_collection_find(settings, AUDIN_CHANNEL_NAME);
     assert(args && args->argc == 3 && !strcmp(args->argv[1], "sys:sheprdr") &&
@@ -230,6 +233,13 @@ static void send_on_arrival(SheprdrMedia *media) {
 }
 
 int main(void) {
+    if (!load_addin(RDPECAM_CHANNEL_NAME, NULL, NULL, FREERDP_ADDIN_CHANNEL_DYNAMIC)) {
+        fprintf(stderr, "Missing the application camera channel in the RDP bridge\n");
+        abort();
+    }
+    assert(load_addin(RDPECAM_CHANNEL_NAME, "sheprdr", NULL, 0));
+    assert(!load_addin(RDPECAM_CHANNEL_NAME, "avfoundation", NULL, 0));
+    assert(!load_addin(RDPECAM_CHANNEL_NAME, "v4l", NULL, 0));
     assert(load_addin(AUDIN_CHANNEL_NAME, "sheprdr", NULL, 0));
     assert(!load_addin(AUDIN_CHANNEL_NAME, "mac", NULL, 0));
     assert(!load_addin(AUDIN_CHANNEL_NAME, "pulse", NULL, 0));

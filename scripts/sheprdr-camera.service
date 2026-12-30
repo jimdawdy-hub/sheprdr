@@ -1,0 +1,13 @@
+[Unit]
+Description=Receive a camera shared from Sheprdr on this xrdp desktop
+PartOf=graphical-session.target
+ConditionEnvironment=XRDP_SESSION
+ConditionEnvironment=DISPLAY
+
+[Service]
+ExecStart=%h/.local/bin/sheprdr-camera --background
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

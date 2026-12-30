@@ -51,6 +51,26 @@ private func accessoryCard(_ kind: WorkspaceConfig.Kind = .rdp, width: CGFloat =
     #expect(!speaker.isEnabled && speaker.state == .off)
 }
 
+@Test @MainActor func tileMediaButtonsStayImageOnlyAfterTurningOnAndOff() throws {
+    let card = try accessoryCard()
+    for active in [true, false] {
+        card.audible = active
+        card.showMicrophone(active ? .capturing : .off)
+        card.showCamera(active ? .capturing : .off)
+        for (button, action) in [
+            (card.speakerButton, active ? "Mute desktop audio" : "Unmute desktop audio"),
+            (card.microphoneButton, active ? "Stop Sharing Microphone" : "Share Microphone"),
+            (card.cameraButton, active ? "Stop Sharing Camera" : "Share Camera")
+        ] {
+            #expect(button.image != nil)
+            #expect(button.imagePosition == .imageOnly, "\(action)")
+            #expect(button.title.contains(action))
+            #expect(button.toolTip == button.title)
+            #expect(button.accessibilityLabel() == button.title)
+        }
+    }
+}
+
 @Test @MainActor func tileAccessoriesKeepClipboardPolicyAcrossSessionAndLayoutChanges() throws {
     let card = try accessoryCard()
     let button = card.sendClipboard

@@ -63,6 +63,13 @@ native-sdk: test-native-rdp test-native-moonlight
 native-xcframeworks: native-sdk
 	$(PYTHON) scripts/package-mac.py --prefix "$(RDP_PREFIX)" xcframeworks "$(XCFRAMEWORK_DIR)"
 
+# SwiftPM can reuse Swift callers compiled against an older C struct layout.
+# Expand after staging, using only header contents so archive changes just relink.
+NATIVE_HEADER_FLAGS = -Xcc -DSHEPRDR_NATIVE_HEADERS_$(firstword $(shell \
+	for header in "$(XCFRAMEWORK_DIR)"/Sheprdr-*.xcframework/*/Headers/*.h; do \
+		if test -f "$$header"; then cksum < "$$header"; fi; \
+	done | cksum))
+
 # SwiftPM tracks the pkg-config flags but misses changes to the static archives.
 # Relink the generated products while retaining the compiled Swift objects.
 # Only forward output location options to swift build. Test filters belong to swift test.
@@ -84,7 +91,8 @@ test-native: native-xcframeworks test-native-frame test-native-media
 		export PKG_CONFIG_PATH="$(XCFRAMEWORK_DIR)/pkgconfig:$(RDP_PREFIX)/lib/pkgconfig$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}"; \
 		$(call prepare-native-link,debug) && \
 		rm -f "$$bin_dir/SheprdrPackageTests.xctest/Contents/MacOS/SheprdrPackageTests" && \
-		$(SWIFT) test --package-path app --disable-xctest -Xlinker -rpath -Xlinker "$(RDP_PREFIX)/lib" $(SWIFT_FLAGS))
+		$(SWIFT) test --package-path app --disable-xctest $(NATIVE_HEADER_FLAGS) \
+			-Xlinker -rpath -Xlinker "$(RDP_PREFIX)/lib" $(SWIFT_FLAGS))
 
 package-mac: native-xcframeworks
 	mkdir -p "$(CURDIR)/cliphub/bin"
@@ -94,7 +102,7 @@ package-mac: native-xcframeworks
 		export PKG_CONFIG_PATH="$(XCFRAMEWORK_DIR)/pkgconfig:$(RDP_PREFIX)/lib/pkgconfig$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}"; \
 		$(call prepare-native-link,release) && \
 		$(SWIFT) build --package-path app -c release --product SheprdrCompanion \
-			-Xlinker -headerpad_max_install_names $(SWIFT_FLAGS) && \
+			$(NATIVE_HEADER_FLAGS) -Xlinker -headerpad_max_install_names $(SWIFT_FLAGS) && \
 		$(PYTHON) scripts/package-mac.py --prefix "$(RDP_PREFIX)" bundle "$(MAC_APP)" \
 			"$$bin_dir/SheprdrCompanion" "$(CURDIR)/cliphub/bin/cliphub-mac" "$(CURDIR)/app/.build/checkouts/TOMLDecoder" && \
 		$(PYTHON) scripts/tests/test_package_mac.py "$(MAC_APP)" --linked "$$bin_dir/SheprdrCompanion" "$(XCFRAMEWORK_DIR)")

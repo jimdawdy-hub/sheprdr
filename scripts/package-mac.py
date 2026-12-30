@@ -2,6 +2,7 @@
 """Assemble SDK artifacts and an ad-hoc signed app bundle for this Mac's architecture."""
 
 import argparse
+import os
 from pathlib import Path
 import platform
 import plistlib
@@ -145,6 +146,28 @@ def runtime_libraries(prefix, frameworks, binary, helpers, licenses):
         run("codesign", "--force", "--sign", "-", helper)
 
 
+def app_info(destination):
+    info = plistlib.loads((ROOT / "app/Info.plist").read_bytes())
+    series, patch = info["CFBundleShortVersionString"].rsplit(".", 1)
+    if "SHEPRDR_MAC_RUN_BASE" in os.environ:
+        # Both architectures and any retries share the same workflow number.
+        base = int(os.environ["SHEPRDR_MAC_RUN_BASE"])
+        build = int(os.environ["GITHUB_RUN_NUMBER"])
+    else:
+        base = int(info["CFBundleVersion"])
+        previous = destination / "Contents/Info.plist"
+        build = base + 1
+        if previous.is_file():
+            prior = plistlib.loads(previous.read_bytes())
+            if prior.get("CFBundleIdentifier") == info["CFBundleIdentifier"]:
+                build = max(build, int(prior["CFBundleVersion"]) + 1)
+    if build <= base:
+        raise ValueError("Mac build number must exceed the configured base")
+    info["CFBundleShortVersionString"] = f"{series}.{int(patch) + build - base}"
+    info["CFBundleVersion"] = str(build)
+    return info
+
+
 def bundle(prefix, destination, executable, helper, swift_checkout):
     if destination.suffix != ".app" or destination.exists() and not destination.is_dir():
         raise RuntimeError("Bundle output must be an .app directory")
@@ -158,7 +181,7 @@ def bundle(prefix, destination, executable, helper, swift_checkout):
         licenses = contents / "Resources" / "Licenses"
         for directory in (macos, helpers, frameworks, licenses):
             directory.mkdir(parents=True)
-        shutil.copy2(ROOT / "app" / "Info.plist", contents / "Info.plist")
+        (contents / "Info.plist").write_bytes(plistlib.dumps(app_info(destination)))
         shutil.copy2(ROOT / "assets" / "icon" / "Sheprdr.icns", contents / "Resources" / "Sheprdr.icns")
         app_executable = macos / "Sheprdr"
         app_helper = macos / "cliphub-mac"

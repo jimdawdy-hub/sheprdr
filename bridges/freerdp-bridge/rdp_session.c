@@ -1,5 +1,6 @@
 #include "sheprdr_rdp.h"
 #include "rdp_audin.h"
+#include "rdp_camera.h"
 #include "rdp_clipboard.h"
 
 #include <freerdp/addin.h>
@@ -63,8 +64,9 @@ struct SheprdrRDPSession {
     DisplayControl display; // Protected by input_lock, shared with the channel callbacks.
     RDPPasteboard clipboard;
     SheprdrRDPAudio audio;
-    SheprdrMediaSession *microphone;
+    SheprdrMediaSession *microphone, *camera;
     RDPAudin mic;
+    RDPCamera *video;
     HANDLE wake, input_finished;
     size_t dequeue_index, input_count;
     InputEvent input[input_capacity];
@@ -170,7 +172,19 @@ static UINT VCAPITYPE microphone_entry(PFREERDP_AUDIN_DEVICE_ENTRY_POINTS entry)
     return rdp_audin_register(entry, &context->owner->mic, context->owner->microphone);
 }
 
+static UINT VCAPITYPE camera_entry(IDRDYNVC_ENTRY_POINTS *entries) {
+    const SessionContext *context = (const SessionContext *)entries->GetRdpContext(entries);
+    if (!context || !context->owner) return CHANNEL_RC_BAD_CHANNEL_HANDLE;
+    SheprdrRDPSession *session = context->owner;
+    return rdp_camera_register(entries, &session->video, session->camera, session->wake);
+}
+
 static PVIRTUALCHANNELENTRY load_addin(LPCSTR name, LPCSTR subsystem, LPCSTR type, DWORD flags) {
+    if (!strcmp(name, RDPECAM_CHANNEL_NAME)) {
+        if (subsystem)
+            return !strcmp(subsystem, "sheprdr") ? WINPR_FUNC_PTR_CAST(&rdp_camera_entry, PVIRTUALCHANNELENTRY) : NULL;
+        return (flags & FREERDP_ADDIN_CHANNEL_DYNAMIC) ? WINPR_FUNC_PTR_CAST(&camera_entry, PVIRTUALCHANNELENTRY) : NULL;
+    }
     if (subsystem && !strcmp(name, AUDIN_CHANNEL_NAME))
         return !strcmp(subsystem, "sheprdr") ? WINPR_FUNC_PTR_CAST(&microphone_entry, PVIRTUALCHANNELENTRY) : NULL;
     if (subsystem && !strcmp(name, RDPSND_CHANNEL_NAME) && !strcmp(subsystem, "sheprdr"))
@@ -420,6 +434,8 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
     rdpSettings *settings = instance->context->settings;
     const char *const audio[] = {RDPSND_CHANNEL_NAME, "sys:sheprdr", "format:1"};
     const char *const input[] = {AUDIN_CHANNEL_NAME, "sys:sheprdr", "format:1"};
+    const char *const video[] = {RDPECAM_CHANNEL_NAME, "sys:sheprdr"};
+    if (options->microphone && options->camera && options->microphone != options->camera) return false;
     return freerdp_settings_set_string(settings, FreeRDP_ServerHostname, options->host) &&
         freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, options->port) &&
         freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, options->width) &&
@@ -436,11 +452,11 @@ static bool configure(freerdp *instance, const SheprdrRDPOptions *options) {
         freerdp_settings_set_bool(settings, FreeRDP_ExternalCertificateManagement,
                                   options->certificate_sha256 != NULL || options->password != NULL) &&
         freerdp_settings_set_bool(settings, FreeRDP_AudioCapture, options->microphone != NULL) &&
-        // AUDIN's receiver is borrowed until Close. Keep Open, Close, format
-        // changes and sends on the same transport worker in this FreeRDP pin.
-        (!options->microphone ||
-         (freerdp_settings_set_bool(settings, FreeRDP_SynchronousDynamicChannels, TRUE) &&
-          freerdp_client_add_dynamic_channel(settings, ARRAYSIZE(input), input))) &&
+        // Both input channels borrow callbacks until Close. Serialize sends with Close.
+        ((!options->microphone && !options->camera) ||
+         freerdp_settings_set_bool(settings, FreeRDP_SynchronousDynamicChannels, TRUE)) &&
+        (!options->microphone || freerdp_client_add_dynamic_channel(settings, ARRAYSIZE(input), input)) &&
+        (!options->camera || freerdp_client_add_dynamic_channel(settings, ARRAYSIZE(video), video)) &&
         freerdp_settings_set_bool(settings, FreeRDP_RemoteConsoleAudio, FALSE) &&
         freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, options->audio.receive != NULL) &&
         (!options->audio.receive ||
@@ -566,6 +582,8 @@ static void run_connection(SheprdrRDPSession *session) {
         DWORD delay = service_resize(session, GetTickCount64());
         const DWORD audio_delay = rdp_audin_service(&session->mic, GetTickCount64());
         if (audio_delay < delay) delay = audio_delay;
+        const DWORD video_delay = rdp_camera_service(session->video, GetTickCount64());
+        if (video_delay < delay) delay = video_delay;
         const DWORD event_result = WaitForMultipleObjects(count + 1, handles, FALSE, delay);
         if (event_result == WAIT_TIMEOUT) continue;
         if (event_result == WAIT_FAILED || atomic_load(&session->stopping) ||
@@ -585,7 +603,7 @@ static void *transport_worker(void *value) {
         run_connection(session);
     }
     const SessionContext *context = (const SessionContext *)session->instance->context;
-    sheprdr_media_disconnect(session->microphone);
+    sheprdr_media_disconnect(session->microphone ? session->microphone : session->camera);
     atomic_store(&session->protocol_error, !connected && context->nla_needs_credentials
         ? FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS
         : freerdp_get_last_error(session->instance->context));
@@ -614,6 +632,7 @@ static SheprdrRDPSession *start_session(const SheprdrRDPOptions *options,
     session->dynamic_resolution = options->dynamic_resolution;
     session->audio = options->audio;
     session->microphone = options->microphone;
+    session->camera = options->camera;
     session->has_pin = options->certificate_sha256 != NULL;
     if ((session->has_pin && !parse_pin(options->certificate_sha256, session->pin)) ||
         pthread_mutex_init(&session->input_lock, NULL) != 0) {
@@ -675,7 +694,7 @@ bool sheprdr_rdp_submit_microphone(SheprdrRDPSession *session, uint64_t capture,
 void sheprdr_rdp_begin_stop(SheprdrRDPSession *session) {
     if (!session) return;
     atomic_store(&session->stopping, true);
-    sheprdr_media_disconnect(session->microphone);
+    sheprdr_media_disconnect(session->microphone ? session->microphone : session->camera);
     SetEvent(session->wake);
 }
 

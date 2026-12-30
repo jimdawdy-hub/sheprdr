@@ -24,6 +24,8 @@ jobs:
         shell: bash
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
+      # Run 116 was the last Mac package labelled 0.3.0. Forks start from run 1.
+      SHEPRDR_MAC_RUN_BASE: ${{ github.repository == 'jimdawdy-hub/sheprdr' && '116' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

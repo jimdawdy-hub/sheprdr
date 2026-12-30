@@ -28,9 +28,10 @@ typedef struct {
     const char *certificate_sha256;
     bool dynamic_resolution;
     SheprdrRDPAudio audio;
-    // Optional app-controlled input. Keep this connection's media session alive
-    // until destroy returns. A NULL session omits microphone redirection.
+    // Use the same media session for both inputs on one desktop. A NULL field
+    // omits that channel. Keep the media session alive until destroy returns.
     SheprdrMediaSession *microphone;
+    SheprdrMediaSession *camera;
 } SheprdrRDPOptions;
 
 typedef enum {

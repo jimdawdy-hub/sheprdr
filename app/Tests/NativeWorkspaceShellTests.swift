@@ -68,7 +68,8 @@ struct NativeWorkspaceShellTests {
         var synchronizedCaps = [Bool]()
         func synchronizeKeys(capsLock: Bool) { synchronizedCaps.append(capsLock) }
         var audioEvents = [Bool]()
-        var microphone: MicrophoneRoute?
+        var microphone: MediaRoute?
+        var camera: MediaRoute?
         func setAudioEnabled(_ enabled: Bool) { audioEvents.append(enabled) }
         var disconnected = false
         func disconnect() { disconnected = true }
@@ -191,9 +192,10 @@ struct NativeWorkspaceShellTests {
         }
     }
 
-    @Test func microphoneSettingsRequireExplicitTestingAndStopOnTabChange() async throws {
+    @Test func mediaSettingsRequireExplicitTestingAndStopOnTabChange() async throws {
         let input = TestMicrophone()
-        try await withWorkspace(prepare: { $0.microphone.input = input }) { window in
+        let camera = TestCamera()
+        try await withWorkspace(prepare: { $0.microphone.input = input; $0.camera.input = camera }) { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
             let settings = try #require(buttons("Settings", in: window).first)
             settings.performClick(nil)
@@ -208,6 +210,15 @@ struct NativeWorkspaceShellTests {
             bar.selectedSegment = 4
             _ = bar.sendAction(bar.action, to: bar.target)
             #expect(editor.title == "Audio & Video" && input.requests.isEmpty)
+            let cameraEnable = try #require(buttons("Enable camera sharing on new RDP connections", in: editor).first)
+            #expect(cameraEnable.state == .off && camera.requests.isEmpty)
+            cameraEnable.performClick(nil)
+            #expect(shell.camera.enabled && camera.requests.isEmpty)
+            let preview = try #require(buttons("Preview Camera", in: editor).first)
+            preview.performClick(nil)
+            try #require(camera.requests.count == 1)
+            camera.requests[0](true)
+            #expect(camera.running && camera.starts.first?.2 == nil && shell.camera.owner == nil)
             let enable = try #require(buttons("Enable microphone sharing on new RDP connections", in: editor).first)
             #expect(enable.state == .off)
             enable.performClick(nil)
@@ -221,6 +232,73 @@ struct NativeWorkspaceShellTests {
             reopened.selectedSegment = 1
             _ = reopened.sendAction(reopened.action, to: reopened.target)
             #expect(!input.running && !shell.microphone.testing)
+            #expect(!camera.running && !shell.camera.previewing)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func cameraButtonConfirmsAndLockStopsEvenDuringPermission(pending: Bool) async throws {
+        let input = TestCamera()
+        let screen = TestScreenEvents()
+        try await withWorkspace(prepare: { shell in
+            shell.camera.input = input
+            shell.camera.enabled = true
+            shell.screenEvents = screen
+            shell.presentAlert = { alert in
+                #expect(alert.messageText.contains(input.usb.name))
+                return .alertFirstButtonReturn
+            }
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let grid = try #require(window.contentView?.subviews.compactMap { $0 as? NativeGuestGrid }.first)
+            let card = try #require(grid.documentView?.subviews.compactMap { $0 as? NativeTileCard }.first { $0.tile.kind == .rdp })
+            let session = try attachReady(card, to: window)
+            let route = try #require(shell.microphone.routeForConnection(card.tile.id, generation: 1, cameraEnabled: true))
+            session.camera = route
+            #expect(input.requests.isEmpty && !card.cameraButton.isHidden)
+            card.cameraButton.performClick(nil)
+            let reply = try #require(input.requests.first)
+            let banner = try #require(window.contentView?.subviews.compactMap { $0 as? NSButton }
+                .first { $0.title.contains("Stop All") && $0.title.contains(card.tile.label) })
+            #expect(!banner.isHidden && card.cameraButton.toolTip?.contains("Waiting") == true)
+            if !pending {
+                reply(true)
+                #expect(!input.running && shell.camera.state == .waitingForDesktop)
+                let grant = sheprdr_media_status(route.raw, SHEPRDR_CAMERA).grant
+                try #require(sheprdr_media_guest_open_camera(route.raw, grant) != 0)
+                shell.camera.refresh()
+                #expect(input.running && card.cameraButton.toolTip?.contains("Capturing") == true)
+                card.speakerButton.performClick(nil)
+                #expect(input.running)
+            }
+            screen.post(name: .init("com.apple.screenIsLocked"), object: nil)
+            if pending { reply(true) }
+            #expect(!input.running && shell.camera.owner == nil && banner.isHidden)
+            #expect(sheprdr_media_status(route.raw, SHEPRDR_CAMERA).grant == 0)
+        }
+    }
+
+    @Test func stopAllNamesAndRevokesIndependentlyRoutedDevices() async throws {
+        let input = TestCamera()
+        let mic = TestMicrophone()
+        try await withWorkspace(prepare: { workspace in
+            workspace.microphone.input = mic
+            workspace.camera.input = input
+            workspace.camera.enabled = true
+        }) { window in
+            let shell = try #require(window.delegate as? NativeWorkspace)
+            let audio = try #require(shell.microphone.connect("audio", generation: 1))
+            let video = try #require(shell.microphone.routeForConnection("video", generation: 1, cameraEnabled: true))
+            shell.microphone.share(audio, label: "Office", device: mic.usb) { _ in true }
+            shell.camera.share(video, label: "Laptop", device: input.usb) { _ in true }
+            mic.requests[0](true)
+            input.requests[0](true)
+            let banner = try #require(window.contentView?.subviews.compactMap { $0 as? NSButton }
+                .first { $0.title.contains("Stop All") && $0.title.contains("Office") && $0.title.contains("Laptop") })
+            banner.performClick(nil)
+            #expect(banner.isHidden && shell.microphone.owner == nil && shell.camera.owner == nil)
+            #expect(sheprdr_media_status(audio.raw, SHEPRDR_MICROPHONE).grant == 0)
+            #expect(sheprdr_media_status(video.raw, SHEPRDR_CAMERA).grant == 0)
         }
     }
 
@@ -392,7 +470,7 @@ struct NativeWorkspaceShellTests {
     }
 
     @Test func aConflictingSavedMicShortcutOffersKeybindingsWithoutErasingIt() async throws {
-        let saved: [MicrophoneCommand: String] = [.share: "ctrl+opt+shift+z", .stop: "ctrl+cmd+m"]
+        let saved: [MediaCommand: String] = [.share: "ctrl+opt+shift+z", .stop: "ctrl+cmd+m"]
         try await withWorkspace(prepare: { $0.microphone.shortcuts = saved }) { window in
             let shell = try #require(window.delegate as? NativeWorkspace)
             let sheet = try #require(window.attachedSheet)

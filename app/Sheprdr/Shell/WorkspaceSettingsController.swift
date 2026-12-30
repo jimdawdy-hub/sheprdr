@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Security
 
 /// Keep a one-use password or a pending Keychain save scoped to the original connection.
@@ -37,7 +38,10 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     private var transient = PendingRDPLogins()
 #if canImport(CSheprdrRDP)
     var microphone: MicrophoneSharing?
-    private var microphoneKeys: [MicrophoneCommand: NSTextField] = [:]
+    var camera: CameraSharing?
+    private weak var previewButton: NSButton?
+    private weak var previewView: NSView?
+    private var mediaKeys: [MediaCommand: NSTextField] = [:]
     private weak var testButton: NSButton?
     private weak var inputLevel: NSLevelIndicator?
 #endif
@@ -89,13 +93,13 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
 #if canImport(CSheprdrRDP)
         if let microphone {
             let saved = microphone.shortcuts
-            for command in MicrophoneCommand.allCases {
+            for command in MediaCommand.allCases {
                 let field = NSTextField(string: saved[command] ?? "")
                 field.placeholderString = "Unassigned"
-                microphoneKeys[command] = field
+                mediaKeys[command] = field
                 form.row(command.rawValue, field, labelWidth: 192)
             }
-            form.note("Microphone shortcuts apply on this Mac. Leave a shortcut blank to clear it.")
+            form.note("Media shortcuts apply on this Mac. Leave a shortcut blank to clear it.")
         }
 #endif
         form.note("Enter modifiers and a key, for example ctrl+opt+shift+z.")
@@ -186,6 +190,7 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         editor?.stop()
         editor = nil
         microphone.stopTest()
+        camera?.stopPreview()
         let form = SettingsForm()
         func option(_ title: String, _ key: ReferenceWritableKeyPath<MicrophoneSharing, Bool>) {
             let button = NSButton(checkboxWithTitle: title, target: self, action: #selector(changeMicrophoneOption(_:)))
@@ -214,8 +219,77 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         form.note("Stop sharing before testing. Only this Mac receives test audio. The test stops when you leave this tab.")
         option("Stop sharing when I switch desktops or apps", \.stopOnFocusLoss)
         option("Stop sharing when the desktop is hidden", \.stopWhenHidden)
+        if let camera { addCameraSettings(camera, to: form) }
         present(tab: 4, title: "Audio & Video", body: form)
         updateMicrophoneTest()
+        updateCameraPreview()
+    }
+
+    private func addCameraSettings(_ camera: CameraSharing, to form: SettingsForm) {
+        func option(_ title: String, _ key: ReferenceWritableKeyPath<CameraSharing, Bool>) {
+            let button = NSButton(checkboxWithTitle: title, target: self, action: #selector(changeCameraOption(_:)))
+            button.state = camera[keyPath: key] ? .on : .off
+            button.cell?.representedObject = key
+            form.addArrangedSubview(button)
+        }
+        let divider = NSBox()
+        divider.boxType = .separator
+        form.full(divider)
+        option("Enable camera sharing on new RDP connections", \.enabled)
+        form.note("Reconnect after enabling. Linux xrdp needs a one-time receiver setup. Click the camera on a desktop tile to share. Turning this off stops sharing immediately.")
+        let device = camera.devicePicker(for: nil)
+        device.target = self
+        device.action = #selector(selectDefaultCamera(_:))
+        form.row("Camera", device)
+        let quality = camera.qualityPicker(for: nil)
+        quality.target = self
+        quality.action = #selector(selectCameraQuality(_:))
+        form.row("Camera quality", quality)
+        form.note("Choose a camera and quality per desktop under More → Select Camera. Changing an active choice stops sharing.")
+        option("Stop camera when I switch desktops or apps", \.stopOnFocusLoss)
+        option("Stop camera when the desktop is hidden", \.stopWhenHidden)
+        let button = NSButton(title: "Preview Camera", target: self, action: #selector(toggleCameraPreview))
+        previewButton = button
+        form.addArrangedSubview(button)
+        form.note("Only this Mac sees the preview. It stops when you leave this tab.")
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+        view.wantsLayer = true
+        view.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        view.heightAnchor.constraint(equalToConstant: 180).isActive = true
+        form.addArrangedSubview(view)
+        previewView = view
+    }
+
+    @objc private func changeCameraOption(_ sender: NSButton) {
+        guard let key = sender.cell?.representedObject as? ReferenceWritableKeyPath<CameraSharing, Bool> else { return }
+        camera?[keyPath: key] = sender.state == .on
+    }
+
+    @objc private func selectDefaultCamera(_ picker: NSPopUpButton) {
+        camera?.selectItem(picker, for: nil)
+    }
+
+    @objc private func selectCameraQuality(_ picker: NSPopUpButton) {
+        camera?.setQuality(picker.selectedItem?.representedObject as? CameraQuality, for: nil)
+    }
+
+    @objc private func toggleCameraPreview() {
+        guard let camera else { return }
+        if camera.previewing { return camera.stopPreview() }
+        guard let device = camera.device(for: nil) else { return camera.onProblem(.device) }
+        camera.startPreview(device)
+    }
+
+    func updateCameraPreview() {
+        guard let camera, let previewButton, let previewView else { return }
+        previewButton.isEnabled = camera.owner == nil
+        previewButton.title = camera.previewing ? "Stop Preview" : "Preview Camera"
+        previewView.isHidden = !camera.previewing
+        guard let preview = (camera.input as? MacCamera)?.previewLayer, let layer = previewView.layer,
+              preview.superlayer !== layer else { return }
+        preview.frame = previewView.bounds
+        preview.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        layer.addSublayer(preview)
     }
 
     @objc private func changeMicrophoneOption(_ sender: NSButton) {
@@ -241,14 +315,20 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
         if !microphone.testing { inputLevel?.doubleValue = 0 }
     }
 
-    func windowWillMiniaturize(_ notification: Notification) { microphone?.stopTest() }
+    func windowWillMiniaturize(_ notification: Notification) {
+        microphone?.stopTest()
+        camera?.stopPreview()
+    }
 #endif
 
     private func present(tab: Int, title: String, body: SettingsForm) {
         var titles = ["VM Setup", "Keybindings", "Integrations", "Clipboard"]
 #if canImport(CSheprdrRDP)
         if microphone != nil { titles.append("Audio & Video") }
-        if tab != 4 { microphone?.stopTest() }
+        if tab != 4 {
+            microphone?.stopTest()
+            camera?.stopPreview()
+        }
 #endif
         let tabs = NSSegmentedControl(labels: titles, trackingMode: .selectOne,
                                      target: self, action: #selector(switchTab(_:)))
@@ -293,14 +373,14 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     @objc private func saveKeys() {
         do {
 #if canImport(CSheprdrRDP)
-            let shortcuts = microphoneKeys.mapValues(\.stringValue)
+            let shortcuts = mediaKeys.mapValues(\.stringValue)
             if microphone != nil {
                 let zoomKey = try WorkspaceConfig.Hotkey(zoom.stringValue, field: "Overview / Zoom")
                 let macKey = try WorkspaceConfig.Hotkey(toMac.stringValue, field: "Return to Mac")
                 guard let zoomBinding = NativeKeyboard.shortcut(from: zoomKey),
                       let macBinding = NativeKeyboard.shortcut(from: macKey) else { throw CompanionLaunchError.invalidConfig }
                 var router = NativeInputRouter(zoom: zoomBinding, mac: macBinding, numberShortcuts: numberShortcuts.state == .on)
-                try router.setMicrophoneShortcuts(shortcuts)
+                try router.setMediaShortcuts(shortcuts)
             }
 #endif
             let config = try store.save(zoomHotkey: zoom.stringValue, macHotkey: toMac.stringValue,
@@ -318,6 +398,7 @@ final class WorkspaceSettingsController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
 #if canImport(CSheprdrRDP)
         microphone?.stopTest()
+        camera?.stopPreview()
 #endif
         editor?.stop()
         editor = nil

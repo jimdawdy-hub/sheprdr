@@ -4,8 +4,9 @@ Proposed design for [Sheprdr #42](https://github.com/jimdawdy-hub/sheprdr/issues
 The first target is an Intel Mac connecting to a compatible Windows 11 host over
 native RDP. The shared design must also support a future Windows client.
 The features and performance targets below still need hardware verification.
-The Mac build now has an opt-in [microphone test path](#test-the-mac-microphone).
-Camera redirection remains a synthetic experiment.
+The Mac app has separate opt-in [microphone](#test-the-mac-microphone) and
+[camera](#test-the-mac-camera) test paths. Camera checks with a simulated
+desktop do not establish compatibility with Windows or a physical camera.
 
 ## What the user can do
 
@@ -240,29 +241,159 @@ each connection generation. Measure keypress-to-display delay separately,
 for example by filming the key and screen together. Frame counters alone
 cannot measure typing delay.
 
-### Reproduce the camera experiment
+### Test the camera transport
 
-The same command runs the [camera test](../bridges/freerdp-bridge/tests/camera_test.c).
-Only that target compiles the pinned RDPECAM client and the
-[private adapter](../bridges/freerdp-bridge/rdp_camera.c). The adapter builds
-the device source directly to reuse FreeRDP's internal stop and error replies.
-Recheck those calls and the stream layout on every pin change.
+Run `make native-deps` and `make test-native-rdp`. The
+[camera test](../bridges/freerdp-bridge/tests/camera_test.c) loads the same
+RDPECAM client as the RDP bridge. It simulates the guest and uses synthetic
+frames. It checks the bytes of a raw 640 × 360 NV12 picture and compressed
+1280 × 720 H.264 pictures. Neither test opens a physical camera.
 
-The test negotiates one generic camera with the authorized guest and compares
-a 640 × 360 NV12 frame byte for byte. It advertises 15 fps without measuring
-playback speed. No encoder or physical camera participates. Use this raw format
-to check routing only. The transport must serialize sends and channel callbacks,
-wake on Stop, and check for idle streams using FreeRDP's monotonic clock.
+Set `SheprdrRDPOptions.camera` to the connection's media session before
+connecting. Leave it null to omit the channel. Microphone support is
+independent. Both inputs on one desktop use the same media session.
 
-Keep frames in the controller until the guest requests one. Otherwise FreeRDP
-can hold a frame across Stop. Revoking a camera grant also retires its guest
-open, so a replacement camera cannot inherit it. A silent microphone can keep
-its channel open across a local mute.
+After local approval the [adapter](../bridges/freerdp-bridge/rdp_camera.c)
+announces **Sheprdr Camera** on the existing connection. Stop discards queued
+frames, retires the stream, and sends a
+[device removal message](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/81646cf8-0602-4ed4-ba3b-b8bae18f29e2).
+Sharing again creates a new channel name. Late requests on the old channel
+cannot open or close its replacement. Check discovery and removal with
+Windows Camera and Chrome on a real host before relying on them.
 
-The stock enumerator sends no update when permission arrives after negotiation
-or when sharing stops. The test observes no removal message and uses fresh
-negotiation to announce another camera. Verify live removal and re-addition
-with Windows Camera and Chrome before relying on either behavior.
+Use `sheprdr_media_request_camera` to fix the H.264 dimensions and frame rate
+for one grant. Start the encoder only when the guest opens that grant.
+Submit pictures in decoding order with the capture ID saved at startup.
+Use `sheprdr_rdp_clock_ms` to timestamp each frame before encoding. Keep
+the sequence number with that frame until its callback runs. VideoToolbox
+on Intel can hold one picture until the next input arrives. The Mac allows
+two pictures in the encoder and asks it to finish any still pending at 200 ms.
+Forcing it to finish after every picture made each one a full keyframe.
+
+The controller holds one encoded picture and discards it at 250 ms. Check
+`sheprdr_media_video_ready` before encoding. If the guest takes 125 ms or
+more between pictures, wait for its next request so the encoder and queue
+don't each add another interval of delay. After a drop or an expired reference,
+the next picture must be independently decodable.
+Force a keyframe with parameter sets if `sheprdr_media_submit_video` returns
+false and the capture ID is still current.
+
+The RDP worker handles camera announcements, sample requests, writes, and
+idle release. A failed camera write stops camera sharing on that connection.
+Reconnect before trying again. Recheck the private FreeRDP stream and
+listener callbacks whenever the pinned version changes.
+
+Windows can open several channels to one redirected camera. In a
+[Windows trace](https://github.com/FreeRDP/FreeRDP/issues/12689#issuecomment-4324767959),
+the desktop queries formats and properties on two channels, starts the
+stream on a third, and requests pictures on a fourth. The bridge sends
+each picture back on the requesting channel. Closing a discovery channel
+leaves the stream running. A dedicated picture channel can open before
+or after the stream starts. A [guest Stop](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/b12a2490-96bd-405f-bdb9-c7c3033a3d08)
+discards queued pictures and pending requests. The same channels can
+restart with a new Start and a fresh picture request. **Stop All** on the
+Mac revokes every channel for that share.
+
+### Receive the Mac camera on Arch Linux
+
+The [optional receiver](../scripts/xrdp_camera.py) connects to the current
+desktop through [xrdp's channel API](https://github.com/neutrinolabs/xrdp/blob/v0.10.6.1/xrdpapi/xrdpapi.c).
+It uses the same camera channel as the Windows path. It does not listen on a
+network port or save pictures. It supports the three Sheprdr H.264 presets.
+
+1. On the Linux desktop, use xrdp 0.10.6.1 with dynamic channels enabled.
+   Install Python 3, FFmpeg, `v4l-utils`, `v4l2loopback-dkms` and the header
+   package for the running kernel.
+2. Reserve a private loopback webcam for the desktop user. On a machine
+   with no existing loopback devices, load it with
+   `sudo modprobe v4l2loopback devices=1 video_nr=42 card_label='"Sheprdr Camera"' exclusive_caps=1`.
+   For this boot, run `sudo chown "$USER" /dev/video42` and
+   `sudo chmod 600 /dev/video42`. Check that `v4l2-ctl -d /dev/video42 -D`
+   reports **Sheprdr Camera**. The receiver refuses a shared device.
+3. For a desktop such as KDE Plasma that passes `DISPLAY` and `XRDP_SESSION`
+   to the systemd user manager, install the receiver once. Run these commands
+   from this checkout inside the xrdp desktop as the user who owns the camera.
+   Close any old manual receiver first.
+
+   ```sh
+   install -Dm755 scripts/xrdp_camera.py ~/.local/bin/sheprdr-camera
+   install -Dm644 scripts/sheprdr-camera.service ~/.config/systemd/user/sheprdr-camera.service
+   systemctl --user daemon-reload
+   systemctl --user enable --now sheprdr-camera.service
+   systemctl --user is-active sheprdr-camera.service
+   ```
+
+   The service starts with the graphical session and waits in the background
+   across stops and reconnects. It opens the virtual device only for an
+   approved Mac share. Use one xrdp desktop per Linux user with this setup.
+   Check `journalctl --user -u sheprdr-camera.service` if the camera is missing.
+   To return to manual use, run `systemctl --user disable --now sheprdr-camera.service`.
+   For a single share without the service, run `python3 scripts/xrdp_camera.py`
+   inside xrdp and share within two minutes. Leave the terminal open.
+4. Enable camera sharing on the Mac and reconnect once. On the Linux tile,
+   choose **Share Camera**. Wait for **Sending** and give the virtual camera
+   a moment to become available before launching Zoom. Select **Sheprdr Camera**.
+   If Zoom opened first and the camera is missing, quit Zoom completely and
+   reopen it. Try one camera app at a time. Other processes running as this
+   Linux user can read the same virtual camera during a share.
+5. Click **Stop All** on the Mac to release the camera. Closing Zoom alone
+   leaves the camera on. To share again with the service, just choose
+   **Share Camera** on the Mac. No Linux app launch is needed.
+
+The xrdp API delivers a byte stream. The receiver uses the next picture's
+header to identify the end of the current picture. It discards the last
+buffered picture when sharing ends. Run `python3 -B scripts/tests/test_xrdp_camera.py`
+to test the receiver without a desktop or physical camera.
+
+### Test the Mac camera
+
+Use an Intel Mac and a Windows 11 RDP host that allows camera redirection.
+Record the app revision, operating systems, camera type, and guest app for
+each check. Keep test footage and private device identifiers out of logs.
+
+1. Open **Settings → Audio & Video**. Check that connecting and opening
+   Settings leave the camera light off. Select **Preview Camera**. Deny access
+   once and check that the desktop still works. Allow access and repeat.
+   Confirm local video stops on tab change, minimize, hide, or close.
+2. Enable camera sharing for new connections and reconnect. Choose **More →
+   Select Camera** for a desktop override. Share from the tile. Lock the Mac
+   while the permission prompt is open. Answering after unlock must leave
+   sharing off. Repeat with a live camera, then with sleep and user switching.
+3. Share again. **Waiting for desktop support** means no announcement has
+   gone out. Check host redirection policy if this persists. Expect this
+   state with xrdp until the receiver starts. **Ready** means the camera announcement was sent. Check
+   what Windows actually lists before opening an app.
+4. Choose **Sheprdr Camera** in Windows Camera, then in Chrome. Check opening,
+   closing, switching apps, and opening the second app before closing the first.
+   Check that one stream can use several channels and that a competing
+   stream cannot interrupt it. Open **More → Connection Doctor**. Reopen it
+   for a new reading. **Latest capture** resets when capture starts again.
+   **Since sharing** keeps the number of starts, pictures sent, requests
+   and refusals across retries. If the camera light blinks, close the
+   Windows camera app, leave sharing on and check these counts. **Sent**
+   counts pictures written to the remote connection. Check the picture
+   in the Windows app itself to confirm playback.
+   Confirm the light goes out after the guest stops requesting pictures. Click Stop,
+   record when video ends and when the device disappears, then share again
+   without reconnecting.
+5. With two desktops, cancel a move and verify the first still receives
+   video. Approve the move and verify only the second receives video.
+   Share the microphone to the other desktop. Check the banner in a pop-out,
+   mute the speaker, then use **Stop All**. Disconnect, unplug and reconnect
+   the camera separately. Each requires a new local Share action.
+6. Try Low, Balanced and High with built-in and external cameras. A camera
+   without the requested mode or a Mac without a hardware encoder should
+   report a problem. At Low, check a 4:3 camera for black side bars and
+   correct proportions. Compare CPU use while Off, previewing, Ready and
+   Capturing. Check how closely video follows speech on a slower connection,
+   then record frame loss and hardware release time during the meeting test below.
+
+The [Mac capture adapter](../app/Sheprdr/Tiles/MacCamera.swift) requests
+[hardware encoding](https://developer.apple.com/documentation/videotoolbox/kvtvideoencoderspecification_requirehardwareacceleratedvideoencoder)
+and checks the encoder in use. Preview uses a separate local capture session.
+Video sharing and quality preferences stay on the Mac. This implementation
+offers three presets. Custom settings in the proposed TOML format below are
+still pending.
 
 ### Audio and camera quality
 
@@ -380,8 +511,8 @@ own Phase 0 hardware evidence before production controls can ship.
    dropped frames, latency and release time.
 3. **Apple Silicon and Linux guests.** Repeat Mac acceptance checks. Test
    [xrdp microphone redirection](https://github.com/neutrinolabs/xrdp/wiki/How-to-set-up-audio-redirection)
-   with the required audio modules. Treat upstream xrdp camera redirection as
-   unsupported for this release.
+   with the required audio modules. Verify the optional xrdp camera receiver
+   separately from built-in Windows camera redirection.
 4. **Linux client.** Implement native capture and permissions, test X11 and
    Wayland, and reuse the same device ownership and RDP tests.
 5. **Windows client.** Implement the Windows adapters independently of the

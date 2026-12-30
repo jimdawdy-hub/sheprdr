@@ -381,7 +381,7 @@ struct MicrophoneSharingTests {
     }
 
     private func openCapture(rate: UInt32 = 44100, frames: UInt32) throws
-        -> (MicrophoneSharing, MicrophoneRoute, UInt64, MicrophoneSink) {
+        -> (MicrophoneSharing, MediaRoute, UInt64, MicrophoneSink) {
         let input = TestMicrophone()
         let sharing = MicrophoneSharing(input: input)
         let route = try #require(sharing.connect("desktop", generation: 1))

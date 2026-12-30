@@ -1,11 +1,15 @@
 """Integration checks on the actual staged app, including helper launch without a stream."""
+import os
 from pathlib import Path
 import platform
 import plistlib
 import re
+import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[2]
 bundle = root / "app" / ".build" / "Sheprdr.app"
@@ -14,11 +18,21 @@ sdk = root / "vendor" / "xcframeworks"
 
 
 class ReleaseBundleTests(unittest.TestCase):
-    def test_only_microphone_access_is_declared_for_media_sharing(self):
-        for path in (root / "app/Info.plist", bundle / "Contents/Info.plist"):
-            info = plistlib.loads(path.read_bytes())
-            self.assertIn("microphone", info.get("NSMicrophoneUsageDescription", "").lower())
-            self.assertNotIn("NSCameraUsageDescription", info)
+    def test_media_permission_descriptions(self):
+        info = plistlib.loads((root / "app/Info.plist").read_bytes())
+        self.assertIn("microphone", info.get("NSMicrophoneUsageDescription", "").lower())
+        camera = info.get("NSCameraUsageDescription", "").lower()
+        self.assertIn("camera", camera)
+        self.assertIn("preview", camera)
+        self.assertIn("remote desktop", camera)
+
+    def test_packaged_media_descriptions_match(self):
+        source = plistlib.loads((root / "app/Info.plist").read_bytes())
+        packaged = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription"):
+            self.assertEqual(packaged[key], source[key])
+
+    def test_packaged_media_headers(self):
         headers = sdk / f"Sheprdr-rdp.xcframework/macos-{platform.machine()}/Headers"
         self.assertTrue((headers / "sheprdr_media.h").is_file())
 
@@ -57,12 +71,38 @@ class ReleaseBundleTests(unittest.TestCase):
                 needs = re.search(r"minos (\S+)", subprocess.check_output(["otool", "-l", path], text=True)).group(1)
                 self.assertLessEqual(version(needs), version(oldest))
 
-    def test_version_matches_changelog(self):
+    def test_base_version_matches_changelog(self):
         changelog = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
         release = re.search(r"^## \[v\.(\d+\.\d+\.\d+)\]", changelog.read_text(), re.MULTILINE)
         self.assertIsNotNone(release)
-        info = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
+        info = plistlib.loads((root / "app/Info.plist").read_bytes())
         self.assertEqual(info["CFBundleShortVersionString"], release.group(1))
+
+    def test_about_version_identifies_the_build(self):
+        source = plistlib.loads((root / "app/Info.plist").read_bytes())
+        info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        series, base_patch = source["CFBundleShortVersionString"].rsplit(".", 1)
+        actual_series, actual_patch = info["CFBundleShortVersionString"].rsplit(".", 1)
+        self.assertEqual(actual_series, series)
+        self.assertGreater(int(actual_patch), int(base_patch))
+        build = int(info["CFBundleVersion"])
+        if "SHEPRDR_MAC_RUN_BASE" in os.environ:
+            self.assertEqual(build, int(os.environ["GITHUB_RUN_NUMBER"]))
+            self.assertEqual(int(actual_patch) - int(base_patch), build - int(os.environ["SHEPRDR_MAC_RUN_BASE"]))
+        else:
+            self.assertGreater(build, int(source["CFBundleVersion"]))
+
+    def test_local_rebuild_increments_about_version(self):
+        app_info = runpy.run_path(str(root / "scripts/package-mac.py"))["app_info"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, clear=True):
+            dest = Path(tmp) / "Sheprdr.app"
+            (dest / "Contents").mkdir(parents=True)
+            first = app_info(dest)
+            (dest / "Contents/Info.plist").write_bytes(plistlib.dumps(first))
+            second = app_info(dest)
+            series, number = first["CFBundleShortVersionString"].rsplit(".", 1)
+            self.assertEqual(second["CFBundleShortVersionString"], f"{series}.{int(number) + 1}")
+            self.assertEqual(int(second["CFBundleVersion"]), int(first["CFBundleVersion"]) + 1)
 
 
 class MoonlightBundleTests(unittest.TestCase):

@@ -15,10 +15,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store: WorkspaceSettingsStore
     private let defaults: UserDefaults
     let microphone: MicrophoneSharing
-    private lazy var microphoneBanner = makeMicrophoneBanner()
-    private var microphoneHeight: NSLayoutConstraint!
-    private let microphoneNotice = NSStackView()
-    private var microphoneNoticeHeight: NSLayoutConstraint!
+    let camera: CameraSharing
+    private lazy var mediaBanner = makeMediaBanner()
+    private var mediaHeight: NSLayoutConstraint!
+    private let mediaNotice = NSStackView()
+    private var mediaNoticeHeight: NSLayoutConstraint!
     private var config: WorkspaceConfig
     private let grid = NativeGuestGrid()
     private lazy var offlineBar = NSButton(title: "Offline", target: self, action: #selector(toggleOffline))
@@ -42,6 +43,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.applySettings(config)
         }
         controller.microphone = microphone
+        controller.camera = camera
         controller.savePassword = { [weak self] password, tile, user in
             guard let self else { return errSecNotAvailable }
             let result = savePassword(password, tile, user)
@@ -54,7 +56,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return controller
     }()
     private var router: NativeInputRouter
-    private var skippedMicrophoneShortcuts: [MicrophoneCommand] = []
+    private var skippedMediaShortcuts: [MediaCommand] = []
     private var broadcast: [DesktopInputTarget] = []
     private lazy var banner = NSButton(title: "", target: self, action: #selector(clearInput))
     private var bannerHeight: NSLayoutConstraint!
@@ -109,6 +111,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.store = store
         self.defaults = defaults
         self.microphone = MicrophoneSharing(input: MacMicrophone(), defaults: defaults)
+        self.camera = CameraSharing(input: MacCamera(), defaults: defaults)
         let config = store.config
         guard let zoom = NativeKeyboard.shortcut(from: config.window.zoomHotkey),
               let mac = NativeKeyboard.shortcut(from: config.window.macHotkey) else {
@@ -117,8 +120,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.config = config
         self.router = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: config.window.numberShortcuts)
         super.init()
-        microphone.onChange = { [weak self] in self?.updateMicrophone() }
+        microphone.onChange = { [weak self] in self?.updateMedia() }
         microphone.onProblem = { [weak self] problem in self?.microphoneProblem(problem) }
+        camera.onChange = { [weak self] in self?.updateMedia() }
+        camera.onProblem = { [weak self] problem in self?.cameraProblem(problem) }
     }
 
     private func desktopWindow(width: CGFloat, height: CGFloat) -> NSWindow {
@@ -149,11 +154,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         banner.contentTintColor = .white
         banner.font = .boldSystemFont(ofSize: 13)
         bannerHeight = banner.heightAnchor.constraint(equalToConstant: 0)
-        microphoneHeight = microphoneBanner.heightAnchor.constraint(equalToConstant: 0)
-        microphoneNotice.isHidden = true
-        microphoneNotice.alignment = .centerY
-        microphoneNoticeHeight = microphoneNotice.heightAnchor.constraint(equalToConstant: 0)
-        for view in [sidebar, divider, grid, empty, offlineBar, banner, microphoneNotice, microphoneBanner] as [NSView] {
+        mediaHeight = mediaBanner.heightAnchor.constraint(equalToConstant: 0)
+        mediaNotice.isHidden = true
+        mediaNotice.alignment = .centerY
+        mediaNoticeHeight = mediaNotice.heightAnchor.constraint(equalToConstant: 0)
+        for view in [sidebar, divider, grid, empty, offlineBar, banner, mediaNotice, mediaBanner] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -162,24 +167,24 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             banner.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             banner.topAnchor.constraint(equalTo: content.topAnchor),
             bannerHeight,
-            microphoneNotice.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            microphoneNotice.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            microphoneNotice.topAnchor.constraint(equalTo: banner.bottomAnchor),
-            microphoneNoticeHeight,
-            microphoneBanner.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            microphoneBanner.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            microphoneBanner.topAnchor.constraint(equalTo: microphoneNotice.bottomAnchor),
-            microphoneHeight,
+            mediaNotice.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+            mediaNotice.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            mediaNotice.topAnchor.constraint(equalTo: banner.bottomAnchor),
+            mediaNoticeHeight,
+            mediaBanner.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            mediaBanner.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            mediaBanner.topAnchor.constraint(equalTo: mediaNotice.bottomAnchor),
+            mediaHeight,
             sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            sidebar.topAnchor.constraint(equalTo: microphoneBanner.bottomAnchor),
+            sidebar.topAnchor.constraint(equalTo: mediaBanner.bottomAnchor),
             sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             sidebar.widthAnchor.constraint(equalToConstant: 224),
             divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            divider.topAnchor.constraint(equalTo: microphoneBanner.bottomAnchor),
+            divider.topAnchor.constraint(equalTo: mediaBanner.bottomAnchor),
             divider.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             divider.widthAnchor.constraint(equalToConstant: 1),
             grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
-            grid.topAnchor.constraint(equalTo: microphoneBanner.bottomAnchor, constant: 8),
+            grid.topAnchor.constraint(equalTo: mediaBanner.bottomAnchor, constant: 8),
             grid.bottomAnchor.constraint(equalTo: offlineBar.topAnchor, constant: -4),
             offlineBar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -4),
             offlineBar.leadingAnchor.constraint(equalTo: grid.leadingAnchor),
@@ -247,7 +252,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
-        restoreMicrophoneShortcuts()
+        restoreMediaShortcuts()
         if WorkspaceFirstUse.shouldOpenSetup(at: store.url, hasGuests: !cards.isEmpty, defaults: defaults) {
             showSettings()
         }
@@ -269,7 +274,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         guard !terminating else { return }
         terminating = true
-        microphone.stop()
+        stopAllMedia()
         for actions in hostActions.values { actions.stop() }
         hostOperations.stop()
         releaseInput()
@@ -291,12 +296,16 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { sidebar.refreshIdentity() }
-    func applicationDidHide(_ notification: Notification) { microphone.stopTest() }
+    func applicationDidHide(_ notification: Notification) {
+        microphone.stopTest()
+        camera.stopPreview()
+    }
     func windowDidResignKey(_ notification: Notification) { clearInput() }
     func windowWillMiniaturize(_ notification: Notification) { clearInput() }
     func applicationDidResignActive(_ notification: Notification) {
         clearInput()
         microphone.focusChanged(to: nil)
+        camera.focusChanged(to: nil)
     }
 
     @objc private func toggleSidebar() {
@@ -346,6 +355,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             let old = connectionProfiles[tile.id]
             if microphone.owner == tile.id && !matchesConnectedDesktop(tile) { microphone.stop() }
+            if camera.owner == tile.id && !matchesConnectedDesktop(tile) { camera.stop() }
             let pending = old.map { WorkspaceProfile(tile: $0).fields.filter { $0.key != "label" } !=
                 WorkspaceProfile(tile: tile).fields.filter { $0.key != "label" } } ?? false
             card.updateProfile(tile, pendingReconnect: pending)
@@ -370,6 +380,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                      (card.focusButton, #selector(selectCard(_:))),
                                      (card.speakerButton, #selector(toggleAudio(_:))),
                                      (card.microphoneButton, #selector(toggleMicrophone(_:))),
+                                     (card.cameraButton, #selector(toggleCamera(_:))),
                                      (card.zoomButton, #selector(zoomCard(_:))),
                                      (card.popOutButton, #selector(popOutCard(_:))),
                                      (card.doctorButton, #selector(diagnose(_:))),
@@ -398,7 +409,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let zoom = NativeKeyboard.shortcut(from: updated.window.zoomHotkey),
            let mac = NativeKeyboard.shortcut(from: updated.window.macHotkey) {
             router = NativeInputRouter(zoom: zoom, mac: mac, numberShortcuts: updated.window.numberShortcuts)
-            restoreMicrophoneShortcuts()
+            restoreMediaShortcuts()
         }
         mesh.configure(updated.cotal)
         installMenus()
@@ -506,11 +517,11 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         card.frame = content.bounds
         card.autoresizingMask = [.width, .height]
         content.addSubview(card)
-        let indicator = makeMicrophoneBanner()
+        let indicator = makeMediaBanner()
         indicator.autoresizingMask = [.width, .minYMargin]
-        content.microphoneBanner = indicator
+        content.mediaBanner = indicator
         content.addSubview(indicator)
-        updateMicrophone()
+        updateMedia()
         other.center()
         other.makeKeyAndOrderFront(nil)
         select(id)
@@ -652,7 +663,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
             menu.addItem(withTitle: choices.title, action: nil, keyEquivalent: "").submenu = choices
         }
         if card(id)?.tile.kind == .rdp {
-            item(MicrophoneCommand.select.rawValue + "…", #selector(selectMicrophone(_:)))
+            item(MediaCommand.select.rawValue + "…", #selector(selectMicrophone(_:)))
+            item(MediaCommand.selectCamera.rawValue + "…", #selector(selectCamera(_:)))
         }
         item("Connection Doctor", #selector(diagnose(_:)))
         item("Edit Profile", #selector(editTile(_:)))
@@ -721,7 +733,10 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         clearInput()
         let tile = card.tile
         var reason = card.status.stringValue
-        if tile.kind == .rdp { reason += "\n" + microphone.diagnostics(for: sessions[id]?.microphone) }
+        if tile.kind == .rdp {
+            reason += "\n" + microphone.diagnostics(for: sessions[id]?.microphone)
+            reason += "\n" + camera.diagnostics(for: sessions[id]?.camera)
+        }
         ConnectionDoctor.show(for: tile, reason: reason, relativeTo: (sender as? NSButton) ?? card,
             retry: { [weak self, weak card] in
                 guard let self, let card else { return }
@@ -858,11 +873,12 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         add("Zoom", "Layout") { $0.toggleZoom() }
         add("Pop Out / Snap Back", "Layout") { $0.popOutSelection() }
         let destination = displayedSelection
-        for command in MicrophoneCommand.allCases {
-            let stop = command == .stop || command == .stopAll
+        for command in MediaCommand.allCases {
+            let stop = command == .stop || command == .stopCamera || command == .stopAll
             if !stop && destination.flatMap({ card($0) })?.tile.kind != .rdp { continue }
-            let detail = stop ? microphone.destination : destination.flatMap { card($0)?.tile.label }
-            add(command.rawValue, detail ?? "Microphone Off") { $0.performMicrophoneCommand(command, id: destination) }
+            let detail = command.detail(microphone: microphone.destination, camera: camera.destination,
+                                        selected: destination.flatMap { card($0)?.tile.label })
+            add(command.rawValue, detail) { $0.performMediaCommand(command, id: destination) }
         }
         if let id = displayedSelection, sessions[id]?.status == .ready, let card = card(id) {
             add("Copy Screenshot", card.tile.label) { $0.copyScreenshot(id) }
@@ -995,7 +1011,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if name != NSWorkspace.didWakeNotification {
-                        self.microphone.stop()
+                        self.stopAllMedia()
                         self.clearInput()
                     }
                     guard name != NSWorkspace.sessionDidResignActiveNotification else { return }
@@ -1015,7 +1031,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func screenLocked(_ notification: Notification) {
-        microphone.stop()
+        stopAllMedia()
         clearInput()
     }
 
@@ -1151,8 +1167,8 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 returnToMac()
             case let .disconnect(target):
                 disconnect(target.id)
-            case let .microphone(command):
-                performMicrophoneCommand(command, id: displayedSelection)
+            case let .media(command):
+                performMediaCommand(command, id: displayedSelection)
             case let .key(target, code, down, repeatKey):
                 for session in keyboardRecipients(for: target) {
                     session.key(code, down: down, repeated: repeatKey)
@@ -1220,6 +1236,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func select(_ id: String, reveal: Bool = true) {
         guard let card = card(id) else { return }
         microphone.focusChanged(to: id)
+        camera.focusChanged(to: id)
         if !broadcast.isEmpty && !card.broadcasting { clearInput() }
         if offlineCollapsed, sidebar.states[id] == nil, detached[id] == nil { toggleOffline() }
         if layoutMode == .split, detached[id] == nil, splitPins.count == 2, !splitPins.contains(id) {
@@ -1346,7 +1363,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
         generation += 1
         let connection = RDPDesktopSession(
             tile: tile, generation: generation, username: credentials.username, password: credentials.password,
-            remember: remember, microphone: microphone.routeForConnection(tile.id, generation: generation)
+            remember: remember, media: microphone.routeForConnection(tile.id, generation: generation, cameraEnabled: camera.enabled)
         )
         if let connection {
             attach(connection, profile: tile)
@@ -1375,6 +1392,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func attach(_ session: any NativeDesktopSession, profile: WorkspaceConfig.Tile,
                 reconnect: (@MainActor () -> Void)? = nil) {
         if microphone.owner == profile.id { microphone.stop() }
+        if camera.owner == profile.id { camera.stop() }
         if card(profile.id)?.broadcasting == true { clearInput() }
         stopAudio(profile.id)
         if connectionProfiles[profile.id] == nil, let pending = connecting.removeValue(forKey: profile.id) {
@@ -1440,6 +1458,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func retireTile(_ id: String) {
         if microphone.owner == id { microphone.stop() }
+        if camera.owner == id { camera.stop() }
         stopAudio(id)
         if let card = card(id), !removed.contains(id) { configureHostActions(card, connectedProfile: nil) }
     }
@@ -1502,6 +1521,7 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard var display = presentation[id] else { continue }
                 let visible = card.video?.isVisibleForPresentation == true
                 microphone.visibilityChanged(for: id, visible: visible)
+                camera.visibilityChanged(for: id, visible: visible)
                 updateAudio(card, visible: visible)
                 hostActions[id]?.update(profile: card.tile, target: session.target, visible: visible, now: now)
                 let present = display.shouldPresent(revision: session.frameRevision,
@@ -1770,13 +1790,13 @@ final class NativeWorkspace: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 
 extension NativeWorkspace {
-    private func restoreMicrophoneShortcuts() {
-        let skipped = router.restoreMicrophoneShortcuts(microphone.shortcuts)
-        guard skipped != skippedMicrophoneShortcuts else { return }
-        skippedMicrophoneShortcuts = skipped
+    private func restoreMediaShortcuts() {
+        let skipped = router.restoreMediaShortcuts(microphone.shortcuts)
+        guard skipped != skippedMediaShortcuts else { return }
+        skippedMediaShortcuts = skipped
         guard !skipped.isEmpty, let window else { return }
         let alert = NSAlert()
-        alert.messageText = "Some microphone shortcuts are unavailable"
+        alert.messageText = "Some media shortcuts are unavailable"
         alert.informativeText = "Check these shortcuts in Settings → Keybindings.\n" +
             skipped.map(\.rawValue).joined(separator: "\n")
         alert.addButton(withTitle: "Edit Keybindings…")
@@ -1786,7 +1806,7 @@ extension NativeWorkspace {
         }
     }
 
-    private func makeMicrophoneBanner() -> NSButton {
+    private func makeMediaBanner() -> NSButton {
         let button = NSButton(title: "", target: self, action: #selector(stopAllMedia))
         button.isHidden = true
         button.isBordered = false
@@ -1797,24 +1817,29 @@ extension NativeWorkspace {
         return button
     }
 
-    private func updateMicrophone() {
-        if microphone.owner != nil || microphone.testing { dismissMicrophoneNotice() }
-        let height: CGFloat = microphone.owner == nil ? 0 : 32
-        let title = microphone.destination.map { "Stop All  ·  Microphone \(microphone.state.title)  ·  \($0)" } ?? ""
+    private func updateMedia() {
+        if microphone.owner != nil || microphone.testing || camera.owner != nil || camera.previewing { dismissMediaNotice() }
+        let destinations = [
+            microphone.destination.map { "Microphone \(microphone.state.title)  ·  \($0)" },
+            camera.destination.map { "Camera \(camera.state.rawValue)  ·  \($0)" }
+        ].compactMap { $0 }
+        let height: CGFloat = destinations.isEmpty ? 0 : 32
+        let title = destinations.isEmpty ? "" : (["Stop All"] + destinations).joined(separator: "  ·  ")
         func update(_ button: NSButton) {
             button.title = title
             button.toolTip = title
             button.setAccessibilityLabel(title)
             button.isHidden = height == 0
         }
-        update(microphoneBanner)
-        microphoneHeight?.constant = height
+        update(mediaBanner)
+        mediaHeight?.constant = height
         for card in cards where card.tile.kind == .rdp {
             card.showMicrophone(microphone.owner == card.tile.id ? microphone.state : .off)
+            card.showCamera(camera.owner == card.tile.id ? camera.state : .off)
         }
         for (id, other) in detached {
             guard let content = other.contentView as? WorkspaceContentView,
-                  let button = content.microphoneBanner else { continue }
+                  let button = content.mediaBanner else { continue }
             var frame = content.bounds
             frame.size.height = max(0, frame.height - height)
             card(id)?.frame = frame
@@ -1822,12 +1847,42 @@ extension NativeWorkspace {
             update(button)
         }
         settings.updateMicrophoneTest()
+        settings.updateCameraPreview()
     }
 
-    @objc private func stopAllMedia() { microphone.stop() }
+    @objc private func stopAllMedia() {
+        camera.stop()
+        microphone.stop()
+    }
+
+    @objc private func selectCamera(_ item: NSMenuItem) {
+        performMediaCommand(.selectCamera, id: item.representedObject as? String)
+    }
+
+    @objc private func toggleCamera(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        performMediaCommand(camera.owner == id ? .stopCamera : .shareCamera, id: id)
+    }
+
+    private func chooseCamera(for tile: WorkspaceConfig.Tile) {
+        let device = camera.devicePicker(for: tile.id)
+        let quality = camera.qualityPicker(for: tile.id)
+        let choices = NSStackView(views: [device, quality])
+        choices.orientation = .vertical
+        choices.frame = NSRect(x: 0, y: 0, width: 320, height: 64)
+        let alert = NSAlert()
+        alert.messageText = "Camera for \(tile.label)"
+        alert.informativeText = "Changing the camera or quality stops sharing. These choices stay on this Mac."
+        alert.accessoryView = choices
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        guard presentAlert(alert) == .alertFirstButtonReturn, card(tile.id)?.tile == tile else { return }
+        camera.selectItem(device, for: tile.id)
+        camera.setQuality(quality.selectedItem?.representedObject as? CameraQuality, for: tile.id)
+    }
 
     @objc private func selectMicrophone(_ item: NSMenuItem) {
-        performMicrophoneCommand(.select, id: item.representedObject as? String)
+        performMediaCommand(.select, id: item.representedObject as? String)
     }
 
     private func chooseMicrophone(for tile: WorkspaceConfig.Tile) {
@@ -1846,22 +1901,27 @@ extension NativeWorkspace {
 
     @objc private func toggleMicrophone(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
-        performMicrophoneCommand(microphone.owner == id ? .stop : .share, id: id)
+        performMediaCommand(microphone.owner == id ? .stop : .share, id: id)
     }
 
-    private func performMicrophoneCommand(_ command: MicrophoneCommand, id: String?) {
-        if command == .stop || command == .stopAll { return microphone.stop() }
+    private func performMediaCommand(_ command: MediaCommand, id: String?) {
+        if command == .stopAll { return stopAllMedia() }
+        if command == .stop { return microphone.stop() }
+        if command == .stopCamera { return camera.stop() }
         guard let id, let card = card(id), card.tile.kind == .rdp else { return }
         clearInput()
         if command == .select { return chooseMicrophone(for: card.tile) }
-        guard microphone.owner != id, !asleep, !terminating,
+        if command == .selectCamera { return chooseCamera(for: card.tile) }
+        let video = command == .shareCamera
+        let name = video ? "camera" : "microphone"
+        guard (video ? camera.owner : microphone.owner) != id, !asleep, !terminating,
               let session = sessions[id], session.status == .ready else { return }
-        guard microphone.enabled else { return settings.showAudioVideo() }
+        guard (video ? camera.enabled : microphone.enabled) else { return settings.showAudioVideo() }
         let tile = card.tile
-        guard let route = session.microphone, matchesConnectedDesktop(tile) else {
+        guard let route = video ? session.camera : session.microphone, matchesConnectedDesktop(tile) else {
             let alert = NSAlert()
-            alert.messageText = "Reconnect \(tile.label) to enable microphone sharing?"
-            alert.informativeText = "This ends the current connection. After reconnecting, click the microphone again to share."
+            alert.messageText = "Reconnect \(tile.label) to enable \(name) sharing?"
+            alert.informativeText = "This ends the current connection. After reconnecting, click the \(name) again to share."
             alert.addButton(withTitle: "Reconnect")
             alert.addButton(withTitle: "Cancel")
             if presentAlert(alert) == .alertFirstButtonReturn, sessions[id] === session,
@@ -1871,8 +1931,23 @@ extension NativeWorkspace {
             }
             return
         }
-        guard let device = microphone.device(for: id) else { return microphoneProblem(.device) }
         let destination = "\(tile.label) (\(tile.host ?? tile.id))"
+        if video {
+            guard let device = camera.device(for: id) else { return cameraProblem(.device) }
+            camera.share(route, label: destination, device: device) { previous in
+                let alert = NSAlert()
+                alert.messageText = previous.map { "Move \(device.name) from \($0) to \(destination)?" }
+                    ?? "Share \(device.name) with \(destination)?"
+                alert.informativeText = "Apps on this desktop can see video until you stop sharing. Switching desktops keeps sharing on by default. Click Stop All to end sharing."
+                alert.addButton(withTitle: previous == nil ? "Share Camera" : "Move Camera")
+                alert.addButton(withTitle: "Cancel")
+                return presentAlert(alert) == .alertFirstButtonReturn && !asleep && !terminating &&
+                    camera.enabled && sessions[id] === session && session.status == .ready &&
+                    session.camera === route && card.tile == tile && camera.device(for: id) == device
+            }
+            return
+        }
+        guard let device = microphone.device(for: id) else { return microphoneProblem(.device) }
         microphone.share(route, label: destination, device: device) { previous in
             let alert = NSAlert()
             alert.messageText = previous.map { "Move \(device.name) from \($0) to \(destination)?" }
@@ -1902,40 +1977,58 @@ extension NativeWorkspace {
         case .channel:
             detail = "Check recording redirection on the remote computer, then reconnect this desktop."
         }
-        dismissMicrophoneNotice()
+        showMediaProblem(title, detail, settingsAction: problem == .permission ? #selector(openMicrophoneSettings) : nil)
+    }
+
+    private func cameraProblem(_ problem: CameraProblem) {
+        guard !terminating, window != nil else { return }
+        let detail: String
+        switch problem {
+        case .permission: detail = "Allow Sheprdr to use the camera in Privacy & Security, then try again."
+        case .device: detail = "Reconnect the camera or choose More → Select Camera on the desktop."
+        case .channel: detail = "Reconnect and check Windows camera redirection or restart the Sheprdr Camera receiver on Linux xrdp."
+        case .encoder: detail = "Hardware video encoding is unavailable. Close other video apps or try Low quality."
+        case .format: detail = "Choose a lower quality in Settings → Audio & Video or use another camera."
+        case .capture: detail = "Close other camera apps and try Preview Camera in Settings → Audio & Video."
+        }
+        showMediaProblem("Camera unavailable", detail, settingsAction: problem == .permission ? #selector(openCameraSettings) : nil)
+    }
+
+    private func showMediaProblem(_ title: String, _ detail: String, settingsAction: Selector?) {
+        dismissMediaNotice()
         // A nested modal loop stalls paste and reconnect tasks. A sheet is
         // fine in Settings, but would also block keyboard input to a guest.
         if settings.window.isVisible && router.target == nil {
             let alert = NSAlert()
             alert.messageText = title
             alert.informativeText = detail
-            if problem == .permission {
+            if settingsAction != nil {
                 alert.addButton(withTitle: "Open System Settings")
                 alert.addButton(withTitle: "Cancel")
             }
             alert.beginSheetModal(for: settings.window) { [weak self] response in
-                if problem == .permission && response == .alertFirstButtonReturn { self?.openMicrophoneSettings() }
+                if let settingsAction, response == .alertFirstButtonReturn { _ = self?.perform(settingsAction) }
             }
             return
         }
         let message = NSTextField(wrappingLabelWithString: "\(title). \(detail)")
         message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        microphoneNotice.addArrangedSubview(message)
-        if problem == .permission {
-            microphoneNotice.addArrangedSubview(NSButton(title: "Open System Settings", target: self,
-                                                         action: #selector(openMicrophoneSettings)))
+        mediaNotice.addArrangedSubview(message)
+        if let settingsAction {
+            mediaNotice.addArrangedSubview(NSButton(title: "Open System Settings", target: self,
+                                                         action: settingsAction))
         }
-        microphoneNotice.addArrangedSubview(NSButton(title: "Dismiss", target: self,
-                                                     action: #selector(dismissMicrophoneNotice)))
-        microphoneNoticeHeight.constant = 56
-        microphoneNotice.isHidden = false
+        mediaNotice.addArrangedSubview(NSButton(title: "Dismiss", target: self,
+                                                     action: #selector(dismissMediaNotice)))
+        mediaNoticeHeight.constant = 56
+        mediaNotice.isHidden = false
     }
 
-    @objc private func dismissMicrophoneNotice() {
-        guard !microphoneNotice.isHidden else { return }
-        microphoneNotice.isHidden = true
-        for view in microphoneNotice.arrangedSubviews { view.removeFromSuperview() }
-        microphoneNoticeHeight.constant = 0
+    @objc private func dismissMediaNotice() {
+        guard !mediaNotice.isHidden else { return }
+        mediaNotice.isHidden = true
+        for view in mediaNotice.arrangedSubviews { view.removeFromSuperview() }
+        mediaNoticeHeight.constant = 0
     }
 
     @objc private func openMicrophoneSettings() {
@@ -1943,11 +2036,17 @@ extension NativeWorkspace {
             NSWorkspace.shared.open(url)
         }
     }
+
+    @objc private func openCameraSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+            NSWorkspace.shared.open(url)
+        }
+    }
 }
 
 /// Keep Edit → Paste on the normal responder chain so local text fields own their edits.
 final class WorkspaceContentView: NSView, NSUserInterfaceValidations {
-    weak var microphoneBanner: NSButton?
+    weak var mediaBanner: NSButton?
     var focusedGuest: (() -> DesktopInputTarget?)?
     var onPaste: ((DesktopInputTarget) -> Void)?
     override var acceptsFirstResponder: Bool { true }
