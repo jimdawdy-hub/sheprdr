@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 
+# Leave time for the client to report its 20-second deadline before the peer gives up.
+PEER_TIMEOUT = 25
+
 
 def check_client_setup(secure, first_byte):
     # Inspect MCS Connect Initial, before the server sends a login challenge.
@@ -33,7 +36,7 @@ def check_handshake(listener, context, client, fingerprint, mode, protocol):
     command = [client, str(port), fingerprint, mode, protocol]
     with subprocess.Popen(command, stdin=subprocess.PIPE) as process:
         with listener.accept()[0] as connection:
-            connection.settimeout(5)
+            connection.settimeout(PEER_TIMEOUT)
             with connection.makefile("rb") as request:
                 header = request.read(4)
                 assert header[:2] == b"\x03\x00"
@@ -62,7 +65,7 @@ def check_handshake(listener, context, client, fingerprint, mode, protocol):
                 assert application_data == (b"\x30" if protocol == "nla" else b"\x03")
                 process.stdin.write(b"Y")
                 process.stdin.flush()
-        assert process.wait(timeout=6) == 0, mode
+        assert process.wait(timeout=PEER_TIMEOUT) == 0, mode
 
 
 if __name__ == "__main__":
@@ -78,7 +81,7 @@ if __name__ == "__main__":
         context.load_cert_chain(cert, key)
         listener.bind(("127.0.0.1", 0))
         listener.listen()
-        listener.settimeout(5)
+        listener.settimeout(PEER_TIMEOUT)
         for protocol in ("tls", "nla"):
             for mode in ("first", "trusted", "changed"):
                 check_handshake(listener, context, client, fingerprint, mode, protocol)

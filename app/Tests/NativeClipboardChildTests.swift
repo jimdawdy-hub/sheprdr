@@ -58,16 +58,21 @@ struct NativeClipboardChildTests {
         let fixture = try Fixture(#"""
         IFS= read -r command || exit 3
         echo '{"target":"peer","state":"sent","revision":41}'
+        # Separate the two replies so accepting the stale one can fail the test.
         /bin/sleep 0.3
         : > "$0.pids"
         echo '{"target":"peer","state":"sent","revision":42}'
-        exec /bin/sleep 10
+        IFS= read -r command
         """#)
         defer { fixture.remove() }
-        let controller = try fixture.controller { _ in }
+        var replies: [Int] = []
+        let controller = try fixture.controller { status in
+            if let revision = status.revision { replies.append(revision) }
+        }
         controller.start()
         defer { controller.stop() }
-        try await controller.push(to: "peer", revision: 42)
+        try await controller.push(to: "peer", revision: 42, timeout: .seconds(20))
+        #expect(replies == [41, 42])
         #expect(FileManager.default.fileExists(atPath: fixture.log.path))
     }
 

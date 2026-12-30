@@ -18,8 +18,11 @@ extension NativeWorkspaceShellTests {
             try #require(video.isVisibleForPresentation)
             let session = try attachReady(card, to: window)
             session.status = .connecting
-            try await Task.sleep(for: .milliseconds(150))
-            #expect(shell.frames?.timeInterval == 0.05)
+            let deadline = ContinuousClock.now + .seconds(10)
+            while shell.frames?.timeInterval != 0.05, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(shell.frames?.timeInterval == 0.05)
             session.status = .ready
             try await Task.sleep(for: .milliseconds(800))
             #expect(session.presentations == 1)

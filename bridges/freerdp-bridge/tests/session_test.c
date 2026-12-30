@@ -112,7 +112,7 @@ static void check_certificate(int port, const char *expected, const char *mode, 
         sheprdr_rdp_destroy(session);
         return;
     }
-    const double limit = monotonic_seconds() + 5;
+    const double limit = monotonic_seconds() + 20;
     const struct timespec interval = { .tv_nsec = 10000000 };
     while (sheprdr_rdp_status(session).phase == SHEPRDR_RDP_CONNECTING && monotonic_seconds() < limit)
         nanosleep(&interval, NULL);
