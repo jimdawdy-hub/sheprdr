@@ -132,6 +132,7 @@ private slots:
     void init() {
         qputenv("XDG_SESSION_ID", "c2");
         qputenv("XDG_CURRENT_DESKTOP", "KDE");
+        qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
         service = std::make_unique<Desktop>();
         QVERIFY(loginBus.registerVirtualObject("/", service.get(), QDBusConnection::SubPath));
         QVERIFY(saverBus.registerVirtualObject("/", service.get(), QDBusConnection::SubPath));
@@ -217,6 +218,33 @@ private slots:
         QTRY_VERIFY(privacy.canShare());
         QVERIFY(saverBus.unregisterService(name));
         QTRY_COMPARE(stops.count(), 2);
+        QVERIFY(!privacy.canShare());
+    }
+
+    void hypridleRequiresCompositorNotifications() {
+        qputenv("XDG_CURRENT_DESKTOP", "Hyprland");
+        service->noPid = true;
+        MediaPrivacy privacy;
+        QSignalSpy stops(&privacy, &MediaPrivacy::interrupted);
+        QTRY_VERIFY(service->idQueries > 0);
+        // A ScreenSaver service can answer GetActive even if Hyprland
+        // cannot tell it about a lock. A false reply alone cannot authorize.
+        QTRY_VERIFY(privacy.needsNotifier);
+        QVERIFY(!privacy.canShare());
+        privacy.notifierChanged(7);
+        QTRY_VERIFY(privacy.canShare());
+        // hypridle answers GetActive at /ScreenSaver and broadcasts through
+        // /org/freedesktop/ScreenSaver. LockedHint stays false throughout.
+        QCOMPARE(service->path, "/ScreenSaver");
+        service->locked = true;
+        send("/org/freedesktop/ScreenSaver", plasma, "ActiveChanged", {true});
+        QTRY_COMPARE(stops.count(), 1);
+        QVERIFY(!privacy.canShare());
+        service->locked = false;
+        send("/org/freedesktop/ScreenSaver", plasma, "ActiveChanged", {false});
+        QTRY_VERIFY(privacy.canShare());
+        privacy.notifierChanged(0);
+        QCOMPARE(stops.count(), 2);
         QVERIFY(!privacy.canShare());
     }
 

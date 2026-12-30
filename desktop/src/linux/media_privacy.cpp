@@ -5,6 +5,8 @@
 #include <QDBusMessage>
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
+#include <QGuiApplication>
+#include <wayland-client.h>
 #include <unistd.h>
 #include <utility>
 
@@ -67,9 +69,40 @@ MediaPrivacy::MediaPrivacy(QObject *parent) : QObject(parent) {
     });
 }
 
+MediaPrivacy::~MediaPrivacy() {
+    if (registry) wl_registry_destroy(registry);
+}
+
+void MediaPrivacy::notifierChanged(uint32_t name) {
+    notifier = name;
+    if (name) verify();
+    else lost();
+}
+
 void MediaPrivacy::observe(const QString &path) {
     sessionPath = path;
-    const auto gnome = qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("GNOME", Qt::CaseInsensitive);
+    const auto environment = qEnvironmentVariable("XDG_CURRENT_DESKTOP");
+    const auto gnome = environment.contains("GNOME", Qt::CaseInsensitive);
+    needsNotifier = environment.contains("Hyprland", Qt::CaseInsensitive) ||
+                    !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE");
+    if (needsNotifier) {
+        // hypridle exports GetActive even without the compositor events that
+        // update it. Require the underlying protocol on the app's own display.
+        static const wl_registry_listener listener = {
+            [](void *data, wl_registry *, uint32_t name, const char *interface, uint32_t) {
+                if (!qstrcmp(interface, "hyprland_lock_notifier_v1"))
+                    static_cast<MediaPrivacy *>(data)->notifierChanged(name);
+            },
+            [](void *data, wl_registry *, uint32_t name) {
+                auto self = static_cast<MediaPrivacy *>(data);
+                if (name == self->notifier) self->notifierChanged(0);
+            }
+        };
+        auto app = qobject_cast<QGuiApplication *>(QCoreApplication::instance());
+        auto wayland = app ? app->nativeInterface<QNativeInterface::QWaylandApplication>() : nullptr;
+        if (wayland) registry = wl_display_get_registry(wayland->display());
+        if (registry) wl_registry_add_listener(registry, &listener, this);
+    }
     saver = gnome ? "org.gnome.ScreenSaver" : "org.freedesktop.ScreenSaver";
     saverPath = gnome ? "/org/gnome/ScreenSaver" : "/ScreenSaver";
     auto system = QDBusConnection::systemBus();
@@ -96,7 +129,7 @@ void MediaPrivacy::observe(const QString &path) {
 }
 
 void MediaPrivacy::verify() {
-    if (failed || lockRequested || asleep || screenLocked || ready) return;
+    if (failed || lockRequested || asleep || screenLocked || ready || (needsNotifier && !notifier)) return;
     const auto system = QDBusConnection::systemBus();
     confirmed = 0;
     const auto attempt = ++generation;

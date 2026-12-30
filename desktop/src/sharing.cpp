@@ -116,7 +116,8 @@ void MediaSharing::choose(Tile *tile, SheprdrMediaKind kind) {
     if (!link || sheprdr_media_status(link.get(), kind).unavailable)
         return showStatus("Reconnect this desktop to enable " + names[kind].toLower() + " sharing.");
     if (!canShare())
-        return showStatus("Sharing is off. Sheprdr cannot verify that this desktop is active and unlocked.");
+        return showStatus("Sharing is off. Sheprdr cannot verify the active session and screen lock. "
+                          "Unlock your desktop, check its lock service and reopen the workspace.");
 
     auto dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);

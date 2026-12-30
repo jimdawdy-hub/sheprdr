@@ -113,6 +113,7 @@ private slots:
         sharing->canShare = [&] { return allowed; };
         mic->click();
         QVERIFY(!sharing->prompt);
+        QVERIFY(sharing->status->text().contains("screen lock"));
         allowed = true;
         mic->click();
         QVERIFY(sharing->prompt);
