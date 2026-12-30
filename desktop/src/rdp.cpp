@@ -77,6 +77,17 @@ void Session::rdp() {
         options.username = user.isEmpty() ? nullptr : user.constData();
         options.password = password.isEmpty() ? nullptr : password.constData();
         options.certificate_sha256 = pin.isEmpty() ? nullptr : pin.constData();
+        // Only negotiate opted-in inputs after trust. The handle borrows the
+        // link, which must also outlive callbacks from the last capture.
+        MediaSession link;
+        if (!pin.isEmpty() && (channels.microphone || channels.camera)) {
+            static std::atomic_uint64_t generation = 0;
+            auto raw = sheprdr_media_connect(channels.controller.get(), profile.id.toUtf8(), ++generation);
+            if (!raw) throw QString("Could not prepare microphone or camera sharing.");
+            link.reset(raw, [keep = channels.controller](auto *s) { sheprdr_media_session_destroy(s); });
+            if (channels.microphone) options.microphone = raw;
+            if (channels.camera) options.camera = raw;
+        }
         // FreeRDP 3.33.1 lazily fills its process-wide socket method tables
         // during the first handshake. Only one worker may initialize them.
         static std::atomic_bool initialized = false;
@@ -93,6 +104,7 @@ void Session::rdp() {
         auto detach = qScopeGuard([this] {
             QMutexLocker lock(&rdpLock);
             rdpHandle = nullptr;
+            media.reset();
         });
         if (!handle) throw QString("Could not start FreeRDP.");
 
@@ -145,6 +157,7 @@ void Session::rdp() {
                 if (!ready) {
                     QMutexLocker lock(&rdpLock);
                     rdpHandle = handle.get();
+                    media = link;
                     ready = true;
                 }
                 if (auto frame = sheprdr_rdp_snapshot(handle.get(), revision)) {

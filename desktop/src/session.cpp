@@ -1,7 +1,13 @@
 #include "session.h"
 
-Session::Session(Profile p, CredentialStore &credentials, bool replace)
-    : profile(std::move(p)), store(credentials), replacePassword(replace) {}
+Session::Session(Profile p, CredentialStore &credentials, bool replace, InputChannels inputs)
+    : profile(std::move(p)), store(credentials), replacePassword(replace), channels(std::move(inputs)) {}
+
+MediaSession Session::mediaSession(SheprdrMediaKind kind) {
+    QMutexLocker lock(&rdpLock);
+    if (stopping() || !(kind == SHEPRDR_CAMERA ? channels.camera : channels.microphone)) return {};
+    return media;
+}
 
 void Session::setAudio(bool enabled) {
     if (listening.exchange(enabled) != enabled) audio.setEnabled(enabled);
@@ -10,6 +16,10 @@ void Session::setAudio(bool enabled) {
 void Session::cancel() {
     setAudio(false);
     stop.request_stop();
+    {
+        QMutexLocker lock(&rdpLock);
+        sheprdr_media_disconnect(media.get());
+    }
     QMutexLocker lock(&mutex);
     changed.wakeAll();
 }

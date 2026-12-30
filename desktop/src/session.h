@@ -8,6 +8,15 @@
 #include <QMutex>
 #include <QThread>
 #include <QWaitCondition>
+#include <sheprdr_media.h>
+
+struct InputChannels {
+    std::shared_ptr<SheprdrMedia> controller;
+    bool microphone = false;
+    bool camera = false;
+};
+
+using MediaSession = std::shared_ptr<SheprdrMediaSession>;
 
 struct Stream;
 struct SheprdrRDPSession;
@@ -20,7 +29,8 @@ struct Picture {
 class Session final : public QThread {
     Q_OBJECT
 public:
-    Session(Profile profile, CredentialStore &store, bool replacePassword);
+    Session(Profile profile, CredentialStore &store, bool replacePassword, InputChannels channels = {});
+    MediaSession mediaSession(SheprdrMediaKind kind);
     void setAudio(bool enabled);
     void cancel();
     void answer(QByteArray value);
@@ -50,11 +60,13 @@ private:
     const Profile profile;
     CredentialStore &store;
     const bool replacePassword;
+    const InputChannels channels;
     bool automatic = false;
     bool transient = false;
     std::stop_source stop;
     QMutex mutex, rdpLock;
     SheprdrRDPSession *rdpHandle = nullptr;
+    MediaSession media;
     QWaitCondition changed;
     QByteArray response;
     DesktopAudio audio;
