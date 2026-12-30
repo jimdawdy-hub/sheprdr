@@ -25,7 +25,7 @@
 - Camera sharing has been used by hand from one Intel Mac, in Windows Camera and Zoom on Windows 11 and in Zoom on Arch Linux. Nobody has tried it from an Apple Silicon Mac.
 - On other Macs, the Windows Camera app may show no picture even if Zoom works.
 - The Linux receiver has not been checked after a fresh login.
-- Microphone sharing has automated tests. No hands-on check is recorded yet.
+- Microphone sharing passed hands-on checks from one Intel Mac to an Arch Linux desktop, including a Zoom self test. No check with a Windows desktop or from an Apple Silicon Mac is recorded yet.
 
 ## [v.0.3.0](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.0) (2026-12-27)
 
