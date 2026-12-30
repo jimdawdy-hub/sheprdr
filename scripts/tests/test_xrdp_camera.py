@@ -101,6 +101,25 @@ class ReceiverTests(unittest.TestCase):
             opened.assert_not_called()
             api.return_value.WTSUnRegisterSessionNotificationEx.assert_called_once()
 
+    def test_slow_reconnect_retries_then_sleeps_until_a_session_change(self):
+        def connected(server, session, info, state, size, error):
+            state._obj.value = 1
+            return 1
+
+        with (patch.object(camera.ctypes, "CDLL") as api,
+              patch.object(camera, "channel", side_effect=OSError) as opened,
+              patch.object(camera.select, "select") as wait, patch("builtins.print")):
+            api.return_value.WTSQuerySessionInformationA.side_effect = connected
+            wait.side_effect = lambda fds, w, x, delay: (fds if delay is None else [], [], [])
+            camera.session()
+            self.assertEqual([call.args[3] for call in wait.call_args_list], [1, 3, 10, 30, None])
+            self.assertEqual(opened.call_count, 5)
+
+            opened.reset_mock()
+            wait.side_effect = lambda fds, w, x, delay: (fds, [], [])
+            camera.session()
+            opened.assert_called_once()
+
     def test_duplicate_receiver_cannot_open_the_camera(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(camera.os.environ, XDG_RUNTIME_DIR=directory):
             with camera.receiver_lock():

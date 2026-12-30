@@ -199,7 +199,7 @@ def session():
             return
         # On reconnect xrdp may report a session before dynamic channels are ready.
         # A client with camera support disabled needs a reconnect, not constant retries.
-        for delay in (1, 3, None):
+        for delay in (1, 3, 10, 30, None):
             try:
                 with channel(b"RDCamera_Device_Enumerator") as control:
                     receive(control, events.value)
