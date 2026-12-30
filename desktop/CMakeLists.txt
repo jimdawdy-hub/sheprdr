@@ -49,7 +49,7 @@ add_library(tiles STATIC src/profile.cpp src/linux/keys.cpp src/session.cpp src/
     src/clipboard.cpp src/rdp_clipboard.cpp src/sunshine_clipboard.cpp
     src/sunshine.cpp src/sunshine_http.cpp src/stream.cpp src/host.cpp
     src/linux/shortcuts.cpp shortcuts-inhibit.c shortcuts-inhibit.h)
-target_sources(tiles PRIVATE src/recovery.cpp)
+target_sources(tiles PRIVATE src/recovery.cpp src/sharing.cpp)
 target_link_libraries(tiles PRIVATE Qt6::DBus)
 target_include_directories(tiles PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/deps" "${CMAKE_CURRENT_BINARY_DIR}")
 target_sources(tiles PRIVATE src/views.cpp src/palette.cpp)
@@ -118,6 +118,9 @@ if(BUILD_TESTING)
     target_link_libraries(camera_test PRIVATE PkgConfig::AV)
     desktop_test(media_privacy_test)
     target_link_libraries(media_privacy_test PRIVATE Qt6::DBus)
+    desktop_test(sharing_test)
+    target_sources(sharing_test PRIVATE tests/rdp_peer.cpp)
+    target_link_libraries(sharing_test PRIVATE sheprdr_rdp freerdp winpr)
     desktop_test(http_test)
     desktop_test(recovery_test)
     desktop_test(initial_test)

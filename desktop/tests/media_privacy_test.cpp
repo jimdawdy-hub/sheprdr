@@ -25,7 +25,8 @@ const QString gnome = "org.gnome.ScreenSaver";
 
 // No service directories, activation or connections to either host bus.
 class PrivateBus : public QProcess {
-    QTemporaryDir dir;
+    // The package builder's nested TMPDIR can exceed the Unix socket path limit.
+    QTemporaryDir dir{"/tmp/sheprdr-bus-XXXXXX"};
 public:
     QByteArray startBus() {
         QFile config(dir.filePath("bus.conf"));
