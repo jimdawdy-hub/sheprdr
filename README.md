@@ -26,7 +26,9 @@ There is no Windows version, but you can connect to Windows computers. The [chan
 
 **New in v0.3.4.** Share your Mac's [microphone](#try-the-microphone-on-a-mac) and [camera](#try-the-camera-on-a-mac) with an RDP desktop for a Zoom call. Both features are experimental and start off.
 
-The Arch Linux package now includes an optional [camera receiver](docs/media-passthrough.md#receive-the-mac-camera-on-arch-linux). Enable it on the remote Linux desktop to use your Mac's camera there. The Linux app can't share the Linux computer's own camera or microphone yet.
+The Arch Linux package includes an optional [camera receiver](docs/media-passthrough.md#receive-the-mac-camera-on-arch-linux). Enable it on the remote Linux desktop to use your Mac's camera there.
+
+**In development.** The Linux app can also [share its own microphone and camera](desktop/README.md#share-a-linux-microphone-or-camera) over RDP. This requires a build newer than the published v0.3.4 release.
 
 ## Install on the Mac
 

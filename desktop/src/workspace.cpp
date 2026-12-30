@@ -1,5 +1,6 @@
 #include "broadcast.h"
 #include "workspace.h"
+#include "sharing.h"
 #include <QApplication>
 #include "shortcuts.h"
 #include <QVBoxLayout>
@@ -26,6 +27,8 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
     grid->setContentsMargins(0, 0, 0, 0);
     area->setWidget(content);
     layout->addWidget(area, 1);
+    sharing = new MediaSharing(this);
+    layout->addWidget(sharing);
     auto keyboard = new QLabel("Local keyboard  ·  Click a picture to type");
     keyboard->setTextFormat(Qt::PlainText);
     keyboard->setObjectName("keyboard");
@@ -35,7 +38,7 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
         keyboard->setToolTip(QKeySequence(workspace.first().releaseKey).toString() + " to release");
     layout->addWidget(keyboard);
     for (const auto &profile : workspace) {
-        auto tile = new Tile(profile, store);
+        auto tile = new Tile(profile, store, sharing);
         tile->setMinimumHeight(260);
         tiles.append(tile);
         connect(tile, &Tile::routingChanged, keyboard, [keyboard](bool selected, bool shortcuts) {
@@ -75,6 +78,7 @@ Workspace::Workspace(const QList<Profile> &workspace, CredentialStore &store) {
 
 bool Workspace::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::Close && watched == window()) {
+        sharing->stopAll();
         // A pop-out's normal close action docks it. During main-window
         // shutdown hide every pop-out before Qt counts remaining windows.
         for (auto tile : tiles)

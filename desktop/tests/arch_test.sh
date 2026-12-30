@@ -25,7 +25,7 @@ grep -Fxq 'Icon=sheprdr' "$menu"
 ! grep -q '^Path=' "$menu" || exit 1
 require share/icons/hicolor/256x256/apps/sheprdr.png
 require share/icons/hicolor/scalable/apps/sheprdr.svg
-for name in sheprdr desktop freerdp moonlight-common-c enet nanors toml++ wayland; do
+for name in sheprdr desktop freerdp moonlight-common-c enet nanors toml++ wayland hyprland-lock; do
     require "share/licenses/sheprdr/$name.txt"
 done
 for name in sheprdr sheprdr-moonlight-helper; do

@@ -3,9 +3,11 @@
 #include "credentials.h"
 #include "watchdog.h"
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QWidget>
 
 class Session;
+class MediaSharing;
 class QBoxLayout;
 class QMenu;
 class QLabel;
@@ -23,7 +25,7 @@ class Tile final : public QWidget {
     Q_PROPERTY(bool autoReconnect READ autoReconnect CONSTANT)
     bool autoReconnect() const { return profile.autoReconnect; }
 public:
-    Tile(Profile profile, CredentialStore &store);
+    Tile(Profile profile, CredentialStore &store, MediaSharing *sharing = nullptr);
     const QString &profileId() const { return profile.id; }
     ~Tile() override;
     const Profile &configuration() const { return profile; }
@@ -39,6 +41,8 @@ signals:
 private:
     friend class Screen;
     friend class Broadcast;
+    friend class MediaSharing;
+    QPointer<MediaSharing> sharing;
     Broadcast *broadcast = nullptr;
     bool recipient = false;
     QWidget *picture() const;

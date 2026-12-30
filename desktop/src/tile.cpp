@@ -2,6 +2,7 @@
 #include "clipboard.h"
 #include "broadcast.h"
 #include "session.h"
+#include "sharing.h"
 #include "host.h"
 #include "shortcuts.h"
 #include <QActionGroup>
@@ -186,8 +187,8 @@ private:
     QPoint last;
 };
 
-Tile::Tile(Profile p, CredentialStore &credentials)
-    : profile(std::move(p)), store(credentials) {
+Tile::Tile(Profile p, CredentialStore &credentials, MediaSharing *inputs)
+    : sharing(p.app.isEmpty() ? inputs : nullptr), profile(std::move(p)), store(credentials) {
     setFocusPolicy(Qt::ClickFocus);
     auto layout = new QVBoxLayout(this);
     auto header = new QHBoxLayout;
@@ -292,6 +293,10 @@ Tile::Tile(Profile p, CredentialStore &credentials)
     viewOnly = menu->addAction("View Only");
     viewOnly->setObjectName("viewOnly");
     viewOnly->setCheckable(true);
+    if (sharing) {
+        footer->addWidget(sharing->button(this, SHEPRDR_MICROPHONE));
+        footer->addWidget(sharing->button(this, SHEPRDR_CAMERA));
+    }
     auto indicator = new QLabel("View only");
     indicator->hide();
     footer->addWidget(indicator);
@@ -554,6 +559,7 @@ void Tile::closeClipboard() {
 }
 
 Tile::~Tile() {
+    if (sharing) sharing->leave(session);
     closeClipboard();
     if (session) {
         screen->releaseAll();
@@ -628,6 +634,7 @@ void Tile::toggle(bool replacePassword) {
 
 void Tile::switchSession(bool replacePassword, bool retrying) {
     if (session) {
+        if (sharing) sharing->leave(session);
         screen->releaseAll();
         showStatus("Disconnecting…");
         action->setEnabled(false);
@@ -638,7 +645,7 @@ void Tile::switchSession(bool replacePassword, bool retrying) {
     doctor->hide();
     action->setText("Disconnect");
     newPassword->hide();
-    session = new Session(profile, store, replacePassword);
+    session = new Session(profile, store, replacePassword, sharing ? sharing->channels() : InputChannels{});
     if (retrying) session->requireSavedLogin();
     connect(session, &Session::prompt, this, [this](QString text, QString label, bool password) {
         if (!action->isEnabled()) return;
@@ -650,6 +657,7 @@ void Tile::switchSession(bool replacePassword, bool retrying) {
     });
     connect(session, &Session::status, this, &Tile::showStatus);
     connect(session, &QThread::finished, this, [this] {
+        if (sharing) sharing->leave(session);
         resetPresentation();
         closeClipboard();
         screen->releaseAll();

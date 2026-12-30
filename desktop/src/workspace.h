@@ -27,6 +27,7 @@ private:
     QList<Tile *> visibleTiles() const;
     bool shortcut(QKeyEvent *event);
     Tile *selected = nullptr;
+    MediaSharing *sharing;
     Tile *zoomed = nullptr;
     View view = View::Grid;
     QList<Tile *> pins, pair;

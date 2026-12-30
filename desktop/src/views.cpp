@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "sharing.h"
 #include "palette.h"
 #include <QPointer>
 #include <QAction>
@@ -49,6 +50,13 @@ void Workspace::setupViews(QVBoxLayout *layout) {
     offline = button("Offline", "offline", [this] { refresh(); });
     offline->setCheckable(true);
     tools->addStretch();
+    auto inputs = new QToolButton;
+    inputs->setObjectName("inputs");
+    inputs->setText("Mic && Camera");
+    inputs->setFocusPolicy(Qt::NoFocus);
+    inputs->setPopupMode(QToolButton::InstantPopup);
+    inputs->setMenu(sharing->options);
+    tools->addWidget(inputs);
     button("Find", "commands", [this] { showCommands(); });
     empty = new QLabel("Expand Offline or close a pop-out to return a desktop.");
     empty->setAlignment(Qt::AlignCenter);

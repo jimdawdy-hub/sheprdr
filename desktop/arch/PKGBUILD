@@ -20,6 +20,7 @@ optdepends=('openssh: Sunshine clipboard and SSH host tools'
             'xrdp: receive shared cameras in remote desktop sessions'
             'v4l2loopback-dkms: provide a virtual camera device')
 makedepends=(ffmpeg icu git cmake ninja go wayland-protocols libx11 libxfixes desktop-file-utils)
+checkdepends=(dbus)
 options=(!debug !lto)
 
 package() {
