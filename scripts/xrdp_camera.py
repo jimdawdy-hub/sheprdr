@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Receive one explicitly shared Sheprdr camera inside the current xrdp session."""
+"""Receive explicitly shared Sheprdr cameras inside the current xrdp session."""
+from contextlib import contextmanager
 import ctypes
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -56,10 +58,6 @@ def expect(sock, message):
 
 
 def camera_name(control):
-    expect(control, b"\x02\x03")  # MS-RDPECAM SelectVersionRequest
-    control.sendall(b"\x02\x04")
-    if not select.select([control], [], [], 120)[0]:
-        raise TimeoutError("No camera shared within two minutes.")
     expect(control, b"\x02\x05" + "Sheprdr Camera\0".encode("utf-16le"))
     name = b""
     while len(name) < 32:
@@ -86,7 +84,7 @@ def start_stream(device):
     raise ValueError("Expected one of Sheprdr’s H.264 camera presets.")
 
 
-def pictures(control, device):
+def pictures(control, device, events=None):
     # xrdp drops message boundaries. Each Sheprdr SampleResponse starts with
     # stream zero and a four-byte Annex B start code, absent inside encoded data.
     start = b"\0\0\0\x01"
@@ -94,11 +92,12 @@ def pictures(control, device):
     request = b"\x02\x11\0"
     pending = bytearray()
     first = True
-    while not select.select([control], [], [], 0)[0]:
+    stop = [control] if events is None else [control, events]
+    while not select.select(stop, [], [], 0)[0]:
         device.sendall(request)
         while True:
-            ready = select.select([control, device], [], [], 5)[0]
-            if control in ready:
+            ready = select.select([*stop, device], [], [], 5)[0]
+            if control in ready or events in ready:
                 return  # Removal or disconnect. Never follow a replacement grant.
             if not ready:
                 raise TimeoutError("No camera picture for five seconds.")
@@ -126,7 +125,7 @@ def pictures(control, device):
                 raise ValueError("Oversized camera picture.")
 
 
-def publish(control, device, fps):
+def publish(control, device, fps, events=None):
     command = [
         "ffmpeg", "-nostdin", "-loglevel", "error", "-probesize", "32", "-threads", "1",
         "-max_pixels", str(1920 * 1088), "-f", "h264", "-framerate", str(fps),
@@ -136,7 +135,7 @@ def publish(control, device, fps):
     with subprocess.Popen(command, stdin=subprocess.PIPE) as decoder:
         ready = False
         try:
-            for picture in pictures(control, device):
+            for picture in pictures(control, device, events):
                 decoder.stdin.write(picture)
                 decoder.stdin.flush()
                 # Zoom can cache an empty camera list if opened before the first frame.
@@ -148,22 +147,97 @@ def publish(control, device, fps):
             decoder.terminate()
 
 
-def main():
-    if not os.environ.get("DISPLAY") or os.geteuid() == 0:
-        raise OSError("Run as your desktop user inside the xrdp session.")
+def stream(control, name, events):
+    # Check on each new grant. The device can be recreated between shares.
     if not OUTPUT.is_char_device() or (DEVICE / "name").read_text().strip() != "Sheprdr Camera":
         raise OSError("Set up the Sheprdr Camera loopback device first.")
     status = OUTPUT.stat()
     if status.st_uid != os.geteuid() or status.st_mode & 0o077:
         raise OSError("The virtual camera must be private to your desktop user.")
     subprocess.run(["v4l2-ctl", "-d", str(OUTPUT), "--set-ctrl=timeout=500"], check=True)
-    with channel(b"RDCamera_Device_Enumerator") as control:
+    with channel(name) as device:
+        fps = start_stream(device)
+        print("Starting video. Closing Zoom alone will leave the camera on.", flush=True)
+        publish(control, device, fps, events)
+
+
+def receive(control, events=None):
+    expect(control, b"\x02\x03")  # MS-RDPECAM SelectVersionRequest
+    control.sendall(b"\x02\x04")
+    if events is None:
         print("Share the camera with this desktop from Sheprdr on your Mac.", flush=True)
-        with channel(camera_name(control)) as device:
-            fps = start_stream(device)
-            print("Starting video. Closing Zoom alone will leave the camera on.")
-            print("Stop sharing on the Mac or press Ctrl+C here to end the stream.", flush=True)
-            publish(control, device, fps)
+        if not select.select([control], [], [], 120)[0]:
+            raise TimeoutError("No camera shared within two minutes.")
+        stream(control, camera_name(control), None)
+        return
+
+    # Keep the control channel, never the device or decoder, between grants.
+    while events not in select.select([control, events], [], [])[0]:
+        name = camera_name(control)
+        try:
+            stream(control, name, events)
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            print(f"Sheprdr Camera — {error}. Stop sharing and share again.", file=sys.stderr)
+        if events in select.select([control, events], [], [])[0]:
+            return
+        expect(control, b"\x02\x06" + name + b"\0")
+
+
+def session():
+    # xrdp can leave virtual channel sockets open after an RDP disconnect.
+    # Poll the session descriptor alongside them, then register afresh on change.
+    api = ctypes.CDLL("/usr/lib/xrdp/libxrdpapi.so.0")
+    events, state = ctypes.c_int(), ctypes.c_int()
+    if not api.WTSRegisterSessionNotificationEx(None, ctypes.byref(events), 0, None):
+        raise OSError("Cannot watch this xrdp session.")
+    try:
+        # xrdpapi.h: WTSConnectState = 8, WTSConnected = 1.
+        if not api.WTSQuerySessionInformationA(None, ctypes.c_uint(-1), 8, ctypes.byref(state), None, None):
+            raise OSError("Cannot read the xrdp connection state.")
+        if state.value != 1:
+            select.select([events.value], [], [])
+            return
+        # On reconnect xrdp may report a session before dynamic channels are ready.
+        # A client with camera support disabled needs a reconnect, not constant retries.
+        for delay in (1, 3, None):
+            try:
+                with channel(b"RDCamera_Device_Enumerator") as control:
+                    receive(control, events.value)
+                return
+            except (OSError, ValueError) as error:
+                if delay is None:
+                    print(f"Sheprdr Camera — {error}", file=sys.stderr)
+                if select.select([events.value], [], [], delay)[0]:
+                    return
+    finally:
+        api.WTSUnRegisterSessionNotificationEx(None, events.value, None)
+
+
+@contextmanager
+def receiver_lock():
+    # The menu launcher and the background service share one virtual webcam.
+    runtime = Path(os.getenv("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    with (runtime / "sheprdr-camera.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise BlockingIOError("The receiver is already running. Share from the Mac.") from None
+        yield
+
+
+def main():
+    if not os.environ.get("DISPLAY") or os.geteuid() == 0:
+        raise OSError("Run as your desktop user inside the xrdp session.")
+    with receiver_lock():
+        if sys.argv[1:] == ["--background"]:
+            if not os.environ.get("XRDP_SESSION"):
+                raise OSError("Background mode requires an xrdp session.")
+            while True:
+                session()
+        if sys.argv[1:]:
+            raise ValueError("Usage: sheprdr-camera [--background]")
+        with channel(b"RDCamera_Device_Enumerator") as control:
+            receive(control)
 
 
 if __name__ == "__main__":
