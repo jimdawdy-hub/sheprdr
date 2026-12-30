@@ -1,6 +1,6 @@
 # Run through desktop/arch/build.sh from a Sheprdr checkout.
 pkgname=sheprdr
-pkgver=0.3.0
+pkgver=0.3.4
 pkgrel=1
 pkgdesc="RDP and Sunshine desktops in one workspace"
 arch=(x86_64)

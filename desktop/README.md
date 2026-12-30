@@ -11,8 +11,8 @@ system upgrade. Pacman checks the FFmpeg and ICU library versions. If an
 upgrade needs newer libraries, remove the old package, complete the system
 upgrade and install an updated build. Keep dependency checks enabled.
 
-1. Download `sheprdr-0.3.0-1-x86_64.pkg.tar.zst` from the
-   [v0.3.0 release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.0) and
+1. Download `sheprdr-0.3.4-1-x86_64.pkg.tar.zst` from the
+   [v0.3.4 release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.4) and
    [check it against `SHA256SUMS`](../README.md#install-on-arch-linux-or-omarchy).
    To try an unreleased change, sign in to GitHub and download the Arch
    artifact from a successful run of the

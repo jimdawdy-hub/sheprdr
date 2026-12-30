@@ -258,8 +258,9 @@ announces **Sheprdr Camera** on the existing connection. Stop discards queued
 frames, retires the stream, and sends a
 [device removal message](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/81646cf8-0602-4ed4-ba3b-b8bae18f29e2).
 Sharing again creates a new channel name. Late requests on the old channel
-cannot open or close its replacement. Check discovery and removal with
-Windows Camera and Chrome on a real host before relying on them.
+cannot open or close its replacement. Windows Camera and Zoom have
+shown live video on a Windows 11 host. Check Chrome, and removal during a
+meeting, before relying on them.
 
 Use `sheprdr_media_request_camera` to fix the H.264 dimensions and frame rate
 for one grant. Start the encoder only when the guest opens that grant.
