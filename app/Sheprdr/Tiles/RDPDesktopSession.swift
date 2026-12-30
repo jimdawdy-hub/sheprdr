@@ -10,7 +10,7 @@ extension DesktopAudio {
             let audio = Unmanaged<DesktopAudio>.fromOpaque(context).takeUnretainedValue()
             guard let samples else { return audio.setEnabled(false) }
             audio.append(UnsafeBufferPointer(start: samples, count: count),
-                         sampleRate: Int(rate), channels: Int(channels))
+                         sampleRate: Int(rate), channels: Int(channels), rdp: true)
         }, context: Unmanaged.passUnretained(self).toOpaque())
     }
 }

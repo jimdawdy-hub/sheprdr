@@ -1,5 +1,21 @@
 # Sheprdr changelog
 
+## [v.0.3.13](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.13) (2026-12-30)
+
+Mac only. The Linux app hasn't changed since v0.3.4. Versions 0.3.5 to 0.3.12 were test builds.
+
+### Upgrading
+
+- macOS asks you to allow the new version and to approve each saved password again.
+
+### Mac
+
+- **Sound from RDP desktops plays smoothly when it arrives unevenly or in bursts.** Earlier versions could stutter or sound like an echo, for example during a video on a Windows PC. Sheprdr now keeps about 60 ms of sound in reserve, so you hear it slightly later than before. A long network pause can still cause a gap. Sunshine desktops are unchanged.
+
+### Not checked yet
+
+- The fix was checked by ear from one Intel Mac, with a video on a Windows PC. Nobody has listened to it on an Apple Silicon Mac.
+
 ## [v.0.3.4](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.4) (2026-12-29)
 
 ### Upgrading

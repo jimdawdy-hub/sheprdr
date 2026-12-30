@@ -29,7 +29,7 @@ final class DesktopAudio: @unchecked Sendable {
         if !engine.attachedNodes.contains(where: { $0 is AVAudioSourceNode }) { engine.stop() }
     }
 
-    func append(_ samples: UnsafeBufferPointer<Int16>, sampleRate: Int, channels: Int) {
+    func append(_ samples: UnsafeBufferPointer<Int16>, sampleRate: Int, channels: Int, rdp: Bool = false) {
         guard (8_000...96_000).contains(sampleRate), (1...2).contains(channels),
               !samples.isEmpty, samples.count % channels == 0 else { return }
         Self.graph.withLock {
@@ -41,7 +41,7 @@ final class DesktopAudio: @unchecked Sendable {
                                                 channels: count, interleaved: true),
                       let output = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate),
                                                  channels: count) else { return }
-                let pcm = PCM(rate: sampleRate, channels: channels)
+                let pcm = PCM(rate: sampleRate, channels: channels, rdp: rdp)
                 let node = AVAudioSourceNode(format: input) { _, _, frames, data in
                     pcm.render(frames: Int(frames), into: data.pointee.mBuffers)
                 }
@@ -61,35 +61,64 @@ final class DesktopAudio: @unchecked Sendable {
         let channels: Int
         private let lock = NSLock()
         private let capacity: Int
-        private var samples: [Int16] = []
+        private let lead: Int
+        private var pending: [Int16] = []
 
-        init(rate: Int, channels: Int) {
+        // Only the render thread touches these, even while the transport is writing.
+        private var samples: [Int16] = []
+        private var offset = 0
+        private var waiting: Int
+
+        init(rate: Int, channels: Int, rdp: Bool) {
             self.rate = rate
             self.channels = channels
-            capacity = (rate / 10) * channels // Keep the latest 100 ms after a network burst.
+            // FreeRDP allows 200 ms bursts. Keep Moonlight's immediate start and 100 ms limit.
+            capacity = (rate / (rdp ? 5 : 10)) * channels
+            lead = rdp ? (rate * 60 / 1000) * channels : 0
+            waiting = lead
+            pending.reserveCapacity(capacity)
             samples.reserveCapacity(capacity)
         }
 
         func append(_ input: UnsafeBufferPointer<Int16>) {
             lock.withLock {
                 let newest = input.suffix(capacity)
-                samples.removeFirst(max(0, samples.count + newest.count - capacity))
-                samples.append(contentsOf: newest)
+                pending.removeFirst(max(0, pending.count + newest.count - capacity))
+                pending.append(contentsOf: newest)
             }
+        }
+
+        private func collect() {
+            guard lock.try() else { return }
+            defer { lock.unlock() }
+            guard !pending.isEmpty else { return }
+            let overflow = samples.count + pending.count - capacity
+            if overflow > 0 {
+                samples.removeFirst(max(offset, overflow))
+                offset = 0
+            }
+            samples.append(contentsOf: pending)
+            pending.removeAll(keepingCapacity: true)
         }
 
         func render(frames: Int, into buffer: AudioBuffer) -> OSStatus {
             let count = frames * channels
             guard let data = buffer.mData, buffer.mDataByteSize >= count * 2 else { return -50 }
             memset(data, 0, count * 2)
-            // The real-time thread must never wait for the producer.
-            guard lock.try() else { return 0 }
-            defer { lock.unlock() }
-            let copied = min(count, samples.count)
-            if copied > 0 {
-                samples.withUnsafeBytes { data.copyMemory(from: $0.baseAddress!, byteCount: copied * 2) }
-                samples.removeFirst(copied)
+            collect()
+            let available = samples.count - offset
+            guard available > 0 else { waiting = lead; return 0 }
+            // Start or resume with a small reserve. Count down in rendered samples so a
+            // short notification still plays even if no more packets arrive.
+            let silence = available >= lead ? 0 : min(waiting, count)
+            if silence == count { waiting -= silence; return 0 }
+            let copied = min(count - silence, available)
+            samples.withUnsafeBytes {
+                data.advanced(by: silence * 2).copyMemory(from: $0.baseAddress! + offset * 2,
+                                                         byteCount: copied * 2)
             }
+            offset += copied
+            waiting = silence + copied < count ? lead : 0
             return 0
         }
     }
