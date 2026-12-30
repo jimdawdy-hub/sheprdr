@@ -15,14 +15,16 @@ The computers you connect to must share their screens in one of these ways:
 
 | Your computer | Download | Then follow |
 | --- | --- | --- |
-| **Mac** with an Apple chip (M1 or later) | [`Sheprdr-v0.3.4-macOS-arm64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.4/Sheprdr-v0.3.4-macOS-arm64.zip) | [Mac steps](#install-on-the-mac) |
-| **Mac** with an Intel processor | [`Sheprdr-v0.3.4-macOS-x86_64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.4/Sheprdr-v0.3.4-macOS-x86_64.zip) | [Mac steps](#install-on-the-mac) |
+| **Mac** with an Apple chip (M1 or later) | [`Sheprdr-v0.3.13-macOS-arm64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.13/Sheprdr-v0.3.13-macOS-arm64.zip) | [Mac steps](#install-on-the-mac) |
+| **Mac** with an Intel processor | [`Sheprdr-v0.3.13-macOS-x86_64.zip`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.13/Sheprdr-v0.3.13-macOS-x86_64.zip) | [Mac steps](#install-on-the-mac) |
 | **Omarchy** or **Arch Linux** | [`sheprdr-0.3.4-1-x86_64.pkg.tar.zst`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.4/sheprdr-0.3.4-1-x86_64.pkg.tar.zst) | [Linux steps](#install-on-arch-linux-or-omarchy) |
 | Another kind of Linux | No ready-made download | [Build it yourself](desktop/README.md#build-and-run) |
 
 **Which Mac do I have?** Open the Apple menu and choose **About This Mac**. If you see **Chip**, get the Apple version. If you see **Processor**, get the Intel version. Both need macOS 14 or later.
 
 There is no Windows version, but you can connect to Windows computers. The [changelog](CHANGELOG.md) lists what's new.
+
+**New in v0.3.13 for Mac.** Sound from Windows and other RDP desktops no longer stutters when it arrives unevenly or in bursts. The Linux app hasn't changed since v0.3.4.
 
 **New in v0.3.4.** Share your Mac's [microphone](#try-the-microphone-on-a-mac) and [camera](#try-the-camera-on-a-mac) with an RDP desktop for a Zoom call. Both features are experimental and start off.
 
@@ -31,7 +33,7 @@ The Arch Linux package now includes an optional [camera receiver](docs/media-pas
 ## Install on the Mac
 
 1. **Download** the ZIP file for your Mac from the table above.
-2. **Check the download.** This makes sure your file is the same one published here. Download [`SHA256SUMS`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.4/SHA256SUMS) to the same folder. Then open the Terminal app and paste this:
+2. **Check the download.** This makes sure your file is the same one published here. Download [`SHA256SUMS`](https://github.com/jimdawdy-hub/sheprdr/releases/download/v0.3.13/SHA256SUMS) to the same folder. Then open the Terminal app and paste this:
 
    ```sh
    cd ~/Downloads
@@ -359,4 +361,4 @@ The new Linux client in `desktop/` uses [GPLv3](desktop/LICENSE).
 
 Sheprdr's original source is available under the [MIT License](LICENSE). Third-party dependencies and generated Wayland protocol files retain their own licenses and notices. The Mac bundle ships the application and dependency notices in `Contents/Resources/Licenses`, including the [GPLv3 license for the pinned Moonlight common library](https://github.com/moonlight-stream/moonlight-common-c/blob/f900dd4767759c7b9d0e93bcea666b55c69ea62f/LICENSE.txt).
 
-The [release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.4) includes `Sheprdr-0.3.4-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.
+The [release](https://github.com/jimdawdy-hub/sheprdr/releases/tag/v0.3.13) includes `Sheprdr-0.3.13-source.tar.gz` with application and dependency sources. See `SOURCES.txt` in the archive for revisions, checksums and the OpenSSL 3.5.10 build settings.

@@ -24,8 +24,8 @@ jobs:
         shell: bash
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
-      # Run 120 was released as 0.3.4, so run 121 is 0.3.5. Forks start from run 1.
-      SHEPRDR_MAC_RUN_BASE: ${{ github.repository == 'jimdawdy-hub/sheprdr' && '120' || '0' }}
+      # Run 129 was released as 0.3.13, so run 130 is 0.3.14. Forks start from run 1.
+      SHEPRDR_MAC_RUN_BASE: ${{ github.repository == 'jimdawdy-hub/sheprdr' && '129' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
