@@ -24,7 +24,9 @@ The computers you connect to must share their screens in one of these ways:
 
 There is no Windows version, but you can connect to Windows computers. The [changelog](CHANGELOG.md) lists what's new.
 
-**New in v0.3.4 for Mac:** share your Mac's [microphone](#try-the-microphone-on-a-mac) and [camera](#try-the-camera-on-a-mac) with an RDP desktop, for example for a Zoom call there. Both are experimental and start off. The Linux download is rebuilt with the updated RDP code and has the same features as v0.3.0. It can't share a Linux computer's own camera or microphone yet.
+**New in v0.3.4.** Share your Mac's [microphone](#try-the-microphone-on-a-mac) and [camera](#try-the-camera-on-a-mac) with an RDP desktop for a Zoom call. Both features are experimental and start off.
+
+The Arch Linux package now includes an optional [camera receiver](docs/media-passthrough.md#receive-the-mac-camera-on-arch-linux). Enable it on the remote Linux desktop to use your Mac's camera there. The Linux app can't share the Linux computer's own camera or microphone yet.
 
 ## Install on the Mac
 
@@ -335,7 +337,7 @@ For Linux, see [the Linux guide](desktop/README.md) for [clipboard sharing](desk
 - macOS may ask for your Mac login password before Sheprdr reads a saved RDP password or Sunshine identity. **Allow** covers one read. **Always Allow** covers that entry for the installed build. Builds are ad-hoc signed, so macOS asks again after you install a new one. If a Sunshine stream times out while the prompt is open, approve it in the foreground and reconnect.
 - Camera sharing has been used by hand from one Intel Mac only. On another Mac, the Windows Camera app may show no picture even if Zoom works, because its fix recognizes only the video headers from that Intel encoder. If that happens, check the frame counts in **Connection Doctor** and [open an issue](https://github.com/jimdawdy-hub/sheprdr/issues).
 - Microphone sharing has automated tests, but no hands-on check is recorded yet.
-- The Linux camera receiver is set to start when you log in to the remote desktop. That has not been checked with a fresh login.
+- Once enabled, the Linux camera receiver should start when you log in to the remote desktop. Startup after a fresh login is still untested.
 - Sunshine clipboard sharing needs a running owner in the intended guest login. A missing owner, ambiguous login, or untrusted SSH host makes sharing unavailable for that destination while video can continue.
 - Black bars encoded by Sunshine are inside the video rectangle and can receive pointer input. The margins Sheprdr adds outside the fitted image ignore clicks.
 - The optional Thincast companion can miss the first keystroke after an xrdp desktop reconnects. Click inside the guest terminal first when using that companion. The native xrdp route passed the reconnect check. [Companion findings](https://github.com/jimdawdy-hub/sheprdr/pull/1#issuecomment-7254012154)

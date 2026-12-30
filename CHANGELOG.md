@@ -4,7 +4,7 @@
 
 ### Upgrading
 
-- **The new features are on the Mac.** The Linux download is rebuilt with the updated RDP code and has the same features as v0.3.0. It can't share a Linux computer's own camera or microphone yet.
+- The Arch package now includes the Mac camera receiver. It stays off until you enable it. The Linux app can't share the Linux computer's own camera or microphone yet.
 - macOS asks you to allow the new version and to approve each saved password again.
 - To use the microphone or camera, turn it on for new RDP connections in **Settings → Audio & Video**, then reconnect the desktop.
 
@@ -18,7 +18,7 @@
 
 ### Arch Linux desktops you connect to
 
-- An optional [camera receiver](docs/media-passthrough.md#receive-the-mac-camera-on-arch-linux) lets apps such as Zoom use the Mac's camera over xrdp. After a one-time setup it waits in the background, so you only share from the Mac.
+- [Set up the receiver](docs/media-passthrough.md#receive-the-mac-camera-on-arch-linux) once to use your Mac's camera in Zoom over xrdp. You can stop sharing and share again from the Mac without reopening anything on Linux.
 
 ### Not checked yet
 

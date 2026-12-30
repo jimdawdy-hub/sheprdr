@@ -13,11 +13,20 @@ depends+=(libavcodec.so libavutil.so libavdevice.so libavfilter.so libavformat.s
           libswresample.so libswscale.so libicuuc.so libicui18n.so libicuio.so libicudata.so)
 optdepends=('openssh: Sunshine clipboard and SSH host tools'
             'avahi: discover advertised desktops'
-            'gnome-keyring: store credentials in a desktop keyring')
+            'gnome-keyring: store credentials in a desktop keyring'
+            'python: run the camera receiver'
+            'ffmpeg: decode shared camera video'
+            'v4l-utils: set the virtual camera timeout'
+            'xrdp: receive shared cameras in remote desktop sessions'
+            'v4l2loopback-dkms: provide a virtual camera device')
 makedepends=(ffmpeg icu git cmake ninja go wayland-protocols libx11 libxfixes desktop-file-utils)
 options=(!debug !lto)
 
 package() {
     DESTDIR="$pkgdir" cmake --install "$SHEPRDR_BUILD" --prefix /usr --component arch
+    install -Dm755 "$SHEPRDR_ROOT/scripts/xrdp_camera.py" "$pkgdir/usr/lib/sheprdr/sheprdr-camera"
+    local unit="$pkgdir/usr/lib/systemd/user/sheprdr-camera.service"
+    install -Dm644 "$SHEPRDR_ROOT/scripts/sheprdr-camera.service" "$unit"
+    sed -i 's|^ExecStart=%h/\.local/bin/|ExecStart=/usr/lib/sheprdr/|' "$unit"
     "$SHEPRDR_ROOT/desktop/tests/arch_test.sh" "$pkgdir"
 }

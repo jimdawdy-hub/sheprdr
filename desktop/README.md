@@ -28,6 +28,10 @@ upgrade and install an updated build. Keep dependency checks enabled.
    Builds before the Setup window require an existing workspace. The example
    below shows the format.
 
+If you connect to this Linux desktop from a Mac over xrdp, you can
+[enable the camera receiver](../docs/media-passthrough.md#receive-the-mac-camera-on-arch-linux)
+to use the Mac's camera in Zoom. The package leaves the receiver off.
+
 **Update** by quitting Sheprdr and installing the newer package with the
 same steps. These are standalone build artifacts. Pacman does not fetch
 updates for them automatically.

@@ -297,40 +297,49 @@ Mac revokes every channel for that share.
 
 ### Receive the Mac camera on Arch Linux
 
-The [optional receiver](../scripts/xrdp_camera.py) connects to the current
-desktop through [xrdp's channel API](https://github.com/neutrinolabs/xrdp/blob/v0.10.6.1/xrdpapi/xrdpapi.c).
-It uses the same camera channel as the Windows path. It does not listen on a
-network port or save pictures. It supports the three Sheprdr H.264 presets.
+The [Arch package](../README.md#install-on-arch-linux-or-omarchy) includes
+the [receiver](../scripts/xrdp_camera.py) and a systemd user service
+(a background task that runs under your account). Installation leaves the
+service off and your camera devices unchanged. The receiver uses
+[xrdp's channel API](https://github.com/neutrinolabs/xrdp/blob/v0.10.6.1/xrdpapi/xrdpapi.c)
+and supports all three quality settings. It does not open a network port or save pictures.
 
-1. On the Linux desktop, use xrdp 0.10.6.1 with dynamic channels enabled.
-   Install Python 3, FFmpeg, `v4l-utils`, `v4l2loopback-dkms` and the header
-   package for the running kernel.
-2. Reserve a private loopback webcam for the desktop user. On a machine
-   with no existing loopback devices, load it with
+1. On the **remote Linux desktop**, install Sheprdr and use `xrdp` 0.10.6.1
+   with dynamic channels enabled. For camera support, install `python`,
+   `ffmpeg`, `v4l-utils`, `v4l2loopback-dkms` (the virtual camera driver)
+   and the header package for the running kernel.
+2. Reserve a private virtual camera for the desktop user. Only use these
+   commands if there are no existing loopback cameras and `/dev/video42` is free.
+   Load the driver with
    `sudo modprobe v4l2loopback devices=1 video_nr=42 card_label='"Sheprdr Camera"' exclusive_caps=1`.
-   For this boot, run `sudo chown "$USER" /dev/video42` and
-   `sudo chmod 600 /dev/video42`. Check that `v4l2-ctl -d /dev/video42 -D`
-   reports **Sheprdr Camera**. The receiver refuses a shared device.
-3. For a desktop such as KDE Plasma that passes `DISPLAY` and `XRDP_SESSION`
-   to the systemd user manager, install the receiver once. Run these commands
-   from this checkout inside the xrdp desktop as the user who owns the camera.
-   Close any old manual receiver first.
+   Confirm that `cat /sys/devices/virtual/video4linux/video42/name`
+   shows **Sheprdr Camera** before changing permissions. For this boot,
+   run `sudo chown "$USER" /dev/video42` and `sudo chmod 600 /dev/video42`.
+   The receiver refuses a shared device.
+3. Enable the receiver from inside the xrdp desktop as the user who owns
+   the camera. Close any manual receiver first. The desktop needs to pass
+   `DISPLAY` and `XRDP_SESSION` to the systemd user manager, as KDE Plasma does.
+
+   **Already installed by hand?** A file at
+   `~/.config/systemd/user/sheprdr-camera.service` overrides the packaged
+   service. You can keep using it. To switch, stop sharing on the Mac, run
+   `systemctl --user disable --now sheprdr-camera.service` and move that file
+   to a backup location. Then run the commands below.
 
    ```sh
-   install -Dm755 scripts/xrdp_camera.py ~/.local/bin/sheprdr-camera
-   install -Dm644 scripts/sheprdr-camera.service ~/.config/systemd/user/sheprdr-camera.service
    systemctl --user daemon-reload
    systemctl --user enable --now sheprdr-camera.service
    systemctl --user is-active sheprdr-camera.service
    ```
 
-   The service starts with the graphical session and waits in the background
-   across stops and reconnects. It opens the virtual device only for an
-   approved Mac share. Use one xrdp desktop per Linux user with this setup.
+   Expect `active`. The receiver waits in the background across stops and
+   reconnects. It opens the virtual camera only when you share from the Mac.
+   Use one xrdp desktop per Linux user. Startup after a fresh login is untested.
    Check `journalctl --user -u sheprdr-camera.service` if the camera is missing.
    To return to manual use, run `systemctl --user disable --now sheprdr-camera.service`.
-   For a single share without the service, run `python3 scripts/xrdp_camera.py`
-   inside xrdp and share within two minutes. Leave the terminal open.
+   For a single share without the service, run `/usr/lib/sheprdr/sheprdr-camera`
+   (or `python3 scripts/xrdp_camera.py` from source) inside xrdp.
+   Leave the terminal open and share within two minutes.
 4. Enable camera sharing on the Mac and reconnect once. On the Linux tile,
    choose **Share Camera**. Wait for **Sending** and give the virtual camera
    a moment to become available before launching Zoom. Select **Sheprdr Camera**.
@@ -340,6 +349,14 @@ network port or save pictures. It supports the three Sheprdr H.264 presets.
 5. Click **Stop All** on the Mac to release the camera. Closing Zoom alone
    leaves the camera on. To share again with the service, just choose
    **Share Camera** on the Mac. No Linux app launch is needed.
+
+**Installing from source?** Skip the Arch package in step 1. Before step 3,
+run these commands from the repository root to install your own copy.
+
+```sh
+install -Dm755 scripts/xrdp_camera.py ~/.local/bin/sheprdr-camera
+install -Dm644 scripts/sheprdr-camera.service ~/.config/systemd/user/sheprdr-camera.service
+```
 
 The xrdp API delivers a byte stream. The receiver uses the next picture's
 header to identify the end of the current picture. It discards the last
